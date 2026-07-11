@@ -1,7 +1,7 @@
 import AppKit
 
 /// Slim grab strip along the panel's inner edge. Drag deltas are reported
-/// as positive-= grow-thickness, already sign-adjusted per edge.
+/// as positive = grow thickness, already sign-adjusted per edge.
 public final class ResizeHandleView: NSView {
     public var edge: Edge = .top {
         didSet { window?.invalidateCursorRects(for: self) }

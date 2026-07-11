@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 import ServiceManagement
 
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -99,6 +100,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             self.panelController.hide()
         }
 
+        panelController.onVisibilityChanged = { [weak self] visible in
+            guard let self, let active = self.tabManager.activeTab?.view as? GhosttySurfaceView else { return }
+            active.setOccluded(!visible)
+            if let surface = active.surface { ghostty_surface_set_focus(surface, visible) }
+        }
+
+        // Test seam: lets headless verification drive the show path.
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
         }
@@ -113,8 +121,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return
         }
         for tab in tabManager.tabs {
+            let isActive = tab === tabManager.activeTab
             (tab.view as? GhosttySurfaceView)?
-                .setOccluded(tab !== tabManager.activeTab)
+                .setOccluded(isActive ? !panelController.isShown : true)
         }
         contentView.setTerminalView(tabManager.activeTab?.view)
         panelController.preferredFirstResponder = tabManager.activeTab?.view
@@ -239,7 +248,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         contentView.needsLayout = true
         hotkeyManager.unregister()
         if let spec = HotkeySpec.parse(config.hotkey) {
-            hotkeyManager.register(spec)
+            if !hotkeyManager.register(spec) {
+                NSLog("QuikTerm: could not register hotkey \"\(config.hotkey)\" (in use by another app?)")
+            }
         } else {
             NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
         }

@@ -13,6 +13,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     public weak var preferredFirstResponder: NSResponder?
     public var onThicknessChanged: ((Edge, CGFloat) -> Void)?
     public var onFocusLost: (() -> Void)?
+    public var onVisibilityChanged: ((Bool) -> Void)?
     public private(set) var isShown = false
 
     public init(config: QuikConfig,
@@ -60,6 +61,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
         guard !animating else { return }
         animating = true
         isShown = true
+        onVisibilityChanged?(true)
 
         let vf = targetScreen.visibleFrame
         let thickness = PanelGeometry.clampThickness(
@@ -102,7 +104,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
         animating = true
         isShown = false
 
-        let vf = targetScreen.visibleFrame
+        let vf = (panel.screen ?? targetScreen).visibleFrame
         let offscreen = PanelGeometry.offscreenFrame(
             edge: config.edge, visibleFrame: vf, thickness: currentThickness)
 
@@ -117,6 +119,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
             self.panel.orderOut(nil)
             self.panel.level = .floating
             self.animating = false
+            self.onVisibilityChanged?(false)
         })
     }
 
@@ -125,7 +128,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     public func apply(config: QuikConfig) {
         self.config = config
         if isShown {
-            let vf = targetScreen.visibleFrame
+            let vf = (panel.screen ?? targetScreen).visibleFrame
             let thickness = PanelGeometry.clampThickness(
                 currentThickness, edge: config.edge, visibleFrame: vf)
             currentThickness = thickness

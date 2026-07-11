@@ -168,11 +168,44 @@ public final class GhosttySurfaceView: NSView {
     public override func mouseMoved(with event: NSEvent) { sendMousePos(event) }
     public override func mouseDragged(with event: NSEvent) { sendMousePos(event) }
 
+    /// Maps `NSEvent.Phase` (an AppKit bit-flag `OptionSet`) to the sequential
+    /// momentum values `ghostty_input_mouse_momentum_e` expects.
+    private static func ghosttyMomentum(_ phase: NSEvent.Phase) -> Int32 {
+        let momentum: ghostty_input_mouse_momentum_e
+        switch phase {
+        case .began: momentum = GHOSTTY_MOUSE_MOMENTUM_BEGAN
+        case .stationary: momentum = GHOSTTY_MOUSE_MOMENTUM_STATIONARY
+        case .changed: momentum = GHOSTTY_MOUSE_MOMENTUM_CHANGED
+        case .ended: momentum = GHOSTTY_MOUSE_MOMENTUM_ENDED
+        case .cancelled: momentum = GHOSTTY_MOUSE_MOMENTUM_CANCELLED
+        case .mayBegin: momentum = GHOSTTY_MOUSE_MOMENTUM_MAY_BEGIN
+        default: momentum = GHOSTTY_MOUSE_MOMENTUM_NONE
+        }
+        return Int32(momentum.rawValue)
+    }
+
+    /// Builds `ghostty_input_scroll_mods_t`, a packed bitmask matching Ghostty
+    /// core's `ScrollMods`: bit 0 is the high-precision flag, bits 1-3 are the
+    /// momentum phase. Ghostty core itself multiplies non-precision deltas by
+    /// the cell height, so we must NOT pre-scale the raw deltas here.
+    private static func ghosttyScrollMods(_ event: NSEvent, precision: Bool) -> ghostty_input_scroll_mods_t {
+        var mods: Int32 = precision ? 0b0000_0001 : 0
+        mods |= ghosttyMomentum(event.momentumPhase) << 1
+        return ghostty_input_scroll_mods_t(mods)
+    }
+
     public override func scrollWheel(with event: NSEvent) {
         guard let surface else { return }
         var x = event.scrollingDeltaX
         var y = event.scrollingDeltaY
-        if !event.hasPreciseScrollingDeltas { x *= 10; y *= 10 }
-        ghostty_surface_mouse_scroll(surface, x, y, ghostty_input_scroll_mods_t(0))
+        let precision = event.hasPreciseScrollingDeltas
+        if precision {
+            // Matches upstream Ghostty's 2x speed multiplier for high-precision
+            // (trackpad/Magic Mouse) deltas. Non-precision deltas are left
+            // unscaled: Ghostty core multiplies them by cell height itself.
+            x *= 2
+            y *= 2
+        }
+        ghostty_surface_mouse_scroll(surface, x, y, Self.ghosttyScrollMods(event, precision: precision))
     }
 }

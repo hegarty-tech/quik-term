@@ -74,7 +74,7 @@ public final class TabBarView: NSView {
     }
 
     @objc private func tabClicked(_ sender: NSButton) {
-        // Middle-click or option-click closes; plain click selects.
+        // Option-click closes; plain click selects.
         if NSEvent.modifierFlags.contains(.option) {
             onClose?(sender.tag)
         } else {
