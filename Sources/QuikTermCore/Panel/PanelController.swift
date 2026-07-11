@@ -28,6 +28,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     public var edge: Edge { config.edge }
 
+    public func thickness(for edge: Edge) -> CGFloat {
+        edge.isHorizontal ? horizontalThickness : verticalThickness
+    }
+
     public var currentThickness: CGFloat {
         get { config.edge.isHorizontal ? horizontalThickness : verticalThickness }
         set {

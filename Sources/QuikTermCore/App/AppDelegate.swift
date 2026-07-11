@@ -67,7 +67,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         tabManager.onChange = { [weak self] in self?.tabsDidChange() }
         ghostty.delegate = self
 
-        _ = tabManager.newTab(cwd: nil)
+        if session.tabs.isEmpty {
+            _ = tabManager.newTab(cwd: nil)
+        } else {
+            for tabSession in session.tabs {
+                _ = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
+            }
+            tabManager.select(index: min(
+                session.activeTabIndex, tabManager.tabs.count - 1))
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panelController.panel.isKeyWindow else { return event }
@@ -81,6 +89,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
         }
 
+        panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
+
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
         }
@@ -91,6 +101,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             contentView.setTerminalView(nil)
             if panelController.isShown { panelController.hide() }
             refreshTabBar()
+            persistSession()
             return
         }
         for tab in tabManager.tabs {
@@ -100,6 +111,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         contentView.setTerminalView(tabManager.activeTab?.view)
         panelController.preferredFirstResponder = tabManager.activeTab?.view
         refreshTabBar()
+        persistSession()
+    }
+
+    func snapshotSession() -> SessionState {
+        var state = SessionState.default
+        state.tabs = tabManager.tabs.map {
+            TabSession(cwd: $0.lastCwd ?? NSHomeDirectory())
+        }
+        state.activeTabIndex = tabManager.activeIndex
+        state.horizontalThickness = Double(panelController.thickness(for: .top))
+        state.verticalThickness = Double(panelController.thickness(for: .left))
+        return state
+    }
+
+    func persistSession() {
+        sessionStore.scheduleSave(snapshotSession())
     }
 
     func refreshTabBar() {
@@ -149,6 +176,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         panelController.toggle()
     }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        sessionStore.saveNow(snapshotSession())
+    }
 }
 
 extension AppDelegate: GhosttyRuntimeDelegate {
@@ -159,7 +190,7 @@ extension AppDelegate: GhosttyRuntimeDelegate {
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
         tabManager.tab(for: view)?.lastCwd = pwd
-        // Session save wiring lands in Task 11.
+        persistSession()
     }
 
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
