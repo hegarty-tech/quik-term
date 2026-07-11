@@ -1,0 +1,3 @@
+import QuikTermCore
+
+QuikTermMain.run()

@@ -1,0 +1,43 @@
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "QuikTerm",
+    platforms: [.macOS(.v14)],
+    dependencies: [
+        .package(url: "https://github.com/LebJe/TOMLKit.git", from: "0.5.0"),
+    ],
+    targets: [
+        .binaryTarget(name: "GhosttyKit", path: "Frameworks/GhosttyKit.xcframework"),
+        .target(
+            name: "QuikTermCore",
+            dependencies: [
+                "GhosttyKit",
+                .product(name: "TOMLKit", package: "TOMLKit"),
+            ],
+            path: "Sources/QuikTermCore",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("IOSurface"),
+                .linkedFramework("Carbon"),
+                .linkedLibrary("c++"),
+            ]
+        ),
+        .executableTarget(
+            name: "QuikTermMain",
+            dependencies: ["QuikTermCore"],
+            path: "Sources/QuikTermMain"
+        ),
+        .testTarget(
+            name: "QuikTermTests",
+            dependencies: ["QuikTermCore"],
+            path: "Tests/QuikTermTests"
+        ),
+    ]
+)
