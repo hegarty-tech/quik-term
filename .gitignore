@@ -1,0 +1,7 @@
+.build/
+build/
+Frameworks/
+.DS_Store
+*.xcodeproj
+.swiftpm/
+.superpowers/
