@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var statusItem: NSStatusItem!
@@ -46,8 +47,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         let tabBar = TabBarView()
         contentView = PanelContentView(tabBar: tabBar)
-        contentView.placement = TabBarPlacement.resolve(edge: config.edge)
-        contentView.slideEdge = config.edge
         contentView.frame = panelController.contentContainer.bounds
         contentView.autoresizingMask = [.width, .height]
         panelController.contentContainer.addSubview(contentView)
@@ -89,12 +88,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return self.handleShortcut(event) ? nil : event
         }
 
-        if let spec = HotkeySpec.parse(config.hotkey) {
-            hotkeyManager.onHotkey = { [weak self] in self?.togglePanel() }
-            hotkeyManager.register(spec)
-        } else {
-            NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
-        }
+        hotkeyManager.onHotkey = { [weak self] in self?.togglePanel() }
+        applyConfig()
 
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
 
@@ -182,6 +177,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         pinItem.target = self
         menu.addItem(pinItem)
 
+        let edgeMenu = NSMenu()
+        for edge in Edge.allCases {
+            let item = NSMenuItem(title: edge.rawValue.capitalized,
+                                  action: #selector(pickEdge(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = edge.rawValue
+            edgeMenu.addItem(item)
+        }
+        let edgeItem = NSMenuItem(title: "Slide-In Edge", action: nil, keyEquivalent: "")
+        edgeItem.submenu = edgeMenu
+        menu.addItem(edgeItem)
+
+        let reloadItem = NSMenuItem(title: "Reload Config",
+                                    action: #selector(reloadConfig), keyEquivalent: "r")
+        reloadItem.target = self
+        menu.addItem(reloadItem)
+
+        let loginItem = NSMenuItem(title: "Launch at Login",
+                                   action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        menu.addItem(loginItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit QuikTerm",
                                 action: #selector(NSApplication.terminate(_:)),
@@ -201,9 +217,76 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         refreshTabBar()
     }
 
+    @objc func pickEdge(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let edge = Edge(rawValue: raw) else { return }
+        config.edge = edge
+        applyConfig()
+        writeConfigBack()
+    }
+
+    @objc func reloadConfig() {
+        let loaded = QuikConfig.load(from: QuikConfig.defaultURL)
+        config = loaded.config
+        configError = loaded.error
+        applyConfig()
+    }
+
+    func applyConfig() {
+        panelController.apply(config: config)
+        contentView.placement = TabBarPlacement.resolve(edge: config.edge)
+        contentView.slideEdge = config.edge
+        contentView.needsLayout = true
+        hotkeyManager.unregister()
+        if let spec = HotkeySpec.parse(config.hotkey) {
+            hotkeyManager.register(spec)
+        } else {
+            NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
+        }
+        updateStatusIcon()
+    }
+
+    /// Rewrites the config file from current state. Comments are not
+    /// preserved (documented in README).
+    func writeConfigBack() {
+        let url = QuikConfig.defaultURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? config.tomlString().write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    func updateStatusIcon() {
+        let name = configError == nil
+            ? "terminal.fill"
+            : "exclamationmark.triangle.fill"
+        statusItem.button?.image = NSImage(
+            systemSymbolName: name, accessibilityDescription: "QuikTerm")
+        statusItem.button?.toolTip = configError
+    }
+
+    @objc func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            NSLog("QuikTerm: launch-at-login toggle failed: \(error)")
+        }
+    }
+
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(togglePin) {
             menuItem.state = panelController.isPinned ? .on : .off
+        }
+        if menuItem.action == #selector(pickEdge(_:)) {
+            menuItem.state =
+                (menuItem.representedObject as? String) == config.edge.rawValue
+                ? .on : .off
+        }
+        if menuItem.action == #selector(toggleLaunchAtLogin) {
+            menuItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         }
         return true
     }

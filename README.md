@@ -1,0 +1,42 @@
+# QuikTerm
+
+A fast quake-style slide-in terminal for macOS, built on
+[libghostty](https://github.com/ghostty-org/ghostty).
+
+- Global hotkey (default `` ctrl+` ``) slides a terminal in from a
+  configurable screen edge (top/bottom/left/right).
+- Full screen width on top/bottom, full height on left/right; thickness is
+  drag-resizable and remembered.
+- Simple tabs, placed opposite the slide-in edge. `cmd+t` new, `cmd+w`
+  close, `cmd+1..9` jump, `ctrl+tab` cycle. Option-click a tab to close it.
+- Each tab's working directory is restored across relaunches.
+- Auto-hides on focus loss; pin button keeps it open.
+- Fonts/themes come from your regular [Ghostty config](https://ghostty.org/docs/config).
+
+## Build
+
+Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
+
+    git submodule update --init
+    make ghostty     # builds GhosttyKit.xcframework (slow, once)
+    make app         # builds build/QuikTerm.app
+    make run
+
+## Config
+
+`~/.config/quik-term/config.toml` (all keys optional):
+
+    edge = "top"                # top | bottom | left | right
+    hotkey = "ctrl+`"           # e.g. "cmd+shift+t", "f12"
+    auto_hide = true
+    screen = "main"             # main | mouse
+    animation_duration = 0.18
+
+The menu bar icon has quick toggles (edge, pin, reload). Picking an edge
+from the menu rewrites the config file (comments are not preserved).
+
+## Known v1 limitations
+
+- No IME/preedit composition (CJK input) in the terminal.
+- No splits, no scrollback restore.
+- Session state: `~/Library/Application Support/QuikTerm/session.json`.
