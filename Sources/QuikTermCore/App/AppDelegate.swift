@@ -47,9 +47,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let tabBar = TabBarView()
         contentView = PanelContentView(tabBar: tabBar)
         contentView.placement = TabBarPlacement.resolve(edge: config.edge)
+        contentView.slideEdge = config.edge
         contentView.frame = panelController.contentContainer.bounds
         contentView.autoresizingMask = [.width, .height]
         panelController.contentContainer.addSubview(contentView)
+        contentView.resizeHandle.onDrag = { [weak self] delta in
+            self?.panelController.resizeBy(delta: delta)
+        }
+        contentView.resizeHandle.onDragEnd = { [weak self] in
+            self?.panelController.endResize()
+        }
 
         tabBar.onSelect = { [weak self] i in self?.tabManager.select(index: i) }
         tabBar.onClose = { [weak self] i in self?.tabManager.closeTab(at: i) }

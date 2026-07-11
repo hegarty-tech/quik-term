@@ -10,10 +10,19 @@ public final class PanelContentView: NSView {
         didSet { needsLayout = true }
     }
 
+    public let resizeHandle = ResizeHandleView()
+    public var slideEdge: Edge = .top {
+        didSet {
+            resizeHandle.edge = slideEdge
+            needsLayout = true
+        }
+    }
+
     public init(tabBar: TabBarView) {
         self.tabBar = tabBar
         super.init(frame: .zero)
         addSubview(tabBar)
+        addSubview(resizeHandle)
     }
 
     @available(*, unavailable)
@@ -52,5 +61,17 @@ public final class PanelContentView: NSView {
             terminalView?.frame = NSRect(x: 0, y: 0, width: b.width - w, height: b.height)
         }
         tabBar.placement = placement
+
+        let h = ResizeHandleView.thickness
+        switch slideEdge {
+        case .top:
+            resizeHandle.frame = NSRect(x: 0, y: 0, width: b.width, height: h)
+        case .bottom:
+            resizeHandle.frame = NSRect(x: 0, y: b.height - h, width: b.width, height: h)
+        case .left:
+            resizeHandle.frame = NSRect(x: b.width - h, y: 0, width: h, height: b.height)
+        case .right:
+            resizeHandle.frame = NSRect(x: 0, y: 0, width: h, height: b.height)
+        }
     }
 }
