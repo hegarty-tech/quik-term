@@ -1,0 +1,150 @@
+import AppKit
+import GhosttyKit
+
+public enum GhosttyError: Error {
+    case configFailed
+    case appFailed
+}
+
+public protocol GhosttyRuntimeDelegate: AnyObject {
+    func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String)
+    func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String)
+    func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool)
+    func newTabRequested()
+}
+
+public final class GhosttyRuntime {
+    public private(set) var app: ghostty_app_t?
+    private var config: ghostty_config_t?
+    public weak var delegate: GhosttyRuntimeDelegate?
+
+    public init() throws {
+        guard let config = ghostty_config_new() else { throw GhosttyError.configFailed }
+        // Reuse the user's regular Ghostty config for fonts/theme/shell-integration.
+        ghostty_config_load_default_files(config)
+        ghostty_config_finalize(config)
+        self.config = config
+
+        var runtime = ghostty_runtime_config_s()
+        runtime.userdata = Unmanaged.passUnretained(self).toOpaque()
+        runtime.supports_selection_clipboard = false
+
+        runtime.wakeup_cb = { userdata in
+            guard let userdata else { return }
+            let rt = Unmanaged<GhosttyRuntime>.fromOpaque(userdata).takeUnretainedValue()
+            DispatchQueue.main.async { rt.tick() }
+        }
+
+        runtime.action_cb = { app, target, action in
+            GhosttyRuntime.handleAction(app, target: target, action: action)
+        }
+
+        runtime.close_surface_cb = { userdata, processAlive in
+            guard let userdata else { return }
+            let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+            DispatchQueue.main.async {
+                view.runtime?.delegate?.surfaceCloseRequested(view, processAlive: processAlive)
+            }
+        }
+
+        runtime.read_clipboard_cb = { userdata, location, state in
+            guard let userdata, location == GHOSTTY_CLIPBOARD_STANDARD else { return false }
+            let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+            guard let surface = view.surface else { return false }
+            let str = NSPasteboard.general.string(forType: .string) ?? ""
+            str.withCString { ptr in
+                ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+            }
+            return true
+        }
+
+        runtime.confirm_read_clipboard_cb = { userdata, str, state, _ in
+            // v1: always allow paste.
+            guard let userdata else { return }
+            let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+            guard let surface = view.surface else { return }
+            ghostty_surface_complete_clipboard_request(surface, str, state, true)
+        }
+
+        runtime.write_clipboard_cb = { _, location, contents, count, _ in
+            guard location == GHOSTTY_CLIPBOARD_STANDARD, let contents else { return }
+            for i in 0..<count {
+                let item = contents[i]
+                guard let mime = item.mime, let data = item.data,
+                      String(cString: mime).hasPrefix("text/") else { continue }
+                let str = String(cString: data)
+                DispatchQueue.main.async {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(str, forType: .string)
+                }
+                break
+            }
+        }
+
+        guard let app = ghostty_app_new(&runtime, config) else {
+            throw GhosttyError.appFailed
+        }
+        self.app = app
+    }
+
+    func tick() {
+        guard let app else { return }
+        ghostty_app_tick(app)
+    }
+
+    public func setFocus(_ focused: Bool) {
+        guard let app else { return }
+        ghostty_app_set_focus(app, focused)
+    }
+
+    private static func handleAction(
+        _ app: ghostty_app_t?, target: ghostty_target_s, action: ghostty_action_s
+    ) -> Bool {
+        guard let app, let userdata = ghostty_app_userdata(app) else { return false }
+        let rt = Unmanaged<GhosttyRuntime>.fromOpaque(userdata).takeUnretainedValue()
+
+        func surfaceView() -> GhosttySurfaceView? {
+            guard target.tag == GHOSTTY_TARGET_SURFACE,
+                  let s = target.target.surface,
+                  let ud = ghostty_surface_userdata(s) else { return nil }
+            return Unmanaged<GhosttySurfaceView>.fromOpaque(ud).takeUnretainedValue()
+        }
+
+        switch action.tag {
+        case GHOSTTY_ACTION_SET_TITLE:
+            guard let view = surfaceView(),
+                  let cTitle = action.action.set_title.title else { return false }
+            let title = String(cString: cTitle)
+            DispatchQueue.main.async {
+                view.title = title
+                rt.delegate?.surfaceTitleChanged(view, title: title)
+            }
+            return true
+
+        case GHOSTTY_ACTION_PWD:
+            guard let view = surfaceView(),
+                  let cPwd = action.action.pwd.pwd else { return false }
+            let pwd = String(cString: cPwd)
+            DispatchQueue.main.async {
+                view.currentPwd = pwd
+                rt.delegate?.surfacePwdChanged(view, pwd: pwd)
+            }
+            return true
+
+        case GHOSTTY_ACTION_RING_BELL:
+            DispatchQueue.main.async { NSSound.beep() }
+            return true
+
+        case GHOSTTY_ACTION_NEW_TAB, GHOSTTY_ACTION_NEW_WINDOW:
+            DispatchQueue.main.async { rt.delegate?.newTabRequested() }
+            return true
+
+        case GHOSTTY_ACTION_MOUSE_SHAPE, GHOSTTY_ACTION_MOUSE_VISIBILITY,
+             GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            return true // accepted, no-op in v1
+
+        default:
+            return false
+        }
+    }
+}
