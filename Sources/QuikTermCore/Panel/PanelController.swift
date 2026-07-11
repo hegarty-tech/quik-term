@@ -1,0 +1,155 @@
+import AppKit
+
+public final class PanelController: NSObject, NSWindowDelegate {
+    public let panel = SlidePanel()
+    public let contentContainer = NSView()
+
+    private var config: QuikConfig
+    private var horizontalThickness: CGFloat
+    private var verticalThickness: CGFloat
+    private var animating = false
+
+    public var isPinned = false
+    public weak var preferredFirstResponder: NSResponder?
+    public var onThicknessChanged: ((Edge, CGFloat) -> Void)?
+    public var onFocusLost: (() -> Void)?
+    public private(set) var isShown = false
+
+    public init(config: QuikConfig,
+                thickness: (horizontal: CGFloat, vertical: CGFloat)) {
+        self.config = config
+        self.horizontalThickness = thickness.horizontal
+        self.verticalThickness = thickness.vertical
+        super.init()
+        panel.delegate = self
+        contentContainer.autoresizingMask = [.width, .height]
+        panel.contentView = contentContainer
+    }
+
+    public var edge: Edge { config.edge }
+
+    public var currentThickness: CGFloat {
+        get { config.edge.isHorizontal ? horizontalThickness : verticalThickness }
+        set {
+            if config.edge.isHorizontal { horizontalThickness = newValue }
+            else { verticalThickness = newValue }
+        }
+    }
+
+    private var targetScreen: NSScreen {
+        switch config.screen {
+        case .main:
+            return NSScreen.screens.first { $0.frame.origin == .zero }
+                ?? NSScreen.main ?? NSScreen.screens[0]
+        case .mouse:
+            let mouse = NSEvent.mouseLocation
+            return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+                ?? NSScreen.main ?? NSScreen.screens[0]
+        }
+    }
+
+    public func toggle() {
+        if isShown { hide() } else { show() }
+    }
+
+    public func show() {
+        guard !animating else { return }
+        animating = true
+        isShown = true
+
+        let vf = targetScreen.visibleFrame
+        let thickness = PanelGeometry.clampThickness(
+            currentThickness, edge: config.edge, visibleFrame: vf)
+        currentThickness = thickness
+        let offscreen = PanelGeometry.offscreenFrame(
+            edge: config.edge, visibleFrame: vf, thickness: thickness)
+        let onscreen = PanelGeometry.onscreenFrame(
+            edge: config.edge, visibleFrame: vf, thickness: thickness)
+
+        panel.setFrame(offscreen, display: false)
+        panel.alphaValue = 0
+        // popUpMenu level lets the panel render above the menu bar while
+        // animating in from the top edge; lowered afterward so IME popups work.
+        panel.level = .popUpMenu
+        panel.makeKeyAndOrderFront(nil)
+        if let responder = preferredFirstResponder {
+            panel.makeFirstResponder(responder)
+        }
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = config.animationDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(onscreen, display: true)
+            panel.animator().alphaValue = 1
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.panel.level = .floating
+            self.panel.makeKey()
+            if let responder = self.preferredFirstResponder {
+                self.panel.makeFirstResponder(responder)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            self.animating = false
+        })
+    }
+
+    public func hide() {
+        guard !animating, isShown else { return }
+        animating = true
+        isShown = false
+
+        let vf = targetScreen.visibleFrame
+        let offscreen = PanelGeometry.offscreenFrame(
+            edge: config.edge, visibleFrame: vf, thickness: currentThickness)
+
+        panel.level = .popUpMenu
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = config.animationDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().setFrame(offscreen, display: true)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.panel.orderOut(nil)
+            self.panel.level = .floating
+            self.animating = false
+        })
+    }
+
+    /// Re-applies config (edge/screen/duration changes). Repositions
+    /// instantly if currently shown.
+    public func apply(config: QuikConfig) {
+        self.config = config
+        if isShown {
+            let vf = targetScreen.visibleFrame
+            let thickness = PanelGeometry.clampThickness(
+                currentThickness, edge: config.edge, visibleFrame: vf)
+            currentThickness = thickness
+            panel.setFrame(
+                PanelGeometry.onscreenFrame(
+                    edge: config.edge, visibleFrame: vf, thickness: thickness),
+                display: true)
+        }
+    }
+
+    /// Live drag-resize support (Task 13): grow/shrink thickness by delta.
+    public func resizeBy(delta: CGFloat) {
+        let vf = targetScreen.visibleFrame
+        let thickness = PanelGeometry.clampThickness(
+            currentThickness + delta, edge: config.edge, visibleFrame: vf)
+        currentThickness = thickness
+        panel.setFrame(
+            PanelGeometry.onscreenFrame(
+                edge: config.edge, visibleFrame: vf, thickness: thickness),
+            display: true)
+    }
+
+    public func endResize() {
+        onThicknessChanged?(config.edge, currentThickness)
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        guard isShown, !animating else { return }
+        onFocusLost?()
+    }
+}

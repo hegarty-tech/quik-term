@@ -3,7 +3,11 @@ import AppKit
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var ghostty: GhosttyRuntime!
-    var debugWindow: NSWindow?
+    var panelController: PanelController!
+    var hotkeyManager = HotkeyManager()
+    var config = QuikConfig.default
+    var configError: String?
+    var sessionStore = SessionStore(url: SessionStore.defaultURL)
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -22,35 +26,47 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             systemSymbolName: "terminal.fill", accessibilityDescription: "QuikTerm")
         statusItem.menu = buildMenu()
 
-        if ProcessInfo.processInfo.environment["QUIKTERM_DEBUG_WINDOW"] == "1" {
-            openDebugWindow()
+        let loaded = QuikConfig.load(from: QuikConfig.defaultURL)
+        config = loaded.config
+        configError = loaded.error
+
+        let session = sessionStore.load()
+        panelController = PanelController(
+            config: config,
+            thickness: (CGFloat(session.horizontalThickness),
+                        CGFloat(session.verticalThickness)))
+
+        // Temporary single surface until tabs land (Task 10).
+        let surfaceView = GhosttySurfaceView(runtime: ghostty, workingDirectory: nil)
+        surfaceView.frame = panelController.contentContainer.bounds
+        surfaceView.autoresizingMask = [.width, .height]
+        panelController.contentContainer.addSubview(surfaceView)
+        panelController.preferredFirstResponder = surfaceView
+
+        if let spec = HotkeySpec.parse(config.hotkey) {
+            hotkeyManager.onHotkey = { [weak self] in self?.panelController.toggle() }
+            hotkeyManager.register(spec)
+        } else {
+            NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
+        }
+
+        if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
+            panelController.show()
         }
     }
 
     func buildMenu() -> NSMenu {
         let menu = NSMenu()
-        let debugItem = NSMenuItem(title: "Debug Terminal Window",
-                                   action: #selector(openDebugWindow), keyEquivalent: "")
-        debugItem.target = self
-        menu.addItem(debugItem)
+        let toggleItem = NSMenuItem(title: "Show/Hide Terminal",
+                                    action: #selector(togglePanel), keyEquivalent: "")
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit QuikTerm",
                                 action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         return menu
     }
 
-    @objc func openDebugWindow() {
-        let surfaceView = GhosttySurfaceView(runtime: ghostty, workingDirectory: nil)
-        let window = NSWindow(
-            contentRect: NSRect(x: 200, y: 200, width: 900, height: 600),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered, defer: false)
-        window.title = "QuikTerm Debug"
-        window.contentView = surfaceView
-        window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(surfaceView)
-        NSApp.activate(ignoringOtherApps: true)
-        debugWindow = window
-    }
+    @objc func togglePanel() { panelController.toggle() }
 }
