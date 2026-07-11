@@ -1,6 +1,6 @@
 import AppKit
 
-public final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var statusItem: NSStatusItem!
     var ghostty: GhosttyRuntime!
     var panelController: PanelController!
@@ -91,6 +91,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
 
+        panelController.onFocusLost = { [weak self] in
+            guard let self else { return }
+            guard self.config.autoHide, !self.panelController.isPinned else { return }
+            self.panelController.hide()
+        }
+
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
         }
@@ -163,6 +169,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                     action: #selector(togglePanel), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        let pinItem = NSMenuItem(title: "Pin (Ignore Focus Loss)",
+                                 action: #selector(togglePin), keyEquivalent: "")
+        pinItem.target = self
+        menu.addItem(pinItem)
+
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit QuikTerm",
                                 action: #selector(NSApplication.terminate(_:)),
@@ -175,6 +187,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             tabManager.newTab(cwd: nil)
         }
         panelController.toggle()
+    }
+
+    @objc func togglePin() {
+        panelController.isPinned.toggle()
+        refreshTabBar()
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(togglePin) {
+            menuItem.state = panelController.isPinned ? .on : .off
+        }
+        return true
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
