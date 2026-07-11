@@ -8,6 +8,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     var config = QuikConfig.default
     var configError: String?
     var sessionStore = SessionStore(url: SessionStore.defaultURL)
+    var tabManager: TabManager!
+    var contentView: PanelContentView!
+    var keyMonitor: Any?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -36,23 +39,95 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             thickness: (CGFloat(session.horizontalThickness),
                         CGFloat(session.verticalThickness)))
 
-        // Temporary single surface until tabs land (Task 10).
-        let surfaceView = GhosttySurfaceView(runtime: ghostty, workingDirectory: nil)
-        surfaceView.frame = panelController.contentContainer.bounds
-        surfaceView.autoresizingMask = [.width, .height]
-        panelController.contentContainer.addSubview(surfaceView)
-        panelController.preferredFirstResponder = surfaceView
+        tabManager = TabManager(viewFactory: { [weak self] cwd in
+            guard let self else { return NSView() }
+            return GhosttySurfaceView(runtime: self.ghostty, workingDirectory: cwd)
+        })
+
+        let tabBar = TabBarView()
+        contentView = PanelContentView(tabBar: tabBar)
+        contentView.placement = TabBarPlacement.resolve(edge: config.edge)
+        contentView.frame = panelController.contentContainer.bounds
+        contentView.autoresizingMask = [.width, .height]
+        panelController.contentContainer.addSubview(contentView)
+
+        tabBar.onSelect = { [weak self] i in self?.tabManager.select(index: i) }
+        tabBar.onClose = { [weak self] i in self?.tabManager.closeTab(at: i) }
+        tabBar.onNewTab = { [weak self] in
+            guard let self else { return }
+            _ = self.tabManager.newTab(
+                cwd: self.tabManager.activeTab?.lastCwd)
+        }
+        tabBar.onTogglePin = { [weak self] in
+            guard let self else { return }
+            self.panelController.isPinned.toggle()
+            self.refreshTabBar()
+        }
+
+        tabManager.onChange = { [weak self] in self?.tabsDidChange() }
+        ghostty.delegate = self
+
+        _ = tabManager.newTab(cwd: nil)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panelController.panel.isKeyWindow else { return event }
+            return self.handleShortcut(event) ? nil : event
+        }
 
         if let spec = HotkeySpec.parse(config.hotkey) {
-            hotkeyManager.onHotkey = { [weak self] in self?.panelController.toggle() }
+            hotkeyManager.onHotkey = { [weak self] in self?.togglePanel() }
             hotkeyManager.register(spec)
         } else {
             NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
         }
 
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
-            panelController.show()
+            togglePanel()
         }
+    }
+
+    func tabsDidChange() {
+        if tabManager.isEmpty {
+            contentView.setTerminalView(nil)
+            if panelController.isShown { panelController.hide() }
+            refreshTabBar()
+            return
+        }
+        for tab in tabManager.tabs {
+            (tab.view as? GhosttySurfaceView)?
+                .setOccluded(tab !== tabManager.activeTab)
+        }
+        contentView.setTerminalView(tabManager.activeTab?.view)
+        panelController.preferredFirstResponder = tabManager.activeTab?.view
+        refreshTabBar()
+    }
+
+    func refreshTabBar() {
+        contentView.tabBar.update(
+            tabs: tabManager.tabs,
+            activeIndex: tabManager.activeIndex,
+            pinned: panelController.isPinned)
+    }
+
+    func handleShortcut(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers ?? ""
+        if flags == .command {
+            switch chars {
+            case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
+            case "w": tabManager.closeActiveTab(); return true
+            case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+                tabManager.select(index: Int(chars)! - 1); return true
+            default: return false
+            }
+        }
+        if flags == .control, event.keyCode == 48 { // tab key
+            tabManager.selectNext(); return true
+        }
+        if flags == [.control, .shift], event.keyCode == 48 {
+            tabManager.selectPrevious(); return true
+        }
+        return false
     }
 
     func buildMenu() -> NSMenu {
@@ -68,5 +143,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    @objc func togglePanel() { panelController.toggle() }
+    @objc func togglePanel() {
+        if !panelController.isShown, tabManager.isEmpty {
+            tabManager.newTab(cwd: nil)
+        }
+        panelController.toggle()
+    }
+}
+
+extension AppDelegate: GhosttyRuntimeDelegate {
+    public func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String) {
+        tabManager.tab(for: view)?.title = title
+        refreshTabBar()
+    }
+
+    public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
+        tabManager.tab(for: view)?.lastCwd = pwd
+        // Session save wiring lands in Task 11.
+    }
+
+    public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
+        guard let tab = tabManager.tab(for: view),
+              let index = tabManager.tabs.firstIndex(where: { $0 === tab }) else { return }
+        tabManager.closeTab(at: index)
+    }
+
+    public func newTabRequested() {
+        tabManager.newTab(cwd: tabManager.activeTab?.lastCwd)
+    }
 }
