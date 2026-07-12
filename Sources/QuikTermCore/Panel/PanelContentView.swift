@@ -52,13 +52,11 @@ public final class PanelContentView: NSView {
             tabBar.frame = NSRect(x: 0, y: b.height - t, width: b.width, height: t)
             terminalView?.frame = NSRect(x: 0, y: 0, width: b.width, height: b.height - t)
         case .left:
-            let w: CGFloat = 140
-            tabBar.frame = NSRect(x: 0, y: 0, width: w, height: b.height)
-            terminalView?.frame = NSRect(x: w, y: 0, width: b.width - w, height: b.height)
+            tabBar.frame = NSRect(x: 0, y: 0, width: t, height: b.height)
+            terminalView?.frame = NSRect(x: t, y: 0, width: b.width - t, height: b.height)
         case .right:
-            let w: CGFloat = 140
-            tabBar.frame = NSRect(x: b.width - w, y: 0, width: w, height: b.height)
-            terminalView?.frame = NSRect(x: 0, y: 0, width: b.width - w, height: b.height)
+            tabBar.frame = NSRect(x: b.width - t, y: 0, width: t, height: b.height)
+            terminalView?.frame = NSRect(x: 0, y: 0, width: b.width - t, height: b.height)
         }
         tabBar.placement = placement
 

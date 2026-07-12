@@ -23,7 +23,6 @@ public enum ConfigError: Error, CustomStringConvertible {
 public struct QuikConfig: Equatable {
     public var edge: Edge = .top
     public var hotkey: String = "ctrl+`"
-    public var autoHide: Bool = true
     public var screen: ScreenChoice = .main
     public var animationDuration: Double = 0.18
 
@@ -44,7 +43,6 @@ public struct QuikConfig: Equatable {
             c.edge = e
         }
         if let s = table["hotkey"]?.string { c.hotkey = s }
-        if let b = table["auto_hide"]?.bool { c.autoHide = b }
         if let s = table["screen"]?.string {
             guard let sc = ScreenChoice(rawValue: s) else {
                 throw ConfigError.invalidValue(key: "screen", value: s)
@@ -76,7 +74,6 @@ public struct QuikConfig: Equatable {
         """
         edge = "\(edge.rawValue)"
         hotkey = "\(hotkey)"
-        auto_hide = \(autoHide)
         screen = "\(screen.rawValue)"
         animation_duration = \(animationDuration)
         """

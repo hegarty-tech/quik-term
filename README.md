@@ -28,12 +28,13 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
 
     edge = "top"                # top | bottom | left | right
     hotkey = "ctrl+`"           # e.g. "cmd+shift+t", "f12"
-    auto_hide = true
     screen = "main"             # main | mouse
     animation_duration = 0.18
 
-The menu bar icon has quick toggles (edge, pin, reload). Picking an edge
-from the menu rewrites the config file (comments are not preserved).
+The panel only hides via the hotkey (or the menu bar toggle) — losing
+focus never hides it. The menu bar icon has quick toggles (edge, reload).
+Picking an edge from the menu rewrites the config file (comments are not
+preserved).
 
 ## Known v1 limitations
 

@@ -9,10 +9,8 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private var verticalThickness: CGFloat
     private var animating = false
 
-    public var isPinned = false
     public weak var preferredFirstResponder: NSResponder?
     public var onThicknessChanged: ((Edge, CGFloat) -> Void)?
-    public var onFocusLost: (() -> Void)?
     public var onVisibilityChanged: ((Bool) -> Void)?
     public private(set) var isShown = false
 
@@ -153,10 +151,5 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     public func endResize() {
         onThicknessChanged?(config.edge, currentThickness)
-    }
-
-    public func windowDidResignKey(_ notification: Notification) {
-        guard isShown, !animating else { return }
-        onFocusLost?()
     }
 }

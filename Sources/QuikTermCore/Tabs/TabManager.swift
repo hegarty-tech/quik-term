@@ -10,6 +10,28 @@ public final class Tab {
         self.view = view
         self.lastCwd = cwd
     }
+
+    /// Label shown in the tab bar: just the current directory's name,
+    /// never the user@host shell title.
+    public var displayTitle: String {
+        if let cwd = lastCwd, !cwd.isEmpty {
+            return Tab.directoryLabel(cwd)
+        }
+        // Shells that don't emit OSC 7 still put a path in the title,
+        // e.g. "user@host: ~/work" — salvage the trailing path.
+        if let range = title.range(of: ": ", options: .backwards) {
+            let path = String(title[range.upperBound...])
+            if path.hasPrefix("/") || path.hasPrefix("~") {
+                return Tab.directoryLabel(path)
+            }
+        }
+        return "Terminal"
+    }
+
+    private static func directoryLabel(_ path: String) -> String {
+        if path == "~" || path == NSHomeDirectory() { return "~" }
+        return (path as NSString).lastPathComponent
+    }
 }
 
 public final class TabManager {

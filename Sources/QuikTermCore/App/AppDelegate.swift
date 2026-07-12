@@ -65,12 +65,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             _ = self.tabManager.newTab(
                 cwd: self.tabManager.activeTab?.lastCwd)
         }
-        tabBar.onTogglePin = { [weak self] in
-            guard let self else { return }
-            self.panelController.isPinned.toggle()
-            self.refreshTabBar()
-        }
-
         tabManager.onChange = { [weak self] in self?.tabsDidChange() }
         ghostty.delegate = self
 
@@ -93,12 +87,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         applyConfig()
 
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
-
-        panelController.onFocusLost = { [weak self] in
-            guard let self else { return }
-            guard self.config.autoHide, !self.panelController.isPinned else { return }
-            self.panelController.hide()
-        }
 
         panelController.onVisibilityChanged = { [weak self] visible in
             guard let self, let active = self.tabManager.activeTab?.view as? GhosttySurfaceView else { return }
@@ -149,8 +137,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func refreshTabBar() {
         contentView.tabBar.update(
             tabs: tabManager.tabs,
-            activeIndex: tabManager.activeIndex,
-            pinned: panelController.isPinned)
+            activeIndex: tabManager.activeIndex)
     }
 
     func handleShortcut(_ event: NSEvent) -> Bool {
@@ -180,11 +167,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                                     action: #selector(togglePanel), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
-
-        let pinItem = NSMenuItem(title: "Pin (Ignore Focus Loss)",
-                                 action: #selector(togglePin), keyEquivalent: "")
-        pinItem.target = self
-        menu.addItem(pinItem)
 
         let edgeMenu = NSMenu()
         for edge in Edge.allCases {
@@ -219,11 +201,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             tabManager.newTab(cwd: nil)
         }
         panelController.toggle()
-    }
-
-    @objc func togglePin() {
-        panelController.isPinned.toggle()
-        refreshTabBar()
     }
 
     @objc func pickEdge(_ sender: NSMenuItem) {
@@ -288,9 +265,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(togglePin) {
-            menuItem.state = panelController.isPinned ? .on : .off
-        }
         if menuItem.action == #selector(pickEdge(_:)) {
             menuItem.state =
                 (menuItem.representedObject as? String) == config.edge.rawValue
@@ -315,6 +289,7 @@ extension AppDelegate: GhosttyRuntimeDelegate {
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
         tabManager.tab(for: view)?.lastCwd = pwd
+        refreshTabBar()
         persistSession()
     }
 

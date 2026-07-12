@@ -6,7 +6,6 @@ final class QuikConfigTests: XCTestCase {
         let c = QuikConfig.default
         XCTAssertEqual(c.edge, .top)
         XCTAssertEqual(c.hotkey, "ctrl+`")
-        XCTAssertTrue(c.autoHide)
         XCTAssertEqual(c.screen, .main)
         XCTAssertEqual(c.animationDuration, 0.18, accuracy: 0.0001)
     }
@@ -15,14 +14,12 @@ final class QuikConfigTests: XCTestCase {
         let toml = """
         edge = "right"
         hotkey = "cmd+shift+t"
-        auto_hide = false
         screen = "mouse"
         animation_duration = 0.3
         """
         let c = try QuikConfig.parse(toml: toml)
         XCTAssertEqual(c.edge, .right)
         XCTAssertEqual(c.hotkey, "cmd+shift+t")
-        XCTAssertFalse(c.autoHide)
         XCTAssertEqual(c.screen, .mouse)
         XCTAssertEqual(c.animationDuration, 0.3, accuracy: 0.0001)
     }
@@ -62,7 +59,6 @@ final class QuikConfigTests: XCTestCase {
     func testTomlRoundTrip() throws {
         var c = QuikConfig.default
         c.edge = .left
-        c.autoHide = false
         let reparsed = try QuikConfig.parse(toml: c.tomlString())
         XCTAssertEqual(reparsed, c)
     }

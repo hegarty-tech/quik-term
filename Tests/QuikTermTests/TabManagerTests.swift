@@ -75,4 +75,30 @@ final class TabManagerTests: XCTestCase {
         m.closeTab(at: 0)
         XCTAssertEqual(count, 2)
     }
+
+    func testDisplayTitleUsesCwdBasename() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: "/Users/someone/work/quik-term")
+        XCTAssertEqual(tab.displayTitle, "quik-term")
+    }
+
+    func testDisplayTitleHomeShowsTilde() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: NSHomeDirectory())
+        XCTAssertEqual(tab.displayTitle, "~")
+    }
+
+    func testDisplayTitleFallsBackToTitlePath() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        tab.title = "user@machine: ~/work/projects"
+        XCTAssertEqual(tab.displayTitle, "projects")
+    }
+
+    func testDisplayTitleIgnoresNonPathTitle() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        tab.title = "user@machine: vim"
+        XCTAssertEqual(tab.displayTitle, "Terminal")
+    }
 }
