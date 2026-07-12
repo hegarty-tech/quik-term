@@ -49,7 +49,8 @@ Each tab can be split into panes, Ghostty-style:
 Splits (orientation, sizes, and each pane's directory) are restored across
 restarts. If a pane had a foreground app running when QuikTerm quit (vim,
 htop, ssh…), the same command is re-run in the restored pane; idle shells
-are left alone.
+are left alone. Font zoom (`cmd+=` / `cmd+-` / `cmd+0` to reset) is
+remembered per pane and restored too.
 
 ## Known v1 limitations
 

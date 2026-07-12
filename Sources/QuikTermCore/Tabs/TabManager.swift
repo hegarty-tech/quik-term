@@ -36,7 +36,8 @@ public final class Tab {
     /// leaf's working directory, `commandFor` its foreground command.
     public func layoutSnapshot(
         cwdFor: (NSView) -> String?,
-        commandFor: (NSView) -> String? = { _ in nil }
+        commandFor: (NSView) -> String? = { _ in nil },
+        zoomFor: (NSView) -> Int = { _ in 0 }
     ) -> PaneLayoutSession {
         func walk(_ node: NSView) -> PaneLayoutSession {
             if let split = node as? PaneSplitView, split.arrangedSubviews.count == 2 {
@@ -46,11 +47,13 @@ public final class Tab {
                               first: walk(split.arrangedSubviews[0]),
                               second: walk(split.arrangedSubviews[1]))
             }
+            let zoom = zoomFor(node)
             return .leaf(cwd: cwdFor(node) ?? NSHomeDirectory(),
-                         command: commandFor(node))
+                         command: commandFor(node),
+                         zoom: zoom == 0 ? nil : zoom)
         }
         guard let root = view.subviews.first else {
-            return .leaf(cwd: lastCwd ?? NSHomeDirectory(), command: nil)
+            return .leaf(cwd: lastCwd ?? NSHomeDirectory(), command: nil, zoom: nil)
         }
         return walk(root)
     }
@@ -275,7 +278,7 @@ public final class TabManager {
         factory: (String?) -> NSView, panes: inout [NSView]
     ) -> NSView {
         switch layout {
-        case .leaf(let cwd, _):
+        case .leaf(let cwd, _, _):
             let pane = factory(cwd)
             pane.frame = NSRect(origin: .zero, size: size)
             panes.append(pane)

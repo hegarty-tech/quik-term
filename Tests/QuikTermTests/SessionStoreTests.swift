@@ -34,10 +34,10 @@ final class SessionStoreTests: XCTestCase {
     func testSplitLayoutRoundTrips() {
         let layout = PaneLayoutSession.split(
             sideBySide: true, ratio: 0.3,
-            first: .leaf(cwd: "/tmp", command: "vim notes.txt"),
+            first: .leaf(cwd: "/tmp", command: "vim notes.txt", zoom: 2),
             second: .split(sideBySide: false, ratio: 0.5,
-                           first: .leaf(cwd: "/usr", command: nil),
-                           second: .leaf(cwd: "/", command: nil)))
+                           first: .leaf(cwd: "/usr", command: nil, zoom: -1),
+                           second: .leaf(cwd: "/", command: nil, zoom: nil)))
         var state = SessionState.default
         state.tabs = [TabSession(cwd: "/tmp", layout: layout)]
         let store = SessionStore(url: tempURL())
@@ -45,6 +45,8 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(store.load(), state)
         XCTAssertEqual(layout.leafCommands, ["vim notes.txt", nil, nil])
         XCTAssertTrue(layout.hasCommand)
+        XCTAssertEqual(layout.leafZooms, [2, -1, 0])
+        XCTAssertTrue(layout.hasZoom)
     }
 
     func testLoadSessionWithoutColorField() throws {

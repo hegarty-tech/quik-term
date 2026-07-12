@@ -88,6 +88,30 @@ public final class GhosttySurfaceView: NSView {
         if let surface { ghostty_surface_set_occlusion(surface, !occluded) }
     }
 
+    /// Net font-zoom steps applied to this surface (0 = default size).
+    /// Tracked here because libghostty exposes no font-size getter.
+    public private(set) var zoomSteps: Int = 0
+
+    /// Zooms the terminal font by `steps` points (positive = larger).
+    public func adjustFontSize(steps: Int) {
+        guard let surface, steps != 0 else { return }
+        let action = steps > 0 ? "increase_font_size:1" : "decrease_font_size:1"
+        for _ in 0..<abs(steps) {
+            _ = action.withCString {
+                ghostty_surface_binding_action(surface, $0, UInt(strlen($0)))
+            }
+        }
+        zoomSteps += steps
+    }
+
+    public func resetFontSize() {
+        guard let surface else { return }
+        _ = "reset_font_size".withCString {
+            ghostty_surface_binding_action(surface, $0, UInt(strlen($0)))
+        }
+        zoomSteps = 0
+    }
+
     /// Shell-quoted command line of whatever is running in the foreground,
     /// or nil when the shell is idle.
     public var foregroundCommand: String? {

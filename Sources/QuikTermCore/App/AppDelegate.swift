@@ -92,9 +92,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                     tab = tabManager.newTab(
                         layout: layout.mapCwd { SessionStore.validatedCwd($0) })
                     tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
-                    for (pane, command) in zip(tab.panes, layout.leafCommands) {
-                        if let command, let surfaceView = pane as? GhosttySurfaceView {
+                    let commands = layout.leafCommands
+                    let zooms = layout.leafZooms
+                    for (i, pane) in tab.panes.enumerated() {
+                        guard let surfaceView = pane as? GhosttySurfaceView
+                        else { continue }
+                        if i < commands.count, let command = commands[i] {
                             surfaceView.runWhenReady(command)
+                        }
+                        if i < zooms.count {
+                            surfaceView.adjustFontSize(steps: zooms[i])
                         }
                     }
                 } else {
@@ -167,11 +174,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                     captureCommands
                         ? (pane as? GhosttySurfaceView)?.foregroundCommand
                         : nil
-                })
+                },
+                zoomFor: { ($0 as? GhosttySurfaceView)?.zoomSteps ?? 0 })
+            let keepLayout = tab.panes.count > 1 || layout.hasCommand || layout.hasZoom
             return TabSession(
                 cwd: tab.lastCwd ?? NSHomeDirectory(),
                 color: tab.color?.rawValue,
-                layout: tab.panes.count > 1 || layout.hasCommand ? layout : nil)
+                layout: keepLayout ? layout : nil)
         }
         state.activeTabIndex = tabManager.activeIndex
         state.horizontalThickness = Double(panelController.thickness(for: .top))
@@ -211,8 +220,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 return true
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
                 tabManager.select(index: Int(chars)! - 1); return true
+            case "=", "+": zoomActivePane(steps: 1); return true
+            case "-": zoomActivePane(steps: -1); return true
+            case "0": zoomActivePane(steps: 0); return true
             default: return false
             }
+        }
+        if flags == [.command, .shift], chars == "=" || chars == "+" {
+            zoomActivePane(steps: 1)
+            return true
         }
         if flags == [.command, .shift], chars == "d" {
             splitAndFocus(sideBySide: false)
@@ -249,6 +265,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case 126: return .up
         default: return nil
         }
+    }
+
+    /// Zoom the focused pane's font; 0 steps means reset. Tracked here (not
+    /// left to ghostty's own bindings) so the zoom persists in the session.
+    func zoomActivePane(steps: Int) {
+        guard let pane = tabManager.activeTab?.activePane as? GhosttySurfaceView
+        else { return }
+        if steps == 0 {
+            pane.resetFontSize()
+        } else {
+            pane.adjustFontSize(steps: steps)
+        }
+        persistSession()
     }
 
     func splitAndFocus(sideBySide: Bool) {

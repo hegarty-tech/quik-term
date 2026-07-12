@@ -3,13 +3,13 @@ import Foundation
 /// Recursive snapshot of a tab's pane tree. `ratio` is the leading
 /// pane's share of the split (0-1).
 public indirect enum PaneLayoutSession: Codable, Equatable {
-    case leaf(cwd: String, command: String?)
+    case leaf(cwd: String, command: String?, zoom: Int?)
     case split(sideBySide: Bool, ratio: Double,
                first: PaneLayoutSession, second: PaneLayoutSession)
 
     public var firstCwd: String? {
         switch self {
-        case .leaf(let cwd, _): return cwd
+        case .leaf(let cwd, _, _): return cwd
         case .split(_, _, let first, _): return first.firstCwd
         }
     }
@@ -18,9 +18,18 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
     /// produced when the layout is rebuilt.
     public var leafCommands: [String?] {
         switch self {
-        case .leaf(_, let command): return [command]
+        case .leaf(_, let command, _): return [command]
         case .split(_, _, let first, let second):
             return first.leafCommands + second.leafCommands
+        }
+    }
+
+    /// Font-zoom steps per leaf, depth-first (0 = default size).
+    public var leafZooms: [Int] {
+        switch self {
+        case .leaf(_, _, let zoom): return [zoom ?? 0]
+        case .split(_, _, let first, let second):
+            return first.leafZooms + second.leafZooms
         }
     }
 
@@ -28,10 +37,14 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
         leafCommands.contains { $0 != nil }
     }
 
+    public var hasZoom: Bool {
+        leafZooms.contains { $0 != 0 }
+    }
+
     public func mapCwd(_ transform: (String) -> String) -> PaneLayoutSession {
         switch self {
-        case .leaf(let cwd, let command):
-            return .leaf(cwd: transform(cwd), command: command)
+        case .leaf(let cwd, let command, let zoom):
+            return .leaf(cwd: transform(cwd), command: command, zoom: zoom)
         case .split(let sideBySide, let ratio, let first, let second):
             return .split(sideBySide: sideBySide, ratio: ratio,
                           first: first.mapCwd(transform),
