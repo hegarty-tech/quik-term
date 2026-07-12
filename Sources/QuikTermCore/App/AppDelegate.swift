@@ -43,7 +43,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         tabManager = TabManager(viewFactory: { [weak self] cwd in
             guard let self else { return NSView() }
-            return GhosttySurfaceView(runtime: self.ghostty, workingDirectory: cwd)
+            let surfaceView = GhosttySurfaceView(runtime: self.ghostty, workingDirectory: cwd)
+            surfaceView.onFocus = { [weak self, weak surfaceView] in
+                guard let self, let surfaceView else { return }
+                self.paneDidFocus(surfaceView)
+            }
+            return surfaceView
         })
 
         let tabBar = TabBarView()
@@ -65,6 +70,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             _ = self.tabManager.newTab(
                 cwd: self.tabManager.activeTab?.lastCwd)
         }
+        tabBar.onSetColor = { [weak self] i, color in
+            guard let self, self.tabManager.tabs.indices.contains(i) else { return }
+            self.tabManager.tabs[i].color = color
+            self.refreshTabBar()
+            self.persistSession()
+        }
+
         tabManager.onChange = { [weak self] in self?.tabsDidChange() }
         ghostty.delegate = self
 
@@ -72,7 +84,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             _ = tabManager.newTab(cwd: nil)
         } else {
             for tabSession in session.tabs {
-                _ = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
+                let tab: Tab
+                if let layout = tabSession.layout {
+                    tab = tabManager.newTab(
+                        layout: layout.mapCwd { SessionStore.validatedCwd($0) })
+                    tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
+                    for (pane, command) in zip(tab.panes, layout.leafCommands) {
+                        if let command, let surfaceView = pane as? GhosttySurfaceView {
+                            surfaceView.runWhenReady(command)
+                        }
+                    }
+                } else {
+                    tab = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
+                }
+                tab.color = tabSession.color.flatMap(TabColor.init(rawValue:))
             }
             tabManager.select(index: min(
                 session.activeTabIndex, tabManager.tabs.count - 1))
@@ -89,9 +114,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
 
         panelController.onVisibilityChanged = { [weak self] visible in
-            guard let self, let active = self.tabManager.activeTab?.view as? GhosttySurfaceView else { return }
-            active.setOccluded(!visible)
-            if let surface = active.surface { ghostty_surface_set_focus(surface, visible) }
+            guard let self, let tab = self.tabManager.activeTab else { return }
+            for pane in tab.panes {
+                guard let surfaceView = pane as? GhosttySurfaceView else { continue }
+                surfaceView.setOccluded(!visible)
+                if let surface = surfaceView.surface {
+                    ghostty_surface_set_focus(surface, visible && pane === tab.activePane)
+                }
+            }
         }
 
         // Test seam: lets headless verification drive the show path.
@@ -110,19 +140,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         for tab in tabManager.tabs {
             let isActive = tab === tabManager.activeTab
-            (tab.view as? GhosttySurfaceView)?
-                .setOccluded(isActive ? !panelController.isShown : true)
+            for pane in tab.panes {
+                (pane as? GhosttySurfaceView)?
+                    .setOccluded(isActive ? !panelController.isShown : true)
+            }
         }
-        contentView.setTerminalView(tabManager.activeTab?.view)
-        panelController.preferredFirstResponder = tabManager.activeTab?.view
+        contentView.setTerminalView(tabManager.activeTab?.view,
+                                    focus: tabManager.activeTab?.activePane)
+        panelController.preferredFirstResponder = tabManager.activeTab?.activePane
         refreshTabBar()
         persistSession()
     }
 
-    func snapshotSession() -> SessionState {
+    /// `captureCommands` records each pane's foreground process for
+    /// relaunch; only done for the final save at quit (it costs a sysctl
+    /// per pane).
+    func snapshotSession(captureCommands: Bool = false) -> SessionState {
         var state = SessionState.default
-        state.tabs = tabManager.tabs.map {
-            TabSession(cwd: $0.lastCwd ?? NSHomeDirectory())
+        state.tabs = tabManager.tabs.map { tab in
+            let layout = tab.layoutSnapshot(
+                cwdFor: { ($0 as? GhosttySurfaceView)?.currentPwd ?? tab.lastCwd },
+                commandFor: { pane in
+                    captureCommands
+                        ? (pane as? GhosttySurfaceView)?.foregroundCommand
+                        : nil
+                })
+            return TabSession(
+                cwd: tab.lastCwd ?? NSHomeDirectory(),
+                color: tab.color?.rawValue,
+                layout: tab.panes.count > 1 || layout.hasCommand ? layout : nil)
         }
         state.activeTabIndex = tabManager.activeIndex
         state.horizontalThickness = Double(panelController.thickness(for: .top))
@@ -141,15 +187,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     func handleShortcut(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let chars = event.charactersIgnoringModifiers ?? ""
+        // Arrow keys set .function and .numericPad — strip them so exact
+        // modifier comparisons still match.
+        let flags = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .numericPad])
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
         if flags == .command {
             switch chars {
             case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
-            case "w": tabManager.closeActiveTab(); return true
+            case "w": tabManager.closeActivePaneOrTab(); return true
+            case "d":
+                splitAndFocus(sideBySide: true)
+                return true
+            case "]", "[":
+                guard let tab = tabManager.activeTab, let pane = tab.activePane
+                else { return true }
+                focusPane(tab.pane(after: pane, offset: chars == "]" ? 1 : -1))
+                return true
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
                 tabManager.select(index: Int(chars)! - 1); return true
             default: return false
+            }
+        }
+        if flags == [.command, .shift], chars == "d" {
+            splitAndFocus(sideBySide: false)
+            return true
+        }
+        if flags == [.command, .option], let direction = Self.arrowDirection(event) {
+            focusPane(tabManager.activeTab?.neighbor(direction))
+            return true
+        }
+        if flags == [.command, .control] {
+            if let direction = Self.arrowDirection(event) {
+                tabManager.activeTab?.resizeActivePane(direction, by: 30)
+                return true
+            }
+            if chars == "=" {
+                tabManager.activeTab?.equalizeSplits()
+                return true
             }
         }
         if flags == .control, event.keyCode == 48 { // tab key
@@ -159,6 +235,50 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             tabManager.selectPrevious(); return true
         }
         return false
+    }
+
+    private static func arrowDirection(_ event: NSEvent) -> PaneDirection? {
+        switch event.keyCode {
+        case 123: return .left
+        case 124: return .right
+        case 125: return .down
+        case 126: return .up
+        default: return nil
+        }
+    }
+
+    func splitAndFocus(sideBySide: Bool) {
+        let pane = tabManager.splitActivePane(
+            cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
+        // Defer one runloop tick so the new surface is attached to the
+        // window before it takes first responder and ghostty focus.
+        DispatchQueue.main.async { [weak self] in self?.focusPane(pane) }
+    }
+
+    func focusPane(_ pane: NSView?) {
+        guard let pane else { return }
+        tabManager.activeTab?.activePane = pane
+        panelController.preferredFirstResponder = pane
+        panelController.panel.makeFirstResponder(pane)
+        // makeFirstResponder no-ops when AppKit already considers the pane
+        // first responder, skipping becomeFirstResponder — re-assert the
+        // ghostty-level focus so keyboard input actually lands there.
+        for other in tabManager.activeTab?.panes ?? [] {
+            guard let surfaceView = other as? GhosttySurfaceView,
+                  let surface = surfaceView.surface else { continue }
+            ghostty_surface_set_focus(surface, other === pane)
+        }
+    }
+
+    func paneDidFocus(_ view: GhosttySurfaceView) {
+        guard let tab = tabManager.tab(for: view) else { return }
+        tab.activePane = view
+        panelController.preferredFirstResponder = view
+        if tab === tabManager.activeTab, let pwd = view.currentPwd, pwd != tab.lastCwd {
+            tab.lastCwd = pwd
+            refreshTabBar()
+            persistSession()
+        }
     }
 
     func buildMenu() -> NSMenu {
@@ -277,26 +397,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        sessionStore.saveNow(snapshotSession())
+        sessionStore.saveNow(snapshotSession(captureCommands: true))
     }
 }
 
 extension AppDelegate: GhosttyRuntimeDelegate {
     public func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String) {
-        tabManager.tab(for: view)?.title = title
+        guard let tab = tabManager.tab(for: view), tab.activePane === view else { return }
+        tab.title = title
         refreshTabBar()
     }
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
-        tabManager.tab(for: view)?.lastCwd = pwd
+        guard let tab = tabManager.tab(for: view), tab.activePane === view else { return }
+        tab.lastCwd = pwd
         refreshTabBar()
         persistSession()
     }
 
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
-        guard let tab = tabManager.tab(for: view),
-              let index = tabManager.tabs.firstIndex(where: { $0 === tab }) else { return }
-        tabManager.closeTab(at: index)
+        tabManager.closePane(view)
     }
 
     public func newTabRequested() {

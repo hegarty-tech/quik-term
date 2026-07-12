@@ -9,8 +9,9 @@ public final class TabBarView: NSView {
     public var onSelect: ((Int) -> Void)?
     public var onClose: ((Int) -> Void)?
     public var onNewTab: (() -> Void)?
+    public var onSetColor: ((Int, TabColor?) -> Void)?
 
-    private var tabs: [(title: String, active: Bool)] = []
+    private var tabs: [(title: String, active: Bool, color: TabColor?)] = []
     private let stack = NSStackView()
     private var axisConstraints: [NSLayoutConstraint] = []
 
@@ -28,7 +29,9 @@ public final class TabBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     public func update(tabs: [Tab], activeIndex: Int) {
-        self.tabs = tabs.enumerated().map { ($0.element.displayTitle, $0.offset == activeIndex) }
+        self.tabs = tabs.enumerated().map {
+            ($0.element.displayTitle, $0.offset == activeIndex, $0.element.color)
+        }
         rebuild()
     }
 
@@ -58,9 +61,10 @@ public final class TabBarView: NSView {
         for (i, tab) in tabs.enumerated() {
             let item = TabItemView(
                 index: i, title: tab.title, active: tab.active,
-                vertical: !placement.isHorizontal)
+                vertical: !placement.isHorizontal, color: tab.color)
             item.onSelect = { [weak self] i in self?.onSelect?(i) }
             item.onClose = { [weak self] i in self?.onClose?(i) }
+            item.onColor = { [weak self] i, c in self?.onSetColor?(i, c) }
             stack.addArrangedSubview(item)
         }
 
@@ -81,6 +85,7 @@ public final class TabBarView: NSView {
 private final class TabItemView: NSView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
+    var onColor: ((Int, TabColor?) -> Void)?
 
     private static let cross: CGFloat = 22       // size across the bar
     private static let maxExtent: CGFloat = 160  // size along the bar
@@ -94,14 +99,16 @@ private final class TabItemView: NSView {
     private let index: Int
     private let active: Bool
     private let vertical: Bool
+    private let color: TabColor?
     private let fittedTitle: String
     private let textSize: NSSize
     private let extent: CGFloat
 
-    init(index: Int, title: String, active: Bool, vertical: Bool) {
+    init(index: Int, title: String, active: Bool, vertical: Bool, color: TabColor?) {
         self.index = index
         self.active = active
         self.vertical = vertical
+        self.color = color
 
         let maxTextWidth = Self.maxExtent - Self.leadPad - Self.closeZone
         var t = title
@@ -133,7 +140,9 @@ private final class TabItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let bg = NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5)
-        NSColor.labelColor.withAlphaComponent(active ? 0.18 : 0.05).setFill()
+        let fill = color.map { $0.nsColor.withAlphaComponent(active ? 0.55 : 0.25) }
+            ?? NSColor.labelColor.withAlphaComponent(active ? 0.18 : 0.05)
+        fill.setFill()
         bg.fill()
 
         let attrs: [NSAttributedString.Key: Any] = [
@@ -192,11 +201,61 @@ private final class TabItemView: NSView {
     // MARK: Interaction
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            showColorMenu(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         if closeRect().contains(point) || event.modifierFlags.contains(.option) {
             onClose?(index)
         } else {
             onSelect?(index)
+        }
+    }
+
+    // MARK: Color menu
+
+    // Popped explicitly: in a borderless non-activating panel the default
+    // menu(for:) path doesn't fire when the app is inactive.
+    override func rightMouseDown(with event: NSEvent) {
+        showColorMenu(with: event)
+    }
+
+    private func showColorMenu(with event: NSEvent) {
+        NSMenu.popUpContextMenu(colorMenu(), with: event, for: self)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { colorMenu() }
+
+    private func colorMenu() -> NSMenu {
+        let menu = NSMenu()
+        for c in TabColor.allCases {
+            let item = NSMenuItem(title: c.rawValue.capitalized,
+                                  action: #selector(colorPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.image = Self.swatch(c.nsColor)
+            item.representedObject = c.rawValue
+            item.state = c == color ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let none = NSMenuItem(title: "No Color",
+                              action: #selector(colorPicked(_:)), keyEquivalent: "")
+        none.target = self
+        none.state = color == nil ? .on : .off
+        menu.addItem(none)
+        return menu
+    }
+
+    @objc private func colorPicked(_ sender: NSMenuItem) {
+        onColor?(index, (sender.representedObject as? String).flatMap(TabColor.init(rawValue:)))
+    }
+
+    private static func swatch(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
         }
     }
 }

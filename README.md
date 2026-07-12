@@ -34,10 +34,25 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload).
 Picking an edge from the menu rewrites the config file (comments are not
-preserved).
+preserved). Right-click a tab to give it a color; the color persists
+across restarts.
+
+## Splits
+
+Each tab can be split into panes, Ghostty-style:
+
+- `cmd+d` split right, `cmd+shift+d` split down
+- `cmd+opt+arrows` focus pane in that direction; `cmd+]` / `cmd+[` next/previous pane
+- `cmd+ctrl+arrows` move the divider; drag it with the mouse; `cmd+ctrl+=` equalize
+- `cmd+w` closes the active pane (closes the tab when it's the last one)
+
+Splits (orientation, sizes, and each pane's directory) are restored across
+restarts. If a pane had a foreground app running when QuikTerm quit (vim,
+htop, ssh…), the same command is re-run in the restored pane; idle shells
+are left alone.
 
 ## Known v1 limitations
 
 - No IME/preedit composition (CJK input) in the terminal.
-- No splits, no scrollback restore.
+- No scrollback restore.
 - Session state: `~/Library/Application Support/QuikTerm/session.json`.

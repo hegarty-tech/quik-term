@@ -6,6 +6,8 @@ public final class GhosttySurfaceView: NSView {
     weak var runtime: GhosttyRuntime?
     public var title: String = "Terminal"
     public var currentPwd: String?
+    /// Fired when this surface becomes first responder — pane focus tracking.
+    public var onFocus: (() -> Void)?
 
     public init(runtime: GhosttyRuntime, workingDirectory: String?) {
         self.runtime = runtime
@@ -73,6 +75,7 @@ public final class GhosttySurfaceView: NSView {
 
     public override func becomeFirstResponder() -> Bool {
         if let surface { ghostty_surface_set_focus(surface, true) }
+        onFocus?()
         return super.becomeFirstResponder()
     }
 
@@ -83,6 +86,34 @@ public final class GhosttySurfaceView: NSView {
 
     public func setOccluded(_ occluded: Bool) {
         if let surface { ghostty_surface_set_occlusion(surface, !occluded) }
+    }
+
+    /// Shell-quoted command line of whatever is running in the foreground,
+    /// or nil when the shell is idle.
+    public var foregroundCommand: String? {
+        guard let surface else { return nil }
+        return ForegroundCommand.capture(pid: ghostty_surface_foreground_pid(surface))
+    }
+
+    private var pendingCommand: String?
+
+    /// Queues a command to be typed into the shell once it is ready
+    /// (first pwd report), with a timeout fallback for shells without
+    /// integration.
+    public func runWhenReady(_ command: String) {
+        pendingCommand = command
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.flushPendingCommand()
+        }
+    }
+
+    func flushPendingCommand() {
+        guard let command = pendingCommand, let surface else { return }
+        pendingCommand = nil
+        let line = command + "\r"
+        line.withCString { ptr in
+            ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
+        }
     }
 
     private static func ghosttyMods(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {

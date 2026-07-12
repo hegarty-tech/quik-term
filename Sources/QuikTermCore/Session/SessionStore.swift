@@ -1,8 +1,55 @@
 import Foundation
 
+/// Recursive snapshot of a tab's pane tree. `ratio` is the leading
+/// pane's share of the split (0-1).
+public indirect enum PaneLayoutSession: Codable, Equatable {
+    case leaf(cwd: String, command: String?)
+    case split(sideBySide: Bool, ratio: Double,
+               first: PaneLayoutSession, second: PaneLayoutSession)
+
+    public var firstCwd: String? {
+        switch self {
+        case .leaf(let cwd, _): return cwd
+        case .split(_, _, let first, _): return first.firstCwd
+        }
+    }
+
+    /// Leaf commands in depth-first order — matches the pane order
+    /// produced when the layout is rebuilt.
+    public var leafCommands: [String?] {
+        switch self {
+        case .leaf(_, let command): return [command]
+        case .split(_, _, let first, let second):
+            return first.leafCommands + second.leafCommands
+        }
+    }
+
+    public var hasCommand: Bool {
+        leafCommands.contains { $0 != nil }
+    }
+
+    public func mapCwd(_ transform: (String) -> String) -> PaneLayoutSession {
+        switch self {
+        case .leaf(let cwd, let command):
+            return .leaf(cwd: transform(cwd), command: command)
+        case .split(let sideBySide, let ratio, let first, let second):
+            return .split(sideBySide: sideBySide, ratio: ratio,
+                          first: first.mapCwd(transform),
+                          second: second.mapCwd(transform))
+        }
+    }
+}
+
 public struct TabSession: Codable, Equatable {
     public var cwd: String
-    public init(cwd: String) { self.cwd = cwd }
+    public var color: String?
+    /// Split tree; nil for a plain single-pane tab (and in old files).
+    public var layout: PaneLayoutSession?
+    public init(cwd: String, color: String? = nil, layout: PaneLayoutSession? = nil) {
+        self.cwd = cwd
+        self.color = color
+        self.layout = layout
+    }
 }
 
 public struct SessionState: Codable, Equatable {

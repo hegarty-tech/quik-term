@@ -63,7 +63,8 @@ final class TabManagerTests: XCTestCase {
     func testTabForView() {
         let m = makeManager()
         let t = m.newTab(cwd: nil)
-        XCTAssertIdentical(m.tab(for: t.view), t)
+        XCTAssertIdentical(m.tab(for: t.panes[0]), t)
+        XCTAssertNil(m.tab(for: t.view)) // the container is not a pane
         XCTAssertNil(m.tab(for: NSView()))
     }
 
@@ -74,6 +75,150 @@ final class TabManagerTests: XCTestCase {
         _ = m.newTab(cwd: nil)
         m.closeTab(at: 0)
         XCTAssertEqual(count, 2)
+    }
+
+    func testSplitAddsPaneAndFocusesIt() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        let original = tab.panes[0]
+        let newPane = m.splitActivePane(cwd: nil, sideBySide: true)
+        XCTAssertNotNil(newPane)
+        XCTAssertEqual(tab.panes.count, 2)
+        XCTAssertIdentical(tab.activePane, newPane)
+        XCTAssertIdentical(m.tab(for: newPane!), tab)
+        XCTAssertIdentical(m.tab(for: original), tab)
+        XCTAssertTrue(original.superview is PaneSplitView)
+    }
+
+    func testClosePaneCollapsesSplit() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        let original = tab.panes[0]
+        let newPane = m.splitActivePane(cwd: nil, sideBySide: false)!
+        m.closePane(newPane)
+        XCTAssertEqual(tab.panes.count, 1)
+        XCTAssertEqual(m.tabs.count, 1)
+        XCTAssertIdentical(tab.activePane, original)
+        XCTAssertIdentical(original.superview, tab.view)
+    }
+
+    func testCloseLastPaneClosesTab() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        m.closePane(tab.panes[0])
+        XCTAssertTrue(m.isEmpty)
+    }
+
+    func testCloseActivePaneOrTabPrefersPane() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        _ = m.splitActivePane(cwd: nil, sideBySide: true)
+        m.closeActivePaneOrTab()
+        XCTAssertEqual(m.tabs.count, 1)
+        XCTAssertEqual(tab.panes.count, 1)
+        m.closeActivePaneOrTab()
+        XCTAssertTrue(m.isEmpty)
+    }
+
+    func testNeighborFindsPaneAcrossSplit() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        tab.view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        tab.view.layoutSubtreeIfNeeded()
+        let left = tab.panes[0]
+        let right = m.splitActivePane(cwd: nil, sideBySide: true)!
+        tab.view.layoutSubtreeIfNeeded()
+        XCTAssertIdentical(tab.neighbor(.left), left)
+        tab.activePane = left
+        XCTAssertIdentical(tab.neighbor(.right), right)
+        XCTAssertNil(tab.neighbor(.up))
+        XCTAssertNil(tab.neighbor(.left))
+    }
+
+    func testConsecutiveSplitsKeepPanesOnScreen() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        tab.view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        tab.view.layoutSubtreeIfNeeded()
+        _ = m.splitActivePane(cwd: nil, sideBySide: false)
+        tab.view.layoutSubtreeIfNeeded()
+        _ = m.splitActivePane(cwd: nil, sideBySide: false)
+        tab.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tab.panes.count, 3)
+        let container = tab.view.bounds
+        for pane in tab.panes {
+            let f = pane.convert(pane.bounds, to: tab.view)
+            XCTAssertGreaterThan(f.width, 1, "pane collapsed: \(f)")
+            XCTAssertGreaterThan(f.height, 1, "pane collapsed: \(f)")
+            XCTAssertGreaterThanOrEqual(f.minX, container.minX - 0.5, "off screen: \(f)")
+            XCTAssertGreaterThanOrEqual(f.minY, container.minY - 0.5, "off screen: \(f)")
+            XCTAssertLessThanOrEqual(f.maxX, container.maxX + 0.5, "off screen: \(f)")
+            XCTAssertLessThanOrEqual(f.maxY, container.maxY + 0.5, "off screen: \(f)")
+        }
+    }
+
+    func testNewTabFromLayoutRebuildsTree() {
+        let m = makeManager()
+        let layout = PaneLayoutSession.split(
+            sideBySide: true, ratio: 0.25,
+            first: .leaf(cwd: "/tmp", command: nil),
+            second: .split(sideBySide: false, ratio: 0.5,
+                           first: .leaf(cwd: "/usr", command: nil),
+                           second: .leaf(cwd: "/", command: nil)))
+        let tab = m.newTab(layout: layout)
+        XCTAssertEqual(tab.panes.count, 3)
+        XCTAssertIdentical(tab.activePane, tab.panes[0])
+        XCTAssertEqual(tab.lastCwd, "/tmp")
+
+        // Snapshot of the rebuilt tree preserves structure and ratios.
+        var leafIndex = 0
+        let cwds = ["/tmp", "/usr", "/"]
+        let snapshot = tab.layoutSnapshot(cwdFor: { _ in
+            defer { leafIndex += 1 }
+            return cwds[leafIndex]
+        })
+        guard case .split(true, let ratio, .leaf(cwd: "/tmp", command: _),
+                          .split(false, _, .leaf(cwd: "/usr", command: _),
+                                 .leaf(cwd: "/", command: _)))
+            = snapshot else {
+            return XCTFail("structure lost: \(snapshot)")
+        }
+        XCTAssertEqual(ratio, 0.25, accuracy: 0.05)
+    }
+
+    func testSingleTabSnapshotIsLeaf() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: "/tmp")
+        guard case .leaf = tab.layoutSnapshot(cwdFor: { _ in "/tmp" }) else {
+            return XCTFail("expected leaf")
+        }
+    }
+
+    func testPaneAfterWraps() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        let first = tab.panes[0]
+        let second = m.splitActivePane(cwd: nil, sideBySide: true)!
+        XCTAssertIdentical(tab.pane(after: second, offset: 1), first)
+        XCTAssertIdentical(tab.pane(after: first, offset: -1), second)
+    }
+
+    private final class FocusView: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    func testSplitPaneCanTakeFirstResponder() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        let m = TabManager(viewFactory: { _ in FocusView() })
+        let tab = m.newTab(cwd: nil)
+        tab.view.frame = window.contentView!.bounds
+        window.contentView!.addSubview(tab.view)
+        XCTAssertTrue(window.makeFirstResponder(tab.panes[0]))
+        let newPane = m.splitActivePane(cwd: nil, sideBySide: true)!
+        XCTAssertTrue(window.makeFirstResponder(newPane))
+        XCTAssertIdentical(window.firstResponder, newPane)
     }
 
     func testDisplayTitleUsesCwdBasename() {

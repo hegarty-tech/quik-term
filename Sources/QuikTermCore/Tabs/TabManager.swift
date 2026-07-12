@@ -4,11 +4,207 @@ public final class Tab {
     public let id = UUID()
     public var title: String = "Terminal"
     public var lastCwd: String?
+    public var color: TabColor?
+    /// Root container hosting the pane tree: a single pane or nested
+    /// PaneSplitViews whose leaves are the entries of `panes`.
     public let view: NSView
+    public private(set) var panes: [NSView]
+    public var activePane: NSView? {
+        didSet { updateFocusDimming() }
+    }
 
-    init(view: NSView, cwd: String?) {
-        self.view = view
+    convenience init(pane: NSView, cwd: String?) {
+        self.init(root: pane, panes: [pane], cwd: cwd)
+    }
+
+    /// `root` is a pane or a prebuilt PaneSplitView tree whose leaves are
+    /// `panes`. The nominal container size keeps split-ratio math sane
+    /// until the panel lays the tab out for real.
+    init(root: NSView, panes: [NSView], cwd: String?) {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        root.frame = container.bounds
+        root.autoresizingMask = [.width, .height]
+        container.addSubview(root)
+        self.view = container
+        self.panes = panes
+        self.activePane = panes.first
         self.lastCwd = cwd
+        updateFocusDimming()
+    }
+
+    /// Serializable snapshot of the pane tree; `cwdFor` extracts each
+    /// leaf's working directory, `commandFor` its foreground command.
+    public func layoutSnapshot(
+        cwdFor: (NSView) -> String?,
+        commandFor: (NSView) -> String? = { _ in nil }
+    ) -> PaneLayoutSession {
+        func walk(_ node: NSView) -> PaneLayoutSession {
+            if let split = node as? PaneSplitView, split.arrangedSubviews.count == 2 {
+                let extent = split.totalExtent
+                let ratio = extent > 0 ? Double(split.dividerPosition / extent) : 0.5
+                return .split(sideBySide: split.isVertical, ratio: ratio,
+                              first: walk(split.arrangedSubviews[0]),
+                              second: walk(split.arrangedSubviews[1]))
+            }
+            return .leaf(cwd: cwdFor(node) ?? NSHomeDirectory(),
+                         command: commandFor(node))
+        }
+        guard let root = view.subviews.first else {
+            return .leaf(cwd: lastCwd ?? NSHomeDirectory(), command: nil)
+        }
+        return walk(root)
+    }
+
+    /// Splices `newPane` next to `pane` inside a fresh 50/50 split.
+    func split(pane: NSView, newPane: NSView, sideBySide: Bool) {
+        guard let parent = pane.superview,
+              let index = panes.firstIndex(where: { $0 === pane }) else { return }
+        let split = PaneSplitView(sideBySide: sideBySide)
+        // The split takes over the pane's slot at the pane's current size;
+        // splicing it in at .zero makes the 50/50 divider math degenerate.
+        split.frame = pane.frame
+        if let parentSplit = parent as? NSSplitView,
+           let slot = parentSplit.arrangedSubviews.firstIndex(where: { $0 === pane }) {
+            pane.removeFromSuperview()
+            parentSplit.insertArrangedSubview(split, at: slot)
+        } else {
+            pane.removeFromSuperview()
+            split.frame = parent.bounds
+            split.autoresizingMask = [.width, .height]
+            parent.addSubview(split)
+        }
+        pane.autoresizingMask = []
+        newPane.autoresizingMask = []
+        split.addArrangedSubview(pane)
+        split.addArrangedSubview(newPane)
+        split.adjustSubviews()
+        split.setPosition(split.totalExtent / 2, ofDividerAt: 0)
+        panes.insert(newPane, at: index + 1)
+        activePane = newPane
+    }
+
+    /// Removes `pane`, collapsing its split so the sibling takes the whole
+    /// slot. Returns false when it is the last pane (close the tab instead).
+    func closePane(_ pane: NSView) -> Bool {
+        guard panes.count > 1,
+              let index = panes.firstIndex(where: { $0 === pane }),
+              let split = pane.superview as? NSSplitView,
+              let sibling = split.arrangedSubviews.first(where: { $0 !== pane }),
+              let parent = split.superview else { return false }
+        pane.removeFromSuperview()
+        sibling.removeFromSuperview()
+        if let parentSplit = parent as? NSSplitView,
+           let slot = parentSplit.arrangedSubviews.firstIndex(where: { $0 === split }) {
+            split.removeFromSuperview()
+            parentSplit.insertArrangedSubview(sibling, at: slot)
+        } else {
+            split.removeFromSuperview()
+            sibling.frame = parent.bounds
+            sibling.autoresizingMask = [.width, .height]
+            parent.addSubview(sibling)
+        }
+        panes.remove(at: index)
+        if activePane === pane { activePane = Tab.firstLeaf(of: sibling) }
+        updateFocusDimming()
+        return true
+    }
+
+    /// Highlights the focused pane by dimming every other pane, matching
+    /// Ghostty's unfocused-split-opacity behavior. No-op with one pane.
+    func updateFocusDimming() {
+        for pane in panes {
+            let overlay = pane.subviews.compactMap { $0 as? PaneDimOverlay }.first
+                ?? PaneDimOverlay.install(on: pane)
+            overlay.isHidden = panes.count == 1 || pane === activePane
+        }
+    }
+
+    /// Click-through veil laid over unfocused panes.
+    private final class PaneDimOverlay: NSView {
+        static func install(on pane: NSView) -> PaneDimOverlay {
+            let overlay = PaneDimOverlay(frame: pane.bounds)
+            overlay.wantsLayer = true
+            overlay.layer?.backgroundColor =
+                NSColor.black.withAlphaComponent(0.3).cgColor
+            overlay.autoresizingMask = [.width, .height]
+            pane.addSubview(overlay)
+            return overlay
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private static func firstLeaf(of node: NSView) -> NSView {
+        if let split = node as? NSSplitView, let first = split.arrangedSubviews.first {
+            return firstLeaf(of: first)
+        }
+        return node
+    }
+
+    /// Nearest pane strictly beyond the active pane's edge in `direction`,
+    /// overlapping it on the cross axis.
+    public func neighbor(_ direction: PaneDirection) -> NSView? {
+        guard let pane = activePane else { return nil }
+        let f = pane.convert(pane.bounds, to: view)
+        var best: (pane: NSView, distance: CGFloat)?
+        for candidate in panes where candidate !== pane {
+            let g = candidate.convert(candidate.bounds, to: view)
+            let beyond: Bool, distance: CGFloat, overlap: CGFloat
+            switch direction {
+            case .left:
+                beyond = g.maxX <= f.minX + 1
+                distance = f.minX - g.maxX
+                overlap = min(f.maxY, g.maxY) - max(f.minY, g.minY)
+            case .right:
+                beyond = g.minX >= f.maxX - 1
+                distance = g.minX - f.maxX
+                overlap = min(f.maxY, g.maxY) - max(f.minY, g.minY)
+            case .up:
+                beyond = g.minY >= f.maxY - 1
+                distance = g.minY - f.maxY
+                overlap = min(f.maxX, g.maxX) - max(f.minX, g.minX)
+            case .down:
+                beyond = g.maxY <= f.minY + 1
+                distance = f.minY - g.maxY
+                overlap = min(f.maxX, g.maxX) - max(f.minX, g.minX)
+            }
+            guard beyond, overlap > 0 else { continue }
+            if best == nil || distance < best!.distance {
+                best = (candidate, distance)
+            }
+        }
+        return best?.pane
+    }
+
+    public func pane(after pane: NSView, offset: Int) -> NSView? {
+        guard panes.count > 1,
+              let index = panes.firstIndex(where: { $0 === pane }) else { return nil }
+        return panes[(index + offset + panes.count) % panes.count]
+    }
+
+    /// Moves the divider of the innermost enclosing split running along
+    /// `direction`'s axis. Top/left directions shrink the leading pane.
+    public func resizeActivePane(_ direction: PaneDirection, by step: CGFloat) {
+        var node = activePane
+        while let current = node, current !== view {
+            if let split = current.superview as? PaneSplitView,
+               split.isVertical == direction.isHorizontalAxis {
+                let delta = direction.shrinksLeading ? -step : step
+                split.setPosition(split.dividerPosition + delta, ofDividerAt: 0)
+                return
+            }
+            node = current.superview
+        }
+    }
+
+    /// Resets every split in the tab to 50/50.
+    public func equalizeSplits() {
+        func walk(_ node: NSView) {
+            guard let split = node as? PaneSplitView else { return }
+            split.setPosition(split.totalExtent / 2, ofDividerAt: 0)
+            split.arrangedSubviews.forEach(walk)
+        }
+        view.subviews.forEach(walk)
     }
 
     /// Label shown in the tab bar: just the current directory's name,
@@ -53,11 +249,90 @@ public final class TabManager {
 
     @discardableResult
     public func newTab(cwd: String?) -> Tab {
-        let tab = Tab(view: viewFactory(cwd), cwd: cwd)
+        let tab = Tab(pane: viewFactory(cwd), cwd: cwd)
         tabs.append(tab)
         activeIndex = tabs.count - 1
         onChange?()
         return tab
+    }
+
+    /// Rebuilds a tab from a persisted split layout.
+    @discardableResult
+    public func newTab(layout: PaneLayoutSession) -> Tab {
+        var panes: [NSView] = []
+        let root = Self.buildLayout(
+            layout, size: NSSize(width: 800, height: 600),
+            factory: viewFactory, panes: &panes)
+        let tab = Tab(root: root, panes: panes, cwd: layout.firstCwd)
+        tabs.append(tab)
+        activeIndex = tabs.count - 1
+        onChange?()
+        return tab
+    }
+
+    private static func buildLayout(
+        _ layout: PaneLayoutSession, size: NSSize,
+        factory: (String?) -> NSView, panes: inout [NSView]
+    ) -> NSView {
+        switch layout {
+        case .leaf(let cwd, _):
+            let pane = factory(cwd)
+            pane.frame = NSRect(origin: .zero, size: size)
+            panes.append(pane)
+            return pane
+        case .split(let sideBySide, let ratio, let first, let second):
+            let split = PaneSplitView(sideBySide: sideBySide)
+            split.frame = NSRect(origin: .zero, size: size)
+            let r = CGFloat(min(max(ratio, 0.05), 0.95))
+            var firstSize = size, secondSize = size
+            if sideBySide {
+                firstSize.width = size.width * r
+                secondSize.width = size.width - firstSize.width
+            } else {
+                firstSize.height = size.height * r
+                secondSize.height = size.height - firstSize.height
+            }
+            let a = buildLayout(first, size: firstSize, factory: factory, panes: &panes)
+            let b = buildLayout(second, size: secondSize, factory: factory, panes: &panes)
+            a.autoresizingMask = []
+            b.autoresizingMask = []
+            split.addArrangedSubview(a)
+            split.addArrangedSubview(b)
+            split.adjustSubviews()
+            split.setPosition(split.totalExtent * r, ofDividerAt: 0)
+            return split
+        }
+    }
+
+    /// Splits the active pane of the active tab, focusing the new pane.
+    @discardableResult
+    public func splitActivePane(cwd: String?, sideBySide: Bool) -> NSView? {
+        guard let tab = activeTab, let pane = tab.activePane else { return nil }
+        let newPane = viewFactory(cwd)
+        tab.split(pane: pane, newPane: newPane, sideBySide: sideBySide)
+        onChange?()
+        return newPane
+    }
+
+    /// Closes the pane wherever it lives; closes its tab when it was the
+    /// last pane.
+    public func closePane(_ pane: NSView) {
+        guard let tab = tab(for: pane),
+              let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        if tab.closePane(pane) {
+            onChange?()
+        } else {
+            closeTab(at: index)
+        }
+    }
+
+    public func closeActivePaneOrTab() {
+        guard let tab = activeTab else { return }
+        if let pane = tab.activePane, tab.panes.count > 1 {
+            closePane(pane)
+        } else {
+            closeActiveTab()
+        }
     }
 
     public func closeTab(at index: Int) {
@@ -94,7 +369,7 @@ public final class TabManager {
         select(index: (activeIndex + tabs.count - 1) % tabs.count)
     }
 
-    public func tab(for view: NSView) -> Tab? {
-        tabs.first { $0.view === view }
+    public func tab(for pane: NSView) -> Tab? {
+        tabs.first { $0.panes.contains { $0 === pane } }
     }
 }

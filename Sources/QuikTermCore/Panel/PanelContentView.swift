@@ -28,15 +28,15 @@ public final class PanelContentView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    public func setTerminalView(_ view: NSView?) {
-        terminalView?.removeFromSuperview()
-        terminalView = view
-        if let view {
-            addSubview(view)
-            if let responderView = view as? GhosttySurfaceView {
-                window?.makeFirstResponder(responderView)
-            }
+    public func setTerminalView(_ view: NSView?, focus: NSView? = nil) {
+        // Don't churn the hierarchy (and first responder) when the tab's
+        // container is unchanged — e.g. a split inside the current tab.
+        if terminalView !== view {
+            terminalView?.removeFromSuperview()
+            terminalView = view
+            if let view { addSubview(view) }
         }
+        if let focus { window?.makeFirstResponder(focus) }
         needsLayout = true
     }
 

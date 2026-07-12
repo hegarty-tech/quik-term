@@ -23,6 +23,44 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(store.load(), state)
     }
 
+    func testTabColorRoundTrips() {
+        let store = SessionStore(url: tempURL())
+        var state = SessionState.default
+        state.tabs = [TabSession(cwd: "/tmp", color: "blue"), TabSession(cwd: "/usr")]
+        store.saveNow(state)
+        XCTAssertEqual(store.load(), state)
+    }
+
+    func testSplitLayoutRoundTrips() {
+        let layout = PaneLayoutSession.split(
+            sideBySide: true, ratio: 0.3,
+            first: .leaf(cwd: "/tmp", command: "vim notes.txt"),
+            second: .split(sideBySide: false, ratio: 0.5,
+                           first: .leaf(cwd: "/usr", command: nil),
+                           second: .leaf(cwd: "/", command: nil)))
+        var state = SessionState.default
+        state.tabs = [TabSession(cwd: "/tmp", layout: layout)]
+        let store = SessionStore(url: tempURL())
+        store.saveNow(state)
+        XCTAssertEqual(store.load(), state)
+        XCTAssertEqual(layout.leafCommands, ["vim notes.txt", nil, nil])
+        XCTAssertTrue(layout.hasCommand)
+    }
+
+    func testLoadSessionWithoutColorField() throws {
+        let url = tempURL()
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let old = """
+        {"tabs":[{"cwd":"/tmp"}],"activeTabIndex":0,
+         "horizontalThickness":450,"verticalThickness":650}
+        """
+        try old.write(to: url, atomically: true, encoding: .utf8)
+        let state = SessionStore(url: url).load()
+        XCTAssertEqual(state.tabs, [TabSession(cwd: "/tmp")])
+        XCTAssertNil(state.tabs[0].color)
+    }
+
     func testLoadCorruptReturnsDefault() throws {
         let url = tempURL()
         try FileManager.default.createDirectory(
