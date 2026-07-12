@@ -70,6 +70,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             _ = self.tabManager.newTab(
                 cwd: self.tabManager.activeTab?.lastCwd)
         }
+        tabBar.onReorder = { [weak self] from, to in
+            self?.tabManager.moveTab(from: from, to: to)
+        }
         tabBar.onSetColor = { [weak self] i, color in
             guard let self, self.tabManager.tabs.indices.contains(i) else { return }
             self.tabManager.tabs[i].color = color
@@ -197,6 +200,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             switch chars {
             case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
             case "w": tabManager.closeActivePaneOrTab(); return true
+            case "q": NSApp.terminate(nil); return true
             case "d":
                 splitAndFocus(sideBySide: true)
                 return true
@@ -394,6 +398,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             menuItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         }
         return true
+    }
+
+    public func applicationShouldTerminate(
+        _ sender: NSApplication
+    ) -> NSApplication.TerminateReply {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Quit QuikTerm?"
+        alert.informativeText = "All terminal sessions will be closed."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+            ? .terminateNow : .terminateCancel
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

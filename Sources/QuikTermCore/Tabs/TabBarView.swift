@@ -3,17 +3,26 @@ import AppKit
 public final class TabBarView: NSView {
     public static let thickness: CGFloat = 30
 
+    // PanelContentView re-assigns this every layout pass; only a real
+    // change may rebuild, or an in-flight tab drag would be destroyed.
     public var placement: TabBarPlacement = .bottom {
-        didSet { rebuild() }
+        didSet { if placement != oldValue { rebuild() } }
     }
     public var onSelect: ((Int) -> Void)?
     public var onClose: ((Int) -> Void)?
     public var onNewTab: (() -> Void)?
     public var onSetColor: ((Int, TabColor?) -> Void)?
+    public var onReorder: ((Int, Int) -> Void)?
 
     private var tabs: [(title: String, active: Bool, color: TabColor?)] = []
     private let stack = NSStackView()
     private var axisConstraints: [NSLayoutConstraint] = []
+    private var pressedItem: TabItemView?
+    private var pressOriginIndex: Int?
+    private var pendingUpdate = false
+    private var pressPoint: CGFloat = 0  // pointer along the bar axis at press
+    private var grabOffset: CGFloat = 0  // pointer offset within the item
+    private var lifted = false
 
     public init() {
         super.init(frame: .zero)
@@ -36,6 +45,12 @@ public final class TabBarView: NSView {
     }
 
     private func rebuild() {
+        // Rebuilding mid-drag would destroy the item tracking the mouse;
+        // defer until the gesture ends.
+        if pressedItem != nil {
+            pendingUpdate = true
+            return
+        }
         NSLayoutConstraint.deactivate(axisConstraints)
         if placement.isHorizontal {
             stack.orientation = .horizontal
@@ -58,10 +73,12 @@ public final class TabBarView: NSView {
 
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
+        pendingUpdate = false
         for (i, tab) in tabs.enumerated() {
             let item = TabItemView(
                 index: i, title: tab.title, active: tab.active,
-                vertical: !placement.isHorizontal, color: tab.color)
+                placement: placement, color: tab.color)
+            item.bar = self
             item.onSelect = { [weak self] i in self?.onSelect?(i) }
             item.onClose = { [weak self] i in self?.onClose?(i) }
             item.onColor = { [weak self] i, c in self?.onSetColor?(i, c) }
@@ -77,6 +94,96 @@ public final class TabBarView: NSView {
     }
 
     @objc private func addClicked() { onNewTab?() }
+
+    // MARK: Tab dragging
+
+    fileprivate func beginPress(_ item: TabItemView, event: NSEvent) {
+        pressedItem = item
+        pressOriginIndex = item.index
+        let point = stack.convert(event.locationInWindow, from: nil)
+        pressPoint = placement.isHorizontal ? point.x : point.y
+        grabOffset = placement.isHorizontal
+            ? point.x - item.frame.minX : point.y - item.frame.minY
+        lifted = false
+    }
+
+    /// Live-reorders the pressed item within the stack as the cursor
+    /// crosses its neighbors' midpoints. The pressed tab visually follows
+    /// the cursor; displaced neighbors slide into their new slots.
+    fileprivate func dragged(_ item: TabItemView, event: NSEvent) {
+        guard pressedItem === item else { return }
+        let horizontal = placement.isHorizontal
+        let point = stack.convert(event.locationInWindow, from: nil)
+        let position = horizontal ? point.x : point.y
+
+        if !lifted {
+            guard abs(position - pressPoint) > 3 else { return }
+            lifted = true
+            item.layer?.zPosition = 100 // ride above the tabs it crosses
+            item.alphaValue = 0.85
+        }
+
+        let items = stack.arrangedSubviews.compactMap { $0 as? TabItemView }
+        guard let current = items.firstIndex(where: { $0 === item }) else { return }
+        var target = current
+        for (i, other) in items.enumerated() where other !== item {
+            if horizontal {
+                if i < current, point.x < other.frame.midX { target = min(target, i) }
+                if i > current, point.x > other.frame.midX { target = max(target, i) }
+            } else {
+                // Vertical bars run top-to-bottom in unflipped coordinates.
+                if i < current, point.y > other.frame.midY { target = min(target, i) }
+                if i > current, point.y < other.frame.midY { target = max(target, i) }
+            }
+        }
+        if target != current {
+            // Shift the crossed neighbors instead of the pressed item —
+            // pulling the tracked view out of the hierarchy would end its
+            // mouse session. Animate them sliding into place.
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.allowsImplicitAnimation = true
+                var slot = current
+                let step = target > slot ? 1 : -1
+                while slot != target {
+                    let neighbor = stack.arrangedSubviews[slot + step]
+                    neighbor.removeFromSuperview()
+                    stack.insertArrangedSubview(neighbor, at: slot)
+                    slot += step
+                }
+                stack.layoutSubtreeIfNeeded()
+            }
+        }
+
+        // Pin the pressed tab under the cursor: its stack slot is laid out
+        // by constraints, so ride a layer translation on top, clamped to
+        // the bar.
+        let itemExtent = horizontal ? item.frame.width : item.frame.height
+        let stackExtent = horizontal ? stack.bounds.width : stack.bounds.height
+        let desired = max(0, min(position - grabOffset, stackExtent - itemExtent))
+        let delta = desired - (horizontal ? item.frame.minX : item.frame.minY)
+        item.layer?.transform = CATransform3DMakeTranslation(
+            horizontal ? delta : 0, horizontal ? 0 : delta, 0)
+    }
+
+    fileprivate func endPress(_ item: TabItemView) {
+        guard pressedItem === item else { return }
+        pressedItem = nil
+        item.layer?.transform = CATransform3DIdentity
+        item.layer?.zPosition = 0
+        item.alphaValue = 1
+        lifted = false
+        let items = stack.arrangedSubviews.compactMap { $0 as? TabItemView }
+        if let origin = pressOriginIndex,
+           let final = items.firstIndex(where: { $0 === item }),
+           final != origin {
+            onReorder?(origin, final) // model reorder triggers the rebuild
+        } else if pendingUpdate {
+            rebuild()
+        }
+        pressOriginIndex = nil
+    }
 }
 
 /// A single custom-drawn tab: flat rounded background, label, and an
@@ -86,6 +193,7 @@ private final class TabItemView: NSView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onColor: ((Int, TabColor?) -> Void)?
+    weak var bar: TabBarView?
 
     private static let cross: CGFloat = 22       // size across the bar
     private static let maxExtent: CGFloat = 160  // size along the bar
@@ -96,18 +204,21 @@ private final class TabItemView: NSView {
     private static let minExtent: CGFloat =
         ceil(measure(String(repeating: "0", count: 10)).width) + leadPad + closeZone
 
-    private let index: Int
+    let index: Int
     private let active: Bool
-    private let vertical: Bool
+    private let placement: TabBarPlacement
     private let color: TabColor?
     private let fittedTitle: String
     private let textSize: NSSize
     private let extent: CGFloat
 
-    init(index: Int, title: String, active: Bool, vertical: Bool, color: TabColor?) {
+    private var vertical: Bool { !placement.isHorizontal }
+
+    init(index: Int, title: String, active: Bool,
+         placement: TabBarPlacement, color: TabColor?) {
         self.index = index
         self.active = active
-        self.vertical = vertical
+        self.placement = placement
         self.color = color
 
         let maxTextWidth = Self.maxExtent - Self.leadPad - Self.closeZone
@@ -156,9 +267,18 @@ private final class TabItemView: NSView {
         if vertical {
             NSGraphicsContext.current?.saveGraphicsState()
             let transform = NSAffineTransform()
-            transform.translateX(by: bounds.midX - textSize.height / 2,
-                                 yBy: bounds.maxY - labelStart)
-            transform.rotate(byDegrees: -90)
+            if placement == .left {
+                // Bar left of the terminal: rotate counterclockwise so the
+                // letters' bottoms face the terminal (text reads bottom-up).
+                transform.translateX(by: bounds.midX + textSize.height / 2,
+                                     yBy: bounds.maxY - labelStart - textSize.width)
+                transform.rotate(byDegrees: 90)
+            } else {
+                // Bar right of the terminal: clockwise, bottoms face left.
+                transform.translateX(by: bounds.midX - textSize.height / 2,
+                                     yBy: bounds.maxY - labelStart)
+                transform.rotate(byDegrees: -90)
+            }
             transform.concat()
             (fittedTitle as NSString).draw(at: .zero, withAttributes: attrs)
             NSGraphicsContext.current?.restoreGraphicsState()
@@ -209,8 +329,19 @@ private final class TabItemView: NSView {
         if closeRect().contains(point) || event.modifierFlags.contains(.option) {
             onClose?(index)
         } else {
+            // Register the press before selecting: selection rebuilds the
+            // bar, which must be deferred while a drag may follow.
+            bar?.beginPress(self, event: event)
             onSelect?(index)
         }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        bar?.dragged(self, event: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        bar?.endPress(self)
     }
 
     // MARK: Color menu

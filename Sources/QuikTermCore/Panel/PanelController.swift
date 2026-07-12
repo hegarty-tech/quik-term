@@ -76,6 +76,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
         // animating in from the top edge; lowered afterward so IME popups work.
         panel.level = .popUpMenu
         panel.makeKeyAndOrderFront(nil)
+        // Take keyboard focus immediately — deferring activation to the
+        // animation completion leaves keystrokes going to the previous app
+        // during the slide-in.
+        NSApp.activate(ignoringOtherApps: true)
         if let responder = preferredFirstResponder {
             panel.makeFirstResponder(responder)
         }

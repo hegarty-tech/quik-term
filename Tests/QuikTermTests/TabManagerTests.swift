@@ -77,6 +77,35 @@ final class TabManagerTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    func testMoveTabReordersAndTracksActive() {
+        let m = makeManager()
+        let a = m.newTab(cwd: "/a")
+        let b = m.newTab(cwd: "/b")
+        let c = m.newTab(cwd: "/c")
+        m.select(index: 0) // a active
+        m.moveTab(from: 0, to: 2)
+        XCTAssertIdentical(m.tabs[0], b)
+        XCTAssertIdentical(m.tabs[1], c)
+        XCTAssertIdentical(m.tabs[2], a)
+        XCTAssertEqual(m.activeIndex, 2) // active tab followed the move
+
+        // Moving another tab across the active one shifts the index.
+        m.moveTab(from: 0, to: 2) // b to end: [c, a, b], a active at 1
+        XCTAssertEqual(m.activeIndex, 1)
+        XCTAssertIdentical(m.activeTab, a)
+    }
+
+    func testMoveTabInvalidIndicesIgnored() {
+        let m = makeManager()
+        _ = m.newTab(cwd: nil)
+        var changes = 0
+        m.onChange = { changes += 1 }
+        m.moveTab(from: 0, to: 0)
+        m.moveTab(from: 0, to: 5)
+        m.moveTab(from: -1, to: 0)
+        XCTAssertEqual(changes, 0)
+    }
+
     func testSplitAddsPaneAndFocusesIt() {
         let m = makeManager()
         let tab = m.newTab(cwd: nil)

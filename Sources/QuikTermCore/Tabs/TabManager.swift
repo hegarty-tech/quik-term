@@ -359,6 +359,23 @@ public final class TabManager {
         onChange?()
     }
 
+    /// Reorders a tab; cmd+number shortcuts always follow array order,
+    /// so the visual order and shortcuts stay in sync.
+    public func moveTab(from: Int, to: Int) {
+        guard tabs.indices.contains(from), tabs.indices.contains(to),
+              from != to else { return }
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: to)
+        if activeIndex == from {
+            activeIndex = to
+        } else if from < activeIndex, to >= activeIndex {
+            activeIndex -= 1
+        } else if from > activeIndex, to <= activeIndex {
+            activeIndex += 1
+        }
+        onChange?()
+    }
+
     public func selectNext() {
         guard tabs.count > 1 else { return }
         select(index: (activeIndex + 1) % tabs.count)
