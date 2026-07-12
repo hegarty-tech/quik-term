@@ -149,6 +149,47 @@ final class TabManagerTests: XCTestCase {
         XCTAssertTrue(m.isEmpty)
     }
 
+    private func overlayHidden(_ pane: NSView, _ typeName: String) -> Bool? {
+        pane.subviews.first {
+            String(describing: type(of: $0)).contains(typeName)
+        }?.isHidden
+    }
+
+    func testFocusDimmingAndRing() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        _ = m.splitActivePane(cwd: nil, sideBySide: true)
+        let inactive = tab.panes[0]
+        let active = tab.panes[1] // the new pane took focus
+
+        XCTAssertEqual(overlayHidden(active, "Dim"), true)
+        XCTAssertEqual(overlayHidden(active, "Ring"), false)
+        XCTAssertEqual(overlayHidden(inactive, "Dim"), false)
+        XCTAssertEqual(overlayHidden(inactive, "Ring"), true)
+
+        // App loses focus: everything renders unfocused.
+        tab.appearsFocused = false
+        XCTAssertEqual(overlayHidden(active, "Dim"), false)
+        XCTAssertEqual(overlayHidden(active, "Ring"), true)
+        XCTAssertEqual(overlayHidden(inactive, "Dim"), false)
+
+        // Focus returns: highlight is restored.
+        tab.appearsFocused = true
+        XCTAssertEqual(overlayHidden(active, "Dim"), true)
+        XCTAssertEqual(overlayHidden(active, "Ring"), false)
+    }
+
+    func testSinglePaneDimsOnlyWhenAppUnfocused() {
+        let m = makeManager()
+        let tab = m.newTab(cwd: nil)
+        let pane = tab.panes[0]
+        XCTAssertEqual(overlayHidden(pane, "Dim"), true)
+        XCTAssertEqual(overlayHidden(pane, "Ring"), true) // no ring without a split
+        tab.appearsFocused = false
+        XCTAssertEqual(overlayHidden(pane, "Dim"), false)
+        XCTAssertEqual(overlayHidden(pane, "Ring"), true)
+    }
+
     func testNeighborFindsPaneAcrossSplit() {
         let m = makeManager()
         let tab = m.newTab(cwd: nil)

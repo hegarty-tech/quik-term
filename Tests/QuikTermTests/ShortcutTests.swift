@@ -37,4 +37,14 @@ final class ShortcutTests: XCTestCase {
         let delegate = makeDelegate()
         XCTAssertFalse(delegate.handleShortcut(arrowEvent(flags: [])))
     }
+
+    func testBareControlCharDetection() {
+        XCTAssertTrue(GhosttySurfaceView.isBareControlChar("\u{08}"))
+        XCTAssertTrue(GhosttySurfaceView.isBareControlChar("\u{03}"))
+        XCTAssertFalse(GhosttySurfaceView.isBareControlChar("a"))
+        XCTAssertFalse(GhosttySurfaceView.isBareControlChar("あ"))
+        XCTAssertFalse(GhosttySurfaceView.isBareControlChar("ab"))
+        XCTAssertFalse(GhosttySurfaceView.isBareControlChar(nil))
+        XCTAssertFalse(GhosttySurfaceView.isBareControlChar(""))
+    }
 }

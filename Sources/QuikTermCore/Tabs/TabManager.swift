@@ -12,6 +12,11 @@ public final class Tab {
     public var activePane: NSView? {
         didSet { updateFocusDimming() }
     }
+    /// False while the panel isn't the key window: every pane renders
+    /// unfocused until the app regains focus.
+    public var appearsFocused: Bool = true {
+        didSet { updateFocusDimming() }
+    }
 
     convenience init(pane: NSView, cwd: String?) {
         self.init(root: pane, panes: [pane], cwd: cwd)
@@ -112,13 +117,18 @@ public final class Tab {
         return true
     }
 
-    /// Highlights the focused pane by dimming every other pane, matching
-    /// Ghostty's unfocused-split-opacity behavior. No-op with one pane.
+    /// Highlights the focused pane: unfocused panes are dimmed (Ghostty's
+    /// unfocused-split-opacity behavior) and the focused pane gets an
+    /// accent ring. With the app unfocused, everything renders dimmed.
     func updateFocusDimming() {
         for pane in panes {
-            let overlay = pane.subviews.compactMap { $0 as? PaneDimOverlay }.first
+            let focused = appearsFocused && (panes.count == 1 || pane === activePane)
+            let dim = pane.subviews.compactMap { $0 as? PaneDimOverlay }.first
                 ?? PaneDimOverlay.install(on: pane)
-            overlay.isHidden = panes.count == 1 || pane === activePane
+            dim.isHidden = focused
+            let ring = pane.subviews.compactMap { $0 as? PaneFocusRing }.first
+                ?? PaneFocusRing.install(on: pane)
+            ring.isHidden = !(focused && panes.count > 1)
         }
     }
 
@@ -128,10 +138,26 @@ public final class Tab {
             let overlay = PaneDimOverlay(frame: pane.bounds)
             overlay.wantsLayer = true
             overlay.layer?.backgroundColor =
-                NSColor.black.withAlphaComponent(0.3).cgColor
+                NSColor.black.withAlphaComponent(0.4).cgColor
             overlay.autoresizingMask = [.width, .height]
             pane.addSubview(overlay)
             return overlay
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    /// Click-through accent border marking the focused pane in a split.
+    private final class PaneFocusRing: NSView {
+        static func install(on pane: NSView) -> PaneFocusRing {
+            let ring = PaneFocusRing(frame: pane.bounds)
+            ring.wantsLayer = true
+            ring.layer?.borderWidth = 2
+            ring.layer?.borderColor =
+                NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor
+            ring.autoresizingMask = [.width, .height]
+            pane.addSubview(ring)
+            return ring
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

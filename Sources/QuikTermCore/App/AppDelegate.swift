@@ -134,9 +134,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             }
         }
 
+        // Reflect the panel's key status in the panes: while another app
+        // has focus, every pane renders unfocused.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: panelController.panel, queue: .main
+        ) { [weak self] _ in self?.setPanesAppearFocused(true) }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panelController.panel, queue: .main
+        ) { [weak self] _ in self?.setPanesAppearFocused(false) }
+
         // Test seam: lets headless verification drive the show path.
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
+        }
+    }
+
+    func setPanesAppearFocused(_ focused: Bool) {
+        for tab in tabManager.tabs {
+            tab.appearsFocused = focused
         }
     }
 

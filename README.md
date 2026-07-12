@@ -54,6 +54,7 @@ remembered per pane and restored too.
 
 ## Known v1 limitations
 
-- No IME/preedit composition (CJK input) in the terminal.
+- IME/preedit composition (CJK input, dead keys) is implemented but has
+  had little real-world testing — report issues.
 - No scrollback restore.
 - Session state: `~/Library/Application Support/QuikTerm/session.json`.

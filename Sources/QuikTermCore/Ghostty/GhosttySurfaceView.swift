@@ -132,12 +132,9 @@ public final class GhosttySurfaceView: NSView {
     }
 
     func flushPendingCommand() {
-        guard let command = pendingCommand, let surface else { return }
+        guard let command = pendingCommand, surface != nil else { return }
         pendingCommand = nil
-        let line = command + "\r"
-        line.withCString { ptr in
-            ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
-        }
+        sendText(command + "\r")
     }
 
     private static func ghosttyMods(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
@@ -149,33 +146,113 @@ public final class GhosttySurfaceView: NSView {
         return ghostty_input_mods_e(rawValue: mods)
     }
 
+    // MARK: Keyboard input & IME composition
+
+    /// In-progress IME composition (preedit) text, e.g. Japanese kana
+    /// awaiting kanji conversion. Mirrors upstream Ghostty's SurfaceView.
+    var markedText = NSMutableAttributedString()
+
+    /// Non-nil while inside keyDown: collects text the input method commits
+    /// via insertText during interpretKeyEvents.
+    private var keyTextAccumulator: [String]?
+
     public override func keyDown(with event: NSEvent) {
-        handleKey(event, action: GHOSTTY_ACTION_PRESS)
+        guard surface != nil else {
+            interpretKeyEvents([event])
+            return
+        }
+        let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
+        let markedTextBefore = markedText.length > 0
+
+        // Route through the text input system so IMEs (CJK, dead keys,
+        // press-and-hold) can intercept and compose. IMPORTANT: pass the
+        // original event object — Korean input relies on event identity.
+        keyTextAccumulator = []
+        defer { keyTextAccumulator = nil }
+        interpretKeyEvents([event])
+
+        syncPreedit(clearIfNeeded: markedTextBefore)
+
+        // Also composing when the marked text just got cleared: that key
+        // (e.g. backspace cancelling kana) belongs to the IME, not the
+        // terminal.
+        let composing = markedText.length > 0 || markedTextBefore
+
+        if let committed = keyTextAccumulator, !committed.isEmpty {
+            // The input method committed text (composed characters, or
+            // plain keys it passed through).
+            for text in committed {
+                if composing, Self.isBareControlChar(text) { continue }
+                handleKey(event, action: action, text: text, composing: false)
+            }
+        } else {
+            if composing, Self.isBareControlChar(event.characters) { return }
+            let text = event.modifierFlags.contains(.command) ? nil : event.characters
+            handleKey(event, action: action,
+                      text: composing ? nil : text, composing: composing)
+        }
     }
 
     public override func keyUp(with event: NSEvent) {
-        handleKey(event, action: GHOSTTY_ACTION_RELEASE)
+        handleKey(event, action: GHOSTTY_ACTION_RELEASE, text: nil, composing: false)
     }
 
-    private func handleKey(_ event: NSEvent, action: ghostty_input_action_e) {
+    /// Prevents the NSBeep for selectors we don't implement (arrow keys,
+    /// escape, etc. reach here via interpretKeyEvents); the raw key event
+    /// is still encoded through ghostty_surface_key afterward.
+    public override func doCommand(by selector: Selector) {}
+
+    private func handleKey(_ event: NSEvent, action: ghostty_input_action_e,
+                           text: String?, composing: Bool) {
         guard let surface else { return }
         var key = ghostty_input_key_s()
         key.action = action
         key.mods = Self.ghosttyMods(event.modifierFlags)
         key.keycode = UInt32(event.keyCode)
-        key.composing = false
+        key.composing = composing
         key.unshifted_codepoint =
             event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0
 
-        let text = event.characters ?? ""
-        if action == GHOSTTY_ACTION_PRESS, !text.isEmpty,
-           !event.modifierFlags.contains(.command) {
+        if let text, !text.isEmpty, action != GHOSTTY_ACTION_RELEASE {
             text.withCString { ptr in
                 key.text = ptr
                 _ = ghostty_surface_key(surface, key)
             }
         } else {
             _ = ghostty_surface_key(surface, key)
+        }
+    }
+
+    /// A single C0 control character (U+0000–U+001F), which an IME may
+    /// leak while composing (e.g. ctrl+h cancelling composition).
+    static func isBareControlChar(_ text: String?) -> Bool {
+        guard let text, text.unicodeScalars.count == 1,
+              let scalar = text.unicodeScalars.first else { return false }
+        return scalar.value < 0x20
+    }
+
+    /// Pushes the marked-text state to libghostty so it renders the
+    /// preedit inline at the cursor.
+    func syncPreedit(clearIfNeeded: Bool = true) {
+        guard let surface else { return }
+        if markedText.length > 0 {
+            let str = markedText.string
+            let len = str.utf8CString.count
+            if len > 1 {
+                str.withCString { ptr in
+                    ghostty_surface_preedit(surface, ptr, UInt(len - 1))
+                }
+            }
+        } else if clearIfNeeded {
+            ghostty_surface_preedit(surface, nil, 0)
+        }
+    }
+
+    /// Raw text injection (paste-like), bypassing key encoding.
+    func sendText(_ text: String) {
+        guard let surface, !text.isEmpty else { return }
+        text.withCString { ptr in
+            ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
         }
     }
 
@@ -262,5 +339,101 @@ public final class GhosttySurfaceView: NSView {
             y *= 2
         }
         ghostty_surface_mouse_scroll(surface, x, y, Self.ghosttyScrollMods(event, precision: precision))
+    }
+}
+
+// MARK: - NSTextInputClient
+
+/// IME (CJK, dead keys, press-and-hold) support: macOS drives composition
+/// through these callbacks; the preedit renders inline via libghostty.
+/// Mirrors upstream Ghostty's SurfaceView conformance, simplified.
+extension GhosttySurfaceView: NSTextInputClient {
+    public func hasMarkedText() -> Bool {
+        markedText.length > 0
+    }
+
+    public func markedRange() -> NSRange {
+        guard markedText.length > 0 else { return NSRange() }
+        return NSRange(location: 0, length: markedText.length)
+    }
+
+    public func selectedRange() -> NSRange {
+        NSRange()
+    }
+
+    public func setMarkedText(_ string: Any, selectedRange: NSRange,
+                              replacementRange: NSRange) {
+        switch string {
+        case let v as NSAttributedString:
+            markedText = NSMutableAttributedString(attributedString: v)
+        case let v as String:
+            markedText = NSMutableAttributedString(string: v)
+        default:
+            break
+        }
+        // Outside keyDown (e.g. keyboard layout switched mid-composition)
+        // push the preedit immediately; keyDown syncs after
+        // interpretKeyEvents returns.
+        if keyTextAccumulator == nil { syncPreedit() }
+    }
+
+    public func unmarkText() {
+        if markedText.length > 0 {
+            markedText.mutableString.setString("")
+            syncPreedit()
+        }
+    }
+
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    public func attributedSubstring(forProposedRange range: NSRange,
+                                    actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
+
+    public func characterIndex(for point: NSPoint) -> Int {
+        0
+    }
+
+    /// Where the IME candidate window should appear, in screen coordinates.
+    public func firstRect(forCharacterRange range: NSRange,
+                          actualRange: NSRangePointer?) -> NSRect {
+        guard let surface else {
+            return NSRect(x: frame.origin.x, y: frame.origin.y, width: 0, height: 0)
+        }
+        var x: Double = 0, y: Double = 0, width: Double = 0, height: Double = 0
+        ghostty_surface_ime_point(surface, &x, &y, &width, &height)
+        // libghostty reports top-left-origin coordinates; AppKit wants
+        // bottom-left.
+        let viewRect = NSRect(x: x, y: frame.size.height - y,
+                              width: width, height: height)
+        let winRect = convert(viewRect, to: nil)
+        guard let window else { return winRect }
+        return window.convertToScreen(winRect)
+    }
+
+    public func insertText(_ string: Any, replacementRange: NSRange) {
+        // Must be tied to an actual input event (mirrors upstream).
+        guard NSApp.currentEvent != nil else { return }
+        let chars: String
+        switch string {
+        case let v as NSAttributedString: chars = v.string
+        case let v as String: chars = v
+        default: return
+        }
+
+        // insertText means any composition is over.
+        unmarkText()
+
+        // Inside keyDown: accumulate so the text is encoded as a key event.
+        if keyTextAccumulator != nil {
+            keyTextAccumulator?.append(chars)
+            return
+        }
+
+        // Outside keyDown (candidate picked by mouse, dictation): raw text.
+        sendText(chars)
     }
 }
