@@ -10,6 +10,8 @@ public protocol GhosttyRuntimeDelegate: AnyObject {
     func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String)
     func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String)
     func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool)
+    func surfaceBellRang(_ view: GhosttySurfaceView)
+    func surfaceNotification(_ view: GhosttySurfaceView, title: String, body: String)
     func newTabRequested()
 }
 
@@ -135,7 +137,21 @@ public final class GhosttyRuntime {
             return true
 
         case GHOSTTY_ACTION_RING_BELL:
-            DispatchQueue.main.async { NSSound.beep() }
+            let view = surfaceView()
+            DispatchQueue.main.async {
+                NSSound.beep()
+                if let view { rt.delegate?.surfaceBellRang(view) }
+            }
+            return true
+
+        case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+            guard let view = surfaceView() else { return false }
+            let notification = action.action.desktop_notification
+            let title = notification.title.map { String(cString: $0) } ?? ""
+            let body = notification.body.map { String(cString: $0) } ?? ""
+            DispatchQueue.main.async {
+                rt.delegate?.surfaceNotification(view, title: title, body: body)
+            }
             return true
 
         case GHOSTTY_ACTION_NEW_TAB, GHOSTTY_ACTION_NEW_WINDOW:

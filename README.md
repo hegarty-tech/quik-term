@@ -32,9 +32,11 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
     animation_duration = 0.18
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
-focus never hides it. The menu bar icon has quick toggles (edge, reload).
-Picking an edge from the menu rewrites the config file (comments are not
-preserved). Right-click a tab to give it a color; the color persists
+focus never hides it. The menu bar icon has quick toggles (edge, reload)
+plus "Edit Config…" and "Edit Ghostty Config…", which open the
+respective file in your default editor (creating it first if needed —
+use Reload Config after saving). Picking an edge from the menu rewrites
+the config file (comments are not preserved). Right-click a tab to give it a color; the color persists
 across restarts.
 
 ## Splits
@@ -51,6 +53,58 @@ restarts. If a pane had a foreground app running when QuikTerm quit (vim,
 htop, ssh…), the same command is re-run in the restored pane; idle shells
 are left alone. Font zoom (`cmd+=` / `cmd+-` / `cmd+0` to reset) is
 remembered per pane and restored too.
+
+## Command palette
+
+`cmd+shift+p` opens a palette of your saved commands; picking one runs it
+in the focused pane (the command is typed into the shell followed by
+return):
+
+- Type to filter, arrows to select, `return` to run, `esc` to close.
+- `cmd+n` adds a command (name + command text), `cmd+e` edits the
+  selected one, `cmd+delete` removes it.
+- Commands can be templates: `{branch}` in the command text prompts for
+  a value before running, `{branch:main}` pre-fills the prompt with a
+  default. A placeholder name is a single word (letters, digits, `_`,
+  `-`), so shell syntax like `${HOME}` or `awk '{print $1}'` passes
+  through untouched. Example: `git checkout {branch:main}`.
+- Commands are stored in
+  `~/Library/Application Support/QuikTerm/commands.json`, which can also
+  be edited by hand.
+
+Everything in the menu bar is also available as palette entries: Hide
+Terminal, the four slide-in edges (current one checkmarked), Edit
+Config, Edit Ghostty Config, Reload Config, Launch at Login, and Quit.
+
+The palette also manages saved tabs:
+
+- "Save Tab As…" (or `cmd+shift+s` from anywhere) snapshots the current
+  tab under a name: all splits, each pane's directory, whatever is
+  running in each pane, and zoom. The tab shows that name instead of
+  its directory from then on (also across restarts).
+- Saved tabs appear as palette entries — pick one to reopen the whole
+  layout in a new tab, with the recorded commands relaunched (if a tab
+  with that name is already open, it's selected instead). `cmd+e`
+  renames a saved tab, `cmd+delete` removes it. Stored in
+  `~/Library/Application Support/QuikTerm/saved-tabs.json`.
+
+## AI CLI notifications
+
+QuikTerm watches every pane for a running AI CLI (claude, codex, gemini,
+aider, …). When one stops working — task finished or waiting for your
+input — you get a macOS notification (click it to jump to that tab) and
+the tab shows an orange dot until you focus the pane again. A terminal
+bell or a desktop-notification escape (OSC 9) from the pane triggers the
+same immediately. Nothing fires while you're already looking at the pane.
+
+Config keys:
+
+    ai_notify = true            # set false to disable the macOS notifications
+    ai_clis = ["claude", "codex", "gemini", "aider", "goose", "opencode",
+               "amp", "crush", "droid", "cursor-agent", "copilot"]
+
+The quiet detection is CPU-based (the AI process going idle for a few
+seconds), so it needs no configuration in the AI tool itself.
 
 ## Known v1 limitations
 

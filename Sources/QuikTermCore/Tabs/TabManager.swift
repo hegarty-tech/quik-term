@@ -2,6 +2,10 @@ import AppKit
 
 public final class Tab {
     public let id = UUID()
+    /// An AI CLI in this tab finished/awaits input — shows the tab badge.
+    public var needsAttention = false
+    /// User-chosen name (saved tabs) — shown instead of the directory.
+    public var customName: String?
     public var title: String = "Terminal"
     public var lastCwd: String?
     public var color: TabColor?
@@ -236,9 +240,13 @@ public final class Tab {
         view.subviews.forEach(walk)
     }
 
-    /// Label shown in the tab bar: just the current directory's name,
-    /// never the user@host shell title.
+    /// Label shown in the tab bar: the user-chosen name when the tab was
+    /// saved with one, else just the current directory's name — never
+    /// the user@host shell title.
     public var displayTitle: String {
+        if let customName, !customName.isEmpty {
+            return customName
+        }
         if let cwd = lastCwd, !cwd.isEmpty {
             return Tab.directoryLabel(cwd)
         }

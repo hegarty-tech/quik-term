@@ -10,9 +10,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var config = QuikConfig.default
     var configError: String?
     var sessionStore = SessionStore(url: SessionStore.defaultURL)
+    var commandStore = CommandStore(url: CommandStore.defaultURL)
+    var paletteCommands: [PaletteCommand] = []
+    var savedTabStore = SavedTabStore(url: SavedTabStore.defaultURL)
+    var savedTabs: [SavedTab] = []
+    var commandPalette: CommandPaletteView?
     var tabManager: TabManager!
     var contentView: PanelContentView!
     var keyMonitor: Any?
+    var aiMonitor: AIActivityMonitor?
+    var notificationPoster = NotificationPoster()
+    var aiTimer: Timer?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -36,6 +44,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         configError = loaded.error
 
         let session = sessionStore.load()
+        paletteCommands = commandStore.load()
+        savedTabs = savedTabStore.load()
         panelController = PanelController(
             config: config,
             thickness: (CGFloat(session.horizontalThickness),
@@ -89,25 +99,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             for tabSession in session.tabs {
                 let tab: Tab
                 if let layout = tabSession.layout {
-                    tab = tabManager.newTab(
-                        layout: layout.mapCwd { SessionStore.validatedCwd($0) })
+                    tab = openTab(from: layout)
                     tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
-                    let commands = layout.leafCommands
-                    let zooms = layout.leafZooms
-                    for (i, pane) in tab.panes.enumerated() {
-                        guard let surfaceView = pane as? GhosttySurfaceView
-                        else { continue }
-                        if i < commands.count, let command = commands[i] {
-                            surfaceView.runWhenReady(command)
-                        }
-                        if i < zooms.count {
-                            surfaceView.adjustFontSize(steps: zooms[i])
-                        }
-                    }
                 } else {
                     tab = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
                 }
                 tab.color = tabSession.color.flatMap(TabColor.init(rawValue:))
+                tab.customName = tabSession.name
             }
             tabManager.select(index: min(
                 session.activeTabIndex, tabManager.tabs.count - 1))
@@ -124,7 +122,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
 
         panelController.onVisibilityChanged = { [weak self] visible in
-            guard let self, let tab = self.tabManager.activeTab else { return }
+            guard let self else { return }
+            if !visible { self.commandPalette?.dismiss() }
+            guard let tab = self.tabManager.activeTab else { return }
+            // Showing the panel means the user is now looking at the
+            // active pane — its attention badge is served.
+            if visible, let pane = tab.activePane {
+                self.aiMonitor?.clearAttention(for: pane)
+            }
             for pane in tab.panes {
                 guard let surfaceView = pane as? GhosttySurfaceView else { continue }
                 surfaceView.setOccluded(!visible)
@@ -145,10 +150,63 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             object: panelController.panel, queue: .main
         ) { [weak self] _ in self?.setPanesAppearFocused(false) }
 
+        setUpAIWatch()
+
         // Test seam: lets headless verification drive the show path.
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
         }
+    }
+
+    /// Watches panes for AI CLIs going quiet (finished / waiting for
+    /// input): macOS notification + orange tab badge.
+    func setUpAIWatch() {
+        notificationPoster.setUp()
+        notificationPoster.onActivate = { [weak self] tabID in
+            guard let self else { return }
+            if let index = self.tabManager.tabs.firstIndex(where: { $0.id == tabID }) {
+                self.tabManager.select(index: index)
+            }
+            if !self.panelController.isShown { self.panelController.show() }
+        }
+
+        let monitor = AIActivityMonitor(aiNames: Set(config.aiCLIs))
+        monitor.isUserWatching = { [weak self] pane in
+            guard let self else { return true }
+            return self.panelController.isShown
+                && self.panelController.panel.isKeyWindow
+                && self.tabManager.activeTab?.activePane === pane
+        }
+        monitor.onNotify = { [weak self] pane, name in
+            guard let self, self.config.aiNotify else { return }
+            let tab = self.tabManager.tab(for: pane)
+            self.notificationPoster.post(
+                title: "\(name) is waiting for input",
+                body: "Tab “\(tab?.displayTitle ?? "Terminal")” — task finished or input needed",
+                tabID: tab?.id)
+        }
+        monitor.onAttentionChanged = { [weak self] in self?.refreshAttention() }
+        aiMonitor = monitor
+
+        aiTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) {
+            [weak self] _ in
+            guard let self, let monitor = self.aiMonitor else { return }
+            monitor.tick(panes: self.tabManager.tabs.flatMap { $0.panes })
+        }
+    }
+
+    /// Mirrors the monitor's per-pane attention into the tab badges.
+    func refreshAttention() {
+        guard let monitor = aiMonitor else { return }
+        var changed = false
+        for tab in tabManager.tabs {
+            let flag = monitor.hasAttention(anyOf: tab.panes)
+            if tab.needsAttention != flag {
+                tab.needsAttention = flag
+                changed = true
+            }
+        }
+        if changed { refreshTabBar() }
     }
 
     func setPanesAppearFocused(_ focused: Bool) {
@@ -197,7 +255,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return TabSession(
                 cwd: tab.lastCwd ?? NSHomeDirectory(),
                 color: tab.color?.rawValue,
-                layout: keepLayout ? layout : nil)
+                layout: keepLayout ? layout : nil,
+                name: tab.customName)
         }
         state.activeTabIndex = tabManager.activeIndex
         state.horizontalThickness = Double(panelController.thickness(for: .top))
@@ -222,6 +281,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.function, .numericPad])
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        // While the palette is open it owns the keyboard: it claims its
+        // own shortcuts and everything else goes to its text fields —
+        // tab/pane shortcuts must not fire underneath it.
+        if let palette = commandPalette, palette.isActive {
+            return palette.handleKeyEquivalent(event)
+        }
+        if flags == [.command, .shift], chars == "p" {
+            toggleCommandPalette()
+            return true
+        }
+        if flags == [.command, .shift], chars == "s" {
+            promptSaveTabAs()
+            return true
+        }
         if flags == .command {
             switch chars {
             case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
@@ -297,6 +370,164 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         persistSession()
     }
 
+    func toggleCommandPalette() {
+        if let palette = commandPalette, palette.isActive {
+            palette.dismiss()
+            return
+        }
+        ensureCommandPalette().present(
+            commands: paletteCommands, savedTabs: savedTabs,
+            actions: paletteActions())
+    }
+
+    /// The menu bar's capabilities, mirrored as palette entries. Built
+    /// fresh per presentation so state (current edge, login item) is
+    /// live.
+    func paletteActions() -> [PaletteAction] {
+        var actions: [PaletteAction] = []
+        actions.append(PaletteAction(
+            name: "Hide Terminal",
+            detail: "slide the panel away — the hotkey brings it back",
+            run: { [weak self] in self?.togglePanel() }))
+        for edge in Edge.allCases {
+            let current = edge == config.edge ? " ✓" : ""
+            actions.append(PaletteAction(
+                name: "Slide-In Edge: \(edge.rawValue.capitalized)\(current)",
+                detail: "slide the terminal in from the \(edge.rawValue) edge",
+                run: { [weak self] in self?.setEdge(edge) }))
+        }
+        actions.append(PaletteAction(
+            name: "Edit Config",
+            detail: (QuikConfig.defaultURL.path as NSString)
+                .abbreviatingWithTildeInPath,
+            run: { [weak self] in self?.editConfig() }))
+        actions.append(PaletteAction(
+            name: "Edit Ghostty Config",
+            detail: (QuikConfig.ghosttyConfigURL().path as NSString)
+                .abbreviatingWithTildeInPath,
+            run: { [weak self] in self?.editGhosttyConfig() }))
+        actions.append(PaletteAction(
+            name: "Reload Config",
+            detail: "re-read config.toml and apply it",
+            run: { [weak self] in self?.reloadConfig() }))
+        let loginOn = SMAppService.mainApp.status == .enabled
+        actions.append(PaletteAction(
+            name: "Launch at Login: \(loginOn ? "On" : "Off")",
+            detail: "toggle starting QuikTerm when you log in",
+            run: { [weak self] in self?.toggleLaunchAtLogin() }))
+        actions.append(PaletteAction(
+            name: "Quit QuikTerm",
+            detail: "asks for confirmation first",
+            run: { NSApp.terminate(nil) }))
+        return actions
+    }
+
+    func ensureCommandPalette() -> CommandPaletteView {
+        if let palette = commandPalette { return palette }
+        let palette = CommandPaletteView()
+        palette.frame = panelController.contentContainer.bounds
+        palette.autoresizingMask = [.width, .height]
+        panelController.contentContainer.addSubview(
+            palette, positioned: .above, relativeTo: nil)
+        palette.onRun = { [weak self] resolvedCommand in
+            guard let pane = self?.tabManager.activeTab?.activePane
+                    as? GhosttySurfaceView else { return }
+            pane.run(command: resolvedCommand)
+        }
+        palette.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.focusPane(self.tabManager.activeTab?.activePane)
+        }
+        palette.onCommandsChanged = { [weak self] commands in
+            guard let self else { return }
+            self.paletteCommands = commands
+            self.commandStore.save(commands)
+        }
+        palette.onOpenTab = { [weak self] saved in
+            self?.openSavedTab(saved)
+        }
+        palette.onSaveTab = { [weak self] name in
+            self?.saveActiveTab(named: name)
+        }
+        palette.currentTabName = { [weak self] in
+            self?.tabManager.activeTab?.displayTitle
+        }
+        palette.onSavedTabsChanged = { [weak self] tabs in
+            guard let self else { return }
+            self.savedTabs = tabs
+            self.savedTabStore.save(tabs)
+        }
+        commandPalette = palette
+        return palette
+    }
+
+    /// Builds a tab from a persisted split layout, replaying each leaf's
+    /// foreground command and zoom (shared by session restore and saved
+    /// tabs).
+    @discardableResult
+    func openTab(from layout: PaneLayoutSession) -> Tab {
+        let tab = tabManager.newTab(
+            layout: layout.mapCwd { SessionStore.validatedCwd($0) })
+        let commands = layout.leafCommands
+        let zooms = layout.leafZooms
+        for (i, pane) in tab.panes.enumerated() {
+            guard let surfaceView = pane as? GhosttySurfaceView else { continue }
+            if i < commands.count, let command = commands[i] {
+                surfaceView.runWhenReady(command)
+            }
+            if i < zooms.count {
+                surfaceView.adjustFontSize(steps: zooms[i])
+            }
+        }
+        return tab
+    }
+
+    /// Snapshots the active tab (splits, directories, running commands,
+    /// zooms) under `name`, replacing a saved tab with the same name.
+    /// The tab shows the name from now on.
+    func saveActiveTab(named name: String) {
+        guard let tab = tabManager.activeTab else { return }
+        let layout = tab.layoutSnapshot(
+            cwdFor: { ($0 as? GhosttySurfaceView)?.currentPwd ?? tab.lastCwd },
+            commandFor: { ($0 as? GhosttySurfaceView)?.foregroundCommand },
+            zoomFor: { ($0 as? GhosttySurfaceView)?.zoomSteps ?? 0 })
+        let saved = SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
+        if let i = savedTabs.firstIndex(where: { $0.name == name }) {
+            savedTabs[i] = saved
+        } else {
+            savedTabs.append(saved)
+        }
+        savedTabStore.save(savedTabs)
+        tab.customName = name
+        refreshTabBar()
+        persistSession()
+    }
+
+    /// cmd+shift+s: open the palette directly on the Save Tab As form.
+    func promptSaveTabAs() {
+        let palette = ensureCommandPalette()
+        if !palette.isActive {
+            palette.present(commands: paletteCommands, savedTabs: savedTabs,
+                            actions: paletteActions())
+        }
+        palette.beginSaveTab(existing: nil)
+    }
+
+    func openSavedTab(_ saved: SavedTab) {
+        // Already open (a tab carries this saved name)? Jump to it
+        // instead of spawning a duplicate.
+        if let existing = tabManager.tabs.firstIndex(
+            where: { $0.customName == saved.name }) {
+            tabManager.select(index: existing)
+            return
+        }
+        let tab = openTab(from: saved.layout)
+        tab.customName = saved.name
+        tab.color = saved.color.flatMap(TabColor.init(rawValue:))
+        refreshTabBar()
+        persistSession()
+    }
+
     func splitAndFocus(sideBySide: Bool) {
         let pane = tabManager.splitActivePane(
             cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
@@ -324,6 +555,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         guard let tab = tabManager.tab(for: view) else { return }
         tab.activePane = view
         panelController.preferredFirstResponder = view
+        aiMonitor?.clearAttention(for: view)
         if tab === tabManager.activeTab, let pwd = view.currentPwd, pwd != tab.lastCwd {
             tab.lastCwd = pwd
             refreshTabBar()
@@ -349,6 +581,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let edgeItem = NSMenuItem(title: "Slide-In Edge", action: nil, keyEquivalent: "")
         edgeItem.submenu = edgeMenu
         menu.addItem(edgeItem)
+
+        let editItem = NSMenuItem(title: "Edit Config…",
+                                  action: #selector(editConfig), keyEquivalent: "")
+        editItem.target = self
+        menu.addItem(editItem)
+
+        let editGhosttyItem = NSMenuItem(title: "Edit Ghostty Config…",
+                                         action: #selector(editGhosttyConfig),
+                                         keyEquivalent: "")
+        editGhosttyItem.target = self
+        menu.addItem(editGhosttyItem)
 
         let reloadItem = NSMenuItem(title: "Reload Config",
                                     action: #selector(reloadConfig), keyEquivalent: "r")
@@ -376,6 +619,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @objc func pickEdge(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let edge = Edge(rawValue: raw) else { return }
+        setEdge(edge)
+    }
+
+    func setEdge(_ edge: Edge) {
         config.edge = edge
         applyConfig()
         writeConfigBack()
@@ -388,8 +635,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         applyConfig()
     }
 
+    /// Opens QuikTerm's config in the user's default editor, seeding it
+    /// with the current settings when it doesn't exist yet.
+    @objc func editConfig() {
+        let url = QuikConfig.defaultURL
+        if !FileManager.default.fileExists(atPath: url.path) {
+            writeConfigBack()
+        }
+        openInEditor(url)
+    }
+
+    @objc func editGhosttyConfig() {
+        openInEditor(QuikConfig.ghosttyConfigURL())
+    }
+
+    /// Opens a file with its LaunchServices default app; extensionless
+    /// files (like Ghostty's config) fall back to TextEdit. Creates the
+    /// file first so the editor isn't opened on nothing. The panel is
+    /// hidden first — it floats above normal windows and would keep
+    /// both cover and keyboard focus from the editor.
+    func openInEditor(_ url: URL) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            try? fm.createDirectory(at: url.deletingLastPathComponent(),
+                                    withIntermediateDirectories: true)
+            fm.createFile(atPath: url.path, contents: Data())
+        }
+        if panelController.isShown {
+            panelController.hide()
+        }
+        let appURL = NSWorkspace.shared.urlForApplication(toOpen: url)
+            ?? URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        // Cooperative activation (macOS 14): an already-running editor
+        // only comes frontmost if the active app — us — yields to it.
+        if let bundleID = Bundle(url: appURL)?.bundleIdentifier {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open([url], withApplicationAt: appURL,
+                                configuration: configuration) { app, _ in
+            DispatchQueue.main.async {
+                app?.activate(options: [.activateAllWindows])
+            }
+        }
+    }
+
     func applyConfig() {
         panelController.apply(config: config)
+        aiMonitor?.aiNames = Set(config.aiCLIs)
         contentView.placement = TabBarPlacement.resolve(edge: config.edge)
         contentView.slideEdge = config.edge
         contentView.needsLayout = true
@@ -480,6 +774,26 @@ extension AppDelegate: GhosttyRuntimeDelegate {
 
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
         tabManager.closePane(view)
+    }
+
+    public func surfaceBellRang(_ view: GhosttySurfaceView) {
+        aiMonitor?.bell(pane: view)
+    }
+
+    /// OSC 9/777 desktop notification from a program in the terminal —
+    /// forward it to Notification Center unless the user is watching
+    /// that pane, and badge its tab.
+    public func surfaceNotification(_ view: GhosttySurfaceView, title: String, body: String) {
+        guard let tab = tabManager.tab(for: view) else { return }
+        let watching = panelController.isShown
+            && panelController.panel.isKeyWindow
+            && tab === tabManager.activeTab && tab.activePane === view
+        guard !watching else { return }
+        notificationPoster.post(
+            title: title.isEmpty ? "Terminal" : title,
+            body: body.isEmpty ? "Tab “\(tab.displayTitle)”" : body,
+            tabID: tab.id)
+        aiMonitor?.flagAttention(for: view)
     }
 
     public func newTabRequested() {

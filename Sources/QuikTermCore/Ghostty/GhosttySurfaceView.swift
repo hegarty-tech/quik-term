@@ -119,6 +119,13 @@ public final class GhosttySurfaceView: NSView {
         return ForegroundCommand.capture(pid: ghostty_surface_foreground_pid(surface))
     }
 
+    public var foregroundProcessID: pid_t? {
+        guard let surface else { return nil }
+        let pid = ghostty_surface_foreground_pid(surface)
+        guard pid > 0, pid <= UInt64(Int32.max) else { return nil }
+        return pid_t(pid)
+    }
+
     private var pendingCommand: String?
 
     /// Queues a command to be typed into the shell once it is ready
@@ -134,7 +141,7 @@ public final class GhosttySurfaceView: NSView {
     func flushPendingCommand() {
         guard let command = pendingCommand, surface != nil else { return }
         pendingCommand = nil
-        sendText(command + "\r")
+        run(command: command)
     }
 
     private static func ghosttyMods(_ flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
@@ -254,6 +261,31 @@ public final class GhosttySurfaceView: NSView {
         text.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(strlen(ptr)))
         }
+    }
+
+    /// Types `command` into the shell and presses return. The return is a
+    /// synthetic Enter key event — a "\r" appended to the injected text is
+    /// paste-like and bracketed paste keeps it from executing.
+    public func run(command: String) {
+        sendText(command)
+        sendEnterKey()
+    }
+
+    func sendEnterKey() {
+        guard let surface else { return }
+        var key = ghostty_input_key_s()
+        key.action = GHOSTTY_ACTION_PRESS
+        key.mods = GHOSTTY_MODS_NONE
+        key.keycode = 36 // kVK_Return
+        key.composing = false
+        key.unshifted_codepoint = 0x0D
+        "\r".withCString { ptr in
+            key.text = ptr
+            _ = ghostty_surface_key(surface, key)
+        }
+        key.action = GHOSTTY_ACTION_RELEASE
+        key.text = nil
+        _ = ghostty_surface_key(surface, key)
     }
 
     public override func updateTrackingAreas() {

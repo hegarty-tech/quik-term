@@ -25,12 +25,38 @@ public struct QuikConfig: Equatable {
     public var hotkey: String = "ctrl+`"
     public var screen: ScreenChoice = .main
     public var animationDuration: Double = 0.18
+    /// macOS notification when an AI CLI finishes/awaits input.
+    public var aiNotify: Bool = true
+    /// Process names recognized as AI CLIs.
+    public var aiCLIs: [String] = QuikConfig.defaultAICLIs
+
+    public static let defaultAICLIs = [
+        "claude", "codex", "gemini", "aider", "goose", "opencode",
+        "amp", "crush", "droid", "cursor-agent", "copilot",
+    ]
 
     public static let `default` = QuikConfig()
 
     public static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/quik-term/config.toml")
+    }
+
+    /// Ghostty's config file: the macOS Application Support location
+    /// when it already exists, else the XDG path
+    /// (`$XDG_CONFIG_HOME`/ghostty/config, default ~/.config/…).
+    public static func ghosttyConfigURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL {
+        let appSupport = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("com.mitchellh.ghostty/config")
+        if fileExists(appSupport.path) { return appSupport }
+        let base = environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".config")
+        return base.appendingPathComponent("ghostty/config")
     }
 
     public static func parse(toml: String) throws -> QuikConfig {
@@ -54,6 +80,10 @@ public struct QuikConfig: Equatable {
         } else if let i = table["animation_duration"]?.int {
             c.animationDuration = Double(i)
         }
+        if let b = table["ai_notify"]?.bool { c.aiNotify = b }
+        if let arr = table["ai_clis"]?.array {
+            c.aiCLIs = arr.compactMap(\.string)
+        }
         return c
     }
 
@@ -71,11 +101,14 @@ public struct QuikConfig: Equatable {
     }
 
     public func tomlString() -> String {
-        """
+        let clis = aiCLIs.map { "\"\($0)\"" }.joined(separator: ", ")
+        return """
         edge = "\(edge.rawValue)"
         hotkey = "\(hotkey)"
         screen = "\(screen.rawValue)"
         animation_duration = \(animationDuration)
+        ai_notify = \(aiNotify)
+        ai_clis = [\(clis)]
         """
     }
 }

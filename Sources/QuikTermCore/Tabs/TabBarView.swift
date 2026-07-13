@@ -14,7 +14,8 @@ public final class TabBarView: NSView {
     public var onSetColor: ((Int, TabColor?) -> Void)?
     public var onReorder: ((Int, Int) -> Void)?
 
-    private var tabs: [(title: String, active: Bool, color: TabColor?)] = []
+    private var tabs: [(title: String, active: Bool, color: TabColor?,
+                        attention: Bool)] = []
     private let stack = NSStackView()
     private var axisConstraints: [NSLayoutConstraint] = []
     private var pressedItem: TabItemView?
@@ -39,7 +40,8 @@ public final class TabBarView: NSView {
 
     public func update(tabs: [Tab], activeIndex: Int) {
         self.tabs = tabs.enumerated().map {
-            ($0.element.displayTitle, $0.offset == activeIndex, $0.element.color)
+            ($0.element.displayTitle, $0.offset == activeIndex,
+             $0.element.color, $0.element.needsAttention)
         }
         rebuild()
     }
@@ -77,7 +79,8 @@ public final class TabBarView: NSView {
         for (i, tab) in tabs.enumerated() {
             let item = TabItemView(
                 index: i, title: tab.title, active: tab.active,
-                placement: placement, color: tab.color)
+                placement: placement, color: tab.color,
+                attention: tab.attention)
             item.bar = self
             item.onSelect = { [weak self] i in self?.onSelect?(i) }
             item.onClose = { [weak self] i in self?.onClose?(i) }
@@ -208,20 +211,25 @@ private final class TabItemView: NSView {
     private let active: Bool
     private let placement: TabBarPlacement
     private let color: TabColor?
+    private let attention: Bool
     private let fittedTitle: String
     private let textSize: NSSize
     private let extent: CGFloat
 
     private var vertical: Bool { !placement.isHorizontal }
+    // Room reserved at the lead end for the attention dot.
+    private var dotPad: CGFloat { attention ? 10 : 0 }
 
     init(index: Int, title: String, active: Bool,
-         placement: TabBarPlacement, color: TabColor?) {
+         placement: TabBarPlacement, color: TabColor?, attention: Bool = false) {
         self.index = index
         self.active = active
         self.placement = placement
         self.color = color
+        self.attention = attention
 
-        let maxTextWidth = Self.maxExtent - Self.leadPad - Self.closeZone
+        let dotPad: CGFloat = attention ? 10 : 0
+        let maxTextWidth = Self.maxExtent - Self.leadPad - dotPad - Self.closeZone
         var t = title
         var size = Self.measure(t)
         while size.width > maxTextWidth && t.count > 1 {
@@ -231,7 +239,8 @@ private final class TabItemView: NSView {
         self.fittedTitle = t
         self.textSize = size
         self.extent = min(Self.maxExtent,
-                          max(Self.minExtent, Self.leadPad + size.width + Self.closeZone))
+                          max(Self.minExtent,
+                              Self.leadPad + dotPad + size.width + Self.closeZone))
         super.init(frame: .zero)
     }
 
@@ -260,9 +269,11 @@ private final class TabItemView: NSView {
             .font: Self.font,
             .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor,
         ]
-        // Center the label in the space between the lead edge and the × zone.
-        let available = extent - Self.leadPad - Self.closeZone
-        let labelStart = Self.leadPad + max(0, (available - textSize.width) / 2)
+        // Center the label between the lead edge (plus attention dot)
+        // and the × zone.
+        let available = extent - Self.leadPad - dotPad - Self.closeZone
+        let labelStart = Self.leadPad + dotPad
+            + max(0, (available - textSize.width) / 2)
 
         if vertical {
             NSGraphicsContext.current?.saveGraphicsState()
@@ -289,6 +300,18 @@ private final class TabItemView: NSView {
         }
 
         drawCloseIcon()
+        if attention { drawAttentionDot() }
+    }
+
+    /// Orange dot at the tab's lead end: an AI CLI here is waiting.
+    private func drawAttentionDot() {
+        let center = vertical
+            ? NSPoint(x: bounds.midX, y: bounds.maxY - Self.leadPad)
+            : NSPoint(x: bounds.minX + Self.leadPad, y: bounds.midY)
+        let r: CGFloat = 3
+        NSColor.systemOrange.setFill()
+        NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r,
+                                    width: r * 2, height: r * 2)).fill()
     }
 
     private func drawCloseIcon() {

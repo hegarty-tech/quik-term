@@ -1,0 +1,681 @@
+import AppKit
+
+/// A built-in app action exposed through the palette (the menu bar's
+/// capabilities: hide, edge, config, quit, …).
+public struct PaletteAction {
+    public let name: String
+    public let detail: String
+    public let run: () -> Void
+
+    public init(name: String, detail: String, run: @escaping () -> Void) {
+        self.name = name
+        self.detail = detail
+        self.run = run
+    }
+}
+
+/// One row in the command palette: a user command, a saved tab to
+/// reopen, the built-in "save the current tab" action, or an app
+/// action.
+enum PaletteEntry {
+    case command(PaletteCommand)
+    case openTab(SavedTab)
+    case saveTab
+    case action(PaletteAction)
+
+    var name: String {
+        switch self {
+        case .command(let command): return command.name
+        case .openTab(let tab): return tab.name
+        case .saveTab: return "Save Tab As…"
+        case .action(let action): return action.name
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .command(let command): return command.command
+        case .openTab(let tab):
+            let dirs = tab.layout.leafCwds
+                .map { ($0 as NSString).lastPathComponent }
+                .joined(separator: " · ")
+            return "open saved tab — \(dirs)"
+        case .saveTab:
+            return "name the current tab and remember its splits"
+        case .action(let action): return action.detail
+        }
+    }
+}
+
+/// Overlay command palette (cmd+shift+p). List mode filters the user's
+/// saved commands and tabs and runs the selection; edit mode is an
+/// inline form for adding or changing a command; params mode prompts
+/// for a templated command's `{placeholder}` values; save-tab mode
+/// names the current tab. Keyboard-first: type to filter, arrows to
+/// select, return to run, esc to close, cmd+n new, cmd+e edit,
+/// cmd+delete remove.
+public final class CommandPaletteView: NSView, NSTextFieldDelegate {
+    enum Mode: Equatable {
+        case list
+        case edit(existing: UUID?)
+        case params(PaletteCommand)
+        case saveTab(existing: UUID?)
+    }
+
+    /// Called with the final command text, placeholders already filled.
+    public var onRun: ((String) -> Void)?
+    public var onDismiss: (() -> Void)?
+    public var onCommandsChanged: (([PaletteCommand]) -> Void)?
+    /// Reopen a saved tab.
+    public var onOpenTab: ((SavedTab) -> Void)?
+    /// Save the current tab under this name. The "Save Tab As…" entry
+    /// only appears when this is set.
+    public var onSaveTab: ((String) -> Void)?
+    /// Current tab's display name — pre-fills the Save Tab As form.
+    public var currentTabName: (() -> String?)?
+    public var onSavedTabsChanged: (([SavedTab]) -> Void)?
+
+    public private(set) var commands: [PaletteCommand] = []
+    public private(set) var savedTabs: [SavedTab] = []
+    public private(set) var actions: [PaletteAction] = []
+    private(set) var filtered: [PaletteEntry] = []
+    private(set) var selectedIndex = 0
+    private(set) var mode: Mode = .list
+
+    public var isActive: Bool { !isHidden }
+
+    private static let rowHeight: CGFloat = 40
+    private static let maxVisibleRows = 8
+
+    private let box = FlippedEffectView()
+    let searchField = NSTextField()
+    private let scrollView = NSScrollView()
+    private let listDocument = FlippedContentView()
+    private var rowViews: [PaletteRowView] = []
+    private let emptyLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "")
+
+    private let formTitle = NSTextField(labelWithString: "")
+    let nameField = NSTextField()
+    let commandField = NSTextField()
+    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
+    private(set) var paramRows: [(label: NSTextField, field: NSTextField)] = []
+
+    public override var isFlipped: Bool { true }
+
+    public init() {
+        super.init(frame: .zero)
+        isHidden = true
+        wantsLayer = true
+
+        box.material = .menu
+        box.blendingMode = .withinWindow
+        box.state = .active
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 10
+        box.layer?.masksToBounds = true
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        addSubview(box)
+
+        searchField.isBordered = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = .systemFont(ofSize: 15)
+        searchField.placeholderString = "Run command…"
+        searchField.delegate = self
+        box.addSubview(searchField)
+
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+        scrollView.documentView = listDocument
+        box.addSubview(scrollView)
+
+        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.alignment = .center
+        box.addSubview(emptyLabel)
+
+        hintLabel.font = .systemFont(ofSize: 10)
+        hintLabel.textColor = .tertiaryLabelColor
+        hintLabel.alignment = .center
+        box.addSubview(hintLabel)
+
+        formTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        box.addSubview(formTitle)
+        for field in [nameField, commandField] {
+            field.bezelStyle = .roundedBezel
+            field.font = .systemFont(ofSize: 13)
+            field.delegate = self
+            box.addSubview(field)
+        }
+        nameField.placeholderString = "Name"
+        commandField.placeholderString = "Command to run"
+        nameField.nextKeyView = commandField
+        commandField.nextKeyView = nameField
+        saveButton.bezelStyle = .rounded
+        saveButton.target = self
+        saveButton.action = #selector(saveFormAction)
+        box.addSubview(saveButton)
+        cancelButton.bezelStyle = .rounded
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelFormAction)
+        box.addSubview(cancelButton)
+
+        applyMode()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    // MARK: - Presentation
+
+    public func present(commands: [PaletteCommand], savedTabs: [SavedTab] = [],
+                        actions: [PaletteAction] = []) {
+        self.commands = commands
+        self.savedTabs = savedTabs
+        self.actions = actions
+        mode = .list
+        searchField.stringValue = ""
+        refilter()
+        isHidden = false
+        needsLayout = true
+        window?.makeFirstResponder(searchField)
+    }
+
+    public func dismiss() {
+        guard isActive else { return }
+        isHidden = true
+        onDismiss?()
+    }
+
+    /// Called from the app's key monitor while the palette is open —
+    /// claims the palette's own shortcuts; anything unclaimed falls
+    /// through to the palette's text fields.
+    public func handleKeyEquivalent(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .numericPad])
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        if flags == [.command, .shift], chars == "p" {
+            dismiss()
+            return true
+        }
+        if flags == [.command, .shift], chars == "s", onSaveTab != nil {
+            // Only from the list — switching forms mid-edit would drop
+            // whatever's typed there. Swallow either way.
+            if mode == .list { beginSaveTab(existing: nil) }
+            return true
+        }
+        guard mode == .list else { return false }
+        if flags == .command {
+            switch chars {
+            case "n":
+                beginEdit(nil)
+                return true
+            case "e":
+                switch selectedEntry {
+                case .command(let command): beginEdit(command)
+                case .openTab(let tab): beginSaveTab(existing: tab)
+                default: break
+                }
+                return true
+            default:
+                break
+            }
+            if event.keyCode == 51 { // delete/backspace
+                deleteSelected()
+                return true
+            }
+        }
+        return false
+    }
+
+    // MARK: - List behavior
+
+    var selectedEntry: PaletteEntry? {
+        filtered.indices.contains(selectedIndex) ? filtered[selectedIndex] : nil
+    }
+
+    func refilter() {
+        let query = searchField.stringValue
+        var entries = CommandFilter.apply(query: query, to: commands)
+            .map(PaletteEntry.command)
+        entries += savedTabs.map(PaletteEntry.openTab).filter {
+            CommandFilter.matches(query: query,
+                                  haystack: "tab \($0.name) \($0.detail)")
+        }
+        if onSaveTab != nil {
+            let action = PaletteEntry.saveTab
+            if CommandFilter.matches(query: query,
+                                     haystack: "\(action.name) \(action.detail)") {
+                entries.append(action)
+            }
+        }
+        entries += actions.map(PaletteEntry.action).filter {
+            CommandFilter.matches(query: query,
+                                  haystack: "\($0.name) \($0.detail)")
+        }
+        filtered = entries
+        selectedIndex = 0
+        rebuildRows()
+        applyMode()
+    }
+
+    func moveSelection(by offset: Int) {
+        guard !filtered.isEmpty else { return }
+        selectedIndex = min(max(selectedIndex + offset, 0), filtered.count - 1)
+        for (i, row) in rowViews.enumerated() { row.isSelected = i == selectedIndex }
+        scrollSelectionToVisible()
+    }
+
+    func runSelected() {
+        switch selectedEntry {
+        case .command(let selected):
+            if CommandTemplate.parameters(in: selected.command).isEmpty {
+                dismiss()
+                onRun?(selected.command)
+            } else {
+                beginParams(selected)
+            }
+        case .openTab(let tab):
+            dismiss()
+            onOpenTab?(tab)
+        case .saveTab:
+            beginSaveTab(existing: nil)
+        case .action(let action):
+            dismiss()
+            action.run()
+        case nil:
+            break
+        }
+    }
+
+    func deleteSelected() {
+        switch selectedEntry {
+        case .command(let command):
+            commands.removeAll { $0.id == command.id }
+            onCommandsChanged?(commands)
+        case .openTab(let tab):
+            savedTabs.removeAll { $0.id == tab.id }
+            onSavedTabsChanged?(savedTabs)
+        case .saveTab, .action, nil:
+            return
+        }
+        let keep = selectedIndex
+        refilter()
+        selectedIndex = min(max(keep, 0), max(filtered.count - 1, 0))
+        for (i, row) in rowViews.enumerated() { row.isSelected = i == selectedIndex }
+    }
+
+    private func rebuildRows() {
+        rowViews.forEach { $0.removeFromSuperview() }
+        rowViews = filtered.enumerated().map { i, entry in
+            let row = PaletteRowView(index: i, name: entry.name, detail: entry.detail)
+            row.isSelected = i == selectedIndex
+            row.onClick = { [weak self] index in
+                guard let self else { return }
+                self.selectedIndex = index
+                self.runSelected()
+            }
+            listDocument.addSubview(row)
+            return row
+        }
+        needsLayout = true
+    }
+
+    private func scrollSelectionToVisible() {
+        guard rowViews.indices.contains(selectedIndex) else { return }
+        listDocument.scrollToVisible(rowViews[selectedIndex].frame)
+    }
+
+    // MARK: - Edit / save-tab forms
+
+    func beginEdit(_ existing: PaletteCommand?) {
+        mode = .edit(existing: existing?.id)
+        formTitle.stringValue = existing == nil ? "New Command" : "Edit Command"
+        nameField.stringValue = existing?.name ?? ""
+        commandField.stringValue = existing?.command ?? ""
+        applyMode()
+        needsLayout = true
+        window?.makeFirstResponder(nameField)
+    }
+
+    func beginSaveTab(existing: SavedTab?) {
+        mode = .saveTab(existing: existing?.id)
+        formTitle.stringValue = existing == nil ? "Save Tab As" : "Rename Saved Tab"
+        nameField.stringValue = existing?.name ?? currentTabName?() ?? ""
+        applyMode()
+        needsLayout = true
+        window?.makeFirstResponder(nameField)
+        nameField.currentEditor()?.selectAll(nil)
+    }
+
+    func saveForm() {
+        switch mode {
+        case .edit(let existingID):
+            let name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
+            let command = commandField.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !command.isEmpty else {
+                NSSound.beep()
+                return
+            }
+            if let existingID, let i = commands.firstIndex(where: { $0.id == existingID }) {
+                commands[i].name = name
+                commands[i].command = command
+            } else {
+                commands.append(PaletteCommand(name: name, command: command))
+            }
+            onCommandsChanged?(commands)
+            exitForm()
+        case .saveTab(let existingID):
+            let name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else {
+                NSSound.beep()
+                return
+            }
+            if let existingID, let i = savedTabs.firstIndex(where: { $0.id == existingID }) {
+                savedTabs[i].name = name
+                onSavedTabsChanged?(savedTabs)
+                exitForm()
+            } else {
+                dismiss()
+                onSaveTab?(name)
+            }
+        default:
+            break
+        }
+    }
+
+    func exitForm() {
+        mode = .list
+        searchField.stringValue = ""
+        refilter()
+        needsLayout = true
+        window?.makeFirstResponder(searchField)
+    }
+
+    @objc private func saveFormAction() {
+        if case .params = mode { runWithParams() } else { saveForm() }
+    }
+
+    @objc private func cancelFormAction() {
+        if case .params = mode { exitParams() } else { exitForm() }
+    }
+
+    // MARK: - Parameter prompt
+
+    func beginParams(_ command: PaletteCommand) {
+        clearParamRows()
+        mode = .params(command)
+        formTitle.stringValue = command.name
+        paramRows = CommandTemplate.parameters(in: command.command).map { param in
+            let label = NSTextField(labelWithString: param.name)
+            label.font = .systemFont(ofSize: 11, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            let field = NSTextField()
+            field.bezelStyle = .roundedBezel
+            field.font = .systemFont(ofSize: 13)
+            field.stringValue = param.defaultValue
+            field.delegate = self
+            box.addSubview(label)
+            box.addSubview(field)
+            return (label, field)
+        }
+        for (row, next) in zip(paramRows, paramRows.dropFirst()) {
+            row.field.nextKeyView = next.field
+        }
+        paramRows.last?.field.nextKeyView = paramRows.first?.field
+        applyMode()
+        needsLayout = true
+        window?.makeFirstResponder(paramRows.first?.field)
+        paramRows.first?.field.currentEditor()?.selectAll(nil)
+    }
+
+    func runWithParams() {
+        guard case .params(let command) = mode else { return }
+        var values: [String: String] = [:]
+        for row in paramRows {
+            values[row.label.stringValue] = row.field.stringValue
+        }
+        let resolved = CommandTemplate.fill(command.command, values: values)
+        exitParams()
+        dismiss()
+        onRun?(resolved)
+    }
+
+    func exitParams() {
+        clearParamRows()
+        mode = .list
+        applyMode()
+        needsLayout = true
+        window?.makeFirstResponder(searchField)
+    }
+
+    private func clearParamRows() {
+        paramRows.forEach {
+            $0.label.removeFromSuperview()
+            $0.field.removeFromSuperview()
+        }
+        paramRows = []
+    }
+
+    private func applyMode() {
+        let inList = mode == .list
+        var inEdit = false
+        if case .edit = mode { inEdit = true }
+        var inSaveTab = false
+        if case .saveTab = mode { inSaveTab = true }
+        searchField.isHidden = !inList
+        scrollView.isHidden = !inList || filtered.isEmpty
+        emptyLabel.isHidden = !inList || !filtered.isEmpty
+        hintLabel.isHidden = false
+        formTitle.isHidden = inList
+        nameField.isHidden = !(inEdit || inSaveTab)
+        commandField.isHidden = !inEdit
+        saveButton.isHidden = inList
+        cancelButton.isHidden = inList
+        switch mode {
+        case .list:
+            emptyLabel.stringValue = commands.isEmpty && savedTabs.isEmpty
+                ? "No commands yet — press ⌘N to add one"
+                : "No matching commands"
+            hintLabel.stringValue = "↩ run   ⌘N new   ⌘E edit   ⌘⌫ delete   esc close"
+        case .edit, .saveTab:
+            saveButton.title = "Save"
+            hintLabel.stringValue = "↩ save   esc cancel"
+        case .params:
+            saveButton.title = "Run"
+            hintLabel.stringValue = "↩ run   esc back"
+        }
+    }
+
+    // MARK: - Text field plumbing
+
+    public func controlTextDidChange(_ notification: Notification) {
+        if notification.object as? NSTextField === searchField {
+            refilter()
+        }
+    }
+
+    public func control(_ control: NSControl, textView: NSTextView,
+                        doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.moveUp(_:)):
+            guard mode == .list else { return false }
+            moveSelection(by: -1)
+            return true
+        case #selector(NSResponder.moveDown(_:)):
+            guard mode == .list else { return false }
+            moveSelection(by: 1)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            switch mode {
+            case .list: runSelected()
+            case .edit, .saveTab: saveForm()
+            case .params: runWithParams()
+            }
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            switch mode {
+            case .list: dismiss()
+            case .edit, .saveTab: exitForm()
+            case .params: exitParams()
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Layout & drawing
+
+    public override func layout() {
+        super.layout()
+        let pad: CGFloat = 12
+        let boxWidth = min(560, bounds.width - 80)
+        let innerWidth = boxWidth - pad * 2
+        var y = pad
+
+        if mode == .list {
+            searchField.frame = NSRect(x: pad, y: y, width: innerWidth, height: 24)
+            y += 24 + 8
+            let listHeight: CGFloat
+            if filtered.isEmpty {
+                emptyLabel.frame = NSRect(x: pad, y: y + 10, width: innerWidth, height: 18)
+                listHeight = 38
+            } else {
+                listHeight = Self.rowHeight
+                    * CGFloat(min(filtered.count, Self.maxVisibleRows))
+                scrollView.frame = NSRect(x: pad, y: y, width: innerWidth, height: listHeight)
+                let contentWidth = scrollView.contentSize.width
+                listDocument.frame = NSRect(
+                    x: 0, y: 0, width: contentWidth,
+                    height: Self.rowHeight * CGFloat(filtered.count))
+                for (i, row) in rowViews.enumerated() {
+                    row.frame = NSRect(x: 0, y: CGFloat(i) * Self.rowHeight,
+                                       width: contentWidth, height: Self.rowHeight)
+                }
+            }
+            y += listHeight + 6
+        } else {
+            formTitle.frame = NSRect(x: pad, y: y, width: innerWidth, height: 18)
+            y += 18 + 10
+            if case .params = mode {
+                for row in paramRows {
+                    row.label.frame = NSRect(x: pad, y: y, width: innerWidth, height: 14)
+                    y += 16
+                    row.field.frame = NSRect(x: pad, y: y, width: innerWidth, height: 24)
+                    y += 24 + 8
+                }
+                y += 2
+            } else {
+                nameField.frame = NSRect(x: pad, y: y, width: innerWidth, height: 24)
+                y += 24 + 8
+                if case .edit = mode {
+                    commandField.frame = NSRect(x: pad, y: y, width: innerWidth, height: 24)
+                    y += 24 + 8
+                }
+                y += 2
+            }
+            cancelButton.sizeToFit()
+            saveButton.sizeToFit()
+            saveButton.frame.origin = NSPoint(
+                x: boxWidth - pad - saveButton.frame.width, y: y)
+            cancelButton.frame.origin = NSPoint(
+                x: saveButton.frame.minX - 8 - cancelButton.frame.width, y: y)
+            y += max(saveButton.frame.height, 24) + 6
+        }
+
+        hintLabel.frame = NSRect(x: pad, y: y, width: innerWidth, height: 14)
+        y += 14 + pad
+
+        box.frame = NSRect(x: (bounds.width - boxWidth) / 2,
+                           y: min(60, bounds.height * 0.1),
+                           width: boxWidth, height: y)
+        scrollSelectionToVisible()
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        // Dim the terminal behind the palette so it reads as modal.
+        NSColor.black.withAlphaComponent(0.2).setFill()
+        bounds.fill()
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if !box.frame.contains(point) {
+            dismiss()
+        }
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { // esc, when no field has focus
+            switch mode {
+            case .list: dismiss()
+            case .edit, .saveTab: exitForm()
+            case .params: exitParams()
+            }
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+final class FlippedContentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class FlippedEffectView: NSVisualEffectView {
+    override var isFlipped: Bool { true }
+}
+
+/// One palette result: name over the detail text, accent highlight when
+/// selected, click to run.
+final class PaletteRowView: NSView {
+    let index: Int
+    var onClick: ((Int) -> Void)?
+    var isSelected = false {
+        didSet { needsDisplay = true }
+    }
+
+    private let nameLabel: NSTextField
+    private let detailLabel: NSTextField
+
+    override var isFlipped: Bool { true }
+
+    init(index: Int, name: String, detail: String) {
+        self.index = index
+        nameLabel = NSTextField(labelWithString: name)
+        detailLabel = NSTextField(labelWithString: detail)
+        super.init(frame: .zero)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        addSubview(nameLabel)
+        addSubview(detailLabel)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    override func layout() {
+        super.layout()
+        nameLabel.frame = NSRect(x: 12, y: 5, width: bounds.width - 24, height: 16)
+        detailLabel.frame = NSRect(x: 12, y: 22, width: bounds.width - 24, height: 14)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isSelected else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1),
+                     xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?(index)
+    }
+}

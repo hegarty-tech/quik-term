@@ -62,4 +62,27 @@ final class QuikConfigTests: XCTestCase {
         let reparsed = try QuikConfig.parse(toml: c.tomlString())
         XCTAssertEqual(reparsed, c)
     }
+
+    func testGhosttyConfigPrefersAppSupportWhenPresent() {
+        let url = QuikConfig.ghosttyConfigURL(
+            environment: [:], fileExists: { _ in true })
+        XCTAssertTrue(url.path.hasSuffix(
+            "Application Support/com.mitchellh.ghostty/config"))
+    }
+
+    func testGhosttyConfigUsesXDGConfigHome() {
+        let url = QuikConfig.ghosttyConfigURL(
+            environment: ["XDG_CONFIG_HOME": "/tmp/xdg"],
+            fileExists: { _ in false })
+        XCTAssertEqual(url.path, "/tmp/xdg/ghostty/config")
+    }
+
+    func testGhosttyConfigDefaultsToDotConfig() {
+        let url = QuikConfig.ghosttyConfigURL(
+            environment: [:], fileExists: { _ in false })
+        XCTAssertEqual(
+            url.path,
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".config/ghostty/config").path)
+    }
 }

@@ -1,0 +1,413 @@
+import XCTest
+import AppKit
+@testable import QuikTermCore
+
+final class CommandStoreTests: XCTestCase {
+    private func temporaryURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
+            .appendingPathComponent("commands.json")
+    }
+
+    func testRoundTrip() {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(
+            at: url.deletingLastPathComponent()) }
+        let store = CommandStore(url: url)
+        let commands = [
+            PaletteCommand(name: "Status", command: "git status"),
+            PaletteCommand(name: "Top", command: "htop"),
+        ]
+        store.save(commands)
+        XCTAssertEqual(store.load(), commands)
+    }
+
+    func testMissingFileLoadsEmpty() {
+        XCTAssertEqual(CommandStore(url: temporaryURL()).load(), [])
+    }
+}
+
+final class CommandFilterTests: XCTestCase {
+    private let commands = [
+        PaletteCommand(name: "Git Status", command: "git status"),
+        PaletteCommand(name: "Disk Usage", command: "du -sh ."),
+        PaletteCommand(name: "Fetch All", command: "git fetch --all"),
+    ]
+
+    func testEmptyQueryMatchesAll() {
+        XCTAssertEqual(CommandFilter.apply(query: "", to: commands).count, 3)
+        XCTAssertEqual(CommandFilter.apply(query: "   ", to: commands).count, 3)
+    }
+
+    func testCaseInsensitiveSubstring() {
+        XCTAssertEqual(
+            CommandFilter.apply(query: "STATUS", to: commands).map(\.name),
+            ["Git Status"])
+    }
+
+    func testAllTokensMustMatch() {
+        XCTAssertEqual(
+            CommandFilter.apply(query: "git fetch", to: commands).map(\.name),
+            ["Fetch All"])
+        XCTAssertTrue(CommandFilter.apply(query: "git zsh", to: commands).isEmpty)
+    }
+
+    func testMatchesCommandTextToo() {
+        XCTAssertEqual(
+            CommandFilter.apply(query: "du -sh", to: commands).map(\.name),
+            ["Disk Usage"])
+    }
+}
+
+final class CommandTemplateTests: XCTestCase {
+    func testNoPlaceholders() {
+        XCTAssertTrue(CommandTemplate.parameters(in: "git status").isEmpty)
+    }
+
+    func testParametersInOrderWithDefaults() {
+        let params = CommandTemplate.parameters(
+            in: "git checkout {branch:main} && git rebase {onto}")
+        XCTAssertEqual(params, [
+            CommandParameter(name: "branch", defaultValue: "main"),
+            CommandParameter(name: "onto"),
+        ])
+    }
+
+    func testDuplicatePlaceholderListedOnce() {
+        let params = CommandTemplate.parameters(in: "echo {msg} {msg}")
+        XCTAssertEqual(params, [CommandParameter(name: "msg")])
+    }
+
+    func testShellSyntaxIsNotAPlaceholder() {
+        XCTAssertTrue(CommandTemplate.parameters(in: "echo ${HOME}").isEmpty)
+        XCTAssertTrue(CommandTemplate.parameters(in: "awk '{print $1}'").isEmpty)
+    }
+
+    func testDefaultMayContainColons() {
+        let params = CommandTemplate.parameters(in: "curl {url:http://x:8080}")
+        XCTAssertEqual(params, [
+            CommandParameter(name: "url", defaultValue: "http://x:8080"),
+        ])
+    }
+
+    func testFillReplacesAllOccurrences() {
+        XCTAssertEqual(
+            CommandTemplate.fill("echo {msg} {msg}", values: ["msg": "hi"]),
+            "echo hi hi")
+    }
+
+    func testFillFallsBackToDefault() {
+        XCTAssertEqual(
+            CommandTemplate.fill("git checkout {branch:main}", values: [:]),
+            "git checkout main")
+    }
+
+    func testFillLeavesShellSyntaxAlone() {
+        XCTAssertEqual(
+            CommandTemplate.fill("echo ${HOME} {x}", values: ["x": "y"]),
+            "echo ${HOME} y")
+    }
+}
+
+final class CommandPaletteViewTests: XCTestCase {
+    private var palette: CommandPaletteView!
+    private let commands = [
+        PaletteCommand(name: "Status", command: "git status"),
+        PaletteCommand(name: "Pull", command: "git pull"),
+        PaletteCommand(name: "Top", command: "htop"),
+    ]
+
+    override func setUp() {
+        super.setUp()
+        palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(commands: commands)
+        palette.layoutSubtreeIfNeeded()
+    }
+
+    private func sendCommand(_ selector: Selector) {
+        _ = palette.control(palette.searchField, textView: NSTextView(),
+                            doCommandBy: selector)
+    }
+
+    private func keyEvent(_ chars: String, flags: NSEvent.ModifierFlags,
+                          keyCode: UInt16 = 0) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: keyCode)!
+    }
+
+    func testPresentShowsAllCommands() {
+        XCTAssertTrue(palette.isActive)
+        XCTAssertEqual(palette.filtered.count, 3)
+        XCTAssertEqual(palette.selectedIndex, 0)
+    }
+
+    func testTypingFilters() {
+        palette.searchField.stringValue = "git"
+        palette.refilter()
+        XCTAssertEqual(palette.filtered.map(\.name), ["Status", "Pull"])
+        XCTAssertEqual(palette.selectedIndex, 0)
+    }
+
+    func testSelectionMovesAndClamps() {
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(palette.selectedIndex, 1)
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(palette.selectedIndex, 2)
+        sendCommand(#selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(palette.selectedIndex, 1)
+    }
+
+    func testEnterRunsSelectedAndDismisses() {
+        var ran: String?
+        palette.onRun = { ran = $0 }
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(ran, "git pull")
+        XCTAssertFalse(palette.isActive)
+    }
+
+    func testEscapeDismisses() {
+        var dismissed = false
+        palette.onDismiss = { dismissed = true }
+        sendCommand(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(palette.isActive)
+        XCTAssertTrue(dismissed)
+    }
+
+    func testCmdShiftPDismisses() {
+        XCTAssertTrue(palette.handleKeyEquivalent(
+            keyEvent("p", flags: [.command, .shift])))
+        XCTAssertFalse(palette.isActive)
+    }
+
+    func testDeleteSelectedNotifiesChange() {
+        var changed: [PaletteCommand]?
+        palette.onCommandsChanged = { changed = $0 }
+        XCTAssertTrue(palette.handleKeyEquivalent(
+            keyEvent("\u{7F}", flags: .command, keyCode: 51)))
+        XCTAssertEqual(changed?.map(\.name), ["Pull", "Top"])
+        XCTAssertEqual(palette.filtered.count, 2)
+    }
+
+    func testAddCommandViaForm() {
+        var changed: [PaletteCommand]?
+        palette.onCommandsChanged = { changed = $0 }
+        XCTAssertTrue(palette.handleKeyEquivalent(
+            keyEvent("n", flags: .command)))
+        XCTAssertEqual(palette.mode, .edit(existing: nil))
+        palette.nameField.stringValue = "List"
+        palette.commandField.stringValue = "ls -la"
+        palette.saveForm()
+        XCTAssertEqual(palette.mode, .list)
+        XCTAssertEqual(changed?.last?.name, "List")
+        XCTAssertEqual(palette.filtered.count, 4)
+    }
+
+    func testEditSelectedCommandKeepsID() {
+        var changed: [PaletteCommand]?
+        palette.onCommandsChanged = { changed = $0 }
+        XCTAssertTrue(palette.handleKeyEquivalent(
+            keyEvent("e", flags: .command)))
+        XCTAssertEqual(palette.mode, .edit(existing: commands[0].id))
+        palette.commandField.stringValue = "git status -sb"
+        palette.saveForm()
+        XCTAssertEqual(changed?.first?.id, commands[0].id)
+        XCTAssertEqual(changed?.first?.command, "git status -sb")
+    }
+
+    func testEmptyFormFieldsDoNotSave() {
+        var changed = false
+        palette.onCommandsChanged = { _ in changed = true }
+        palette.beginEdit(nil)
+        palette.nameField.stringValue = "OnlyName"
+        palette.saveForm()
+        XCTAssertFalse(changed)
+        XCTAssertEqual(palette.mode, .edit(existing: nil))
+    }
+
+    func testEscapeInFormReturnsToList() {
+        palette.beginEdit(nil)
+        _ = palette.control(palette.nameField, textView: NSTextView(),
+                            doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(palette.mode, .list)
+        XCTAssertTrue(palette.isActive)
+    }
+
+    func testPaletteShortcutsInactiveInFormMode() {
+        palette.beginEdit(nil)
+        XCTAssertFalse(palette.handleKeyEquivalent(
+            keyEvent("n", flags: .command)))
+    }
+
+    func testTemplatedCommandPromptsForParams() {
+        let templated = PaletteCommand(
+            name: "Checkout", command: "git checkout {branch:main}")
+        palette.present(commands: [templated])
+        var ran: String?
+        palette.onRun = { ran = $0 }
+
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(palette.mode, .params(templated))
+        XCTAssertTrue(palette.isActive)
+        XCTAssertNil(ran)
+        XCTAssertEqual(palette.paramRows.map(\.label.stringValue), ["branch"])
+        XCTAssertEqual(palette.paramRows.map(\.field.stringValue), ["main"])
+
+        palette.paramRows[0].field.stringValue = "feature/x"
+        palette.runWithParams()
+        XCTAssertEqual(ran, "git checkout feature/x")
+        XCTAssertFalse(palette.isActive)
+        XCTAssertEqual(palette.mode, .list)
+    }
+
+    func testEscapeInParamsReturnsToList() {
+        let templated = PaletteCommand(name: "Echo", command: "echo {msg}")
+        palette.present(commands: [templated])
+        var ran: String?
+        palette.onRun = { ran = $0 }
+
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        guard case .params = palette.mode else {
+            return XCTFail("expected params mode")
+        }
+        _ = palette.control(palette.paramRows[0].field, textView: NSTextView(),
+                            doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(palette.mode, .list)
+        XCTAssertTrue(palette.isActive)
+        XCTAssertNil(ran)
+        XCTAssertTrue(palette.paramRows.isEmpty)
+    }
+
+    func testEnterInParamsFieldRuns() {
+        let templated = PaletteCommand(name: "Echo", command: "echo {msg:hi}")
+        palette.present(commands: [templated])
+        var ran: String?
+        palette.onRun = { ran = $0 }
+
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        _ = palette.control(palette.paramRows[0].field, textView: NSTextView(),
+                            doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(ran, "echo hi")
+    }
+}
+
+final class CommandPaletteActionTests: XCTestCase {
+    private var palette: CommandPaletteView!
+    private var ran: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        ran = []
+        palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(
+            commands: [PaletteCommand(name: "Status", command: "git status")],
+            savedTabs: [],
+            actions: [
+                PaletteAction(name: "Hide Terminal", detail: "slide away") {
+                    [weak self] in self?.ran.append("hide")
+                },
+                PaletteAction(name: "Reload Config", detail: "re-read config") {
+                    [weak self] in self?.ran.append("reload")
+                },
+            ])
+        palette.layoutSubtreeIfNeeded()
+    }
+
+    private func sendCommand(_ selector: Selector) {
+        _ = palette.control(palette.searchField, textView: NSTextView(),
+                            doCommandBy: selector)
+    }
+
+    func testActionsListedAfterCommands() {
+        XCTAssertEqual(palette.filtered.map(\.name),
+                       ["Status", "Hide Terminal", "Reload Config"])
+    }
+
+    func testEnterRunsActionAndDismisses() {
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(ran, ["hide"])
+        XCTAssertFalse(palette.isActive)
+    }
+
+    func testFilterFindsActionByDetail() {
+        palette.searchField.stringValue = "re-read"
+        palette.refilter()
+        XCTAssertEqual(palette.filtered.map(\.name), ["Reload Config"])
+    }
+
+    func testDeleteAndEditIgnoredOnActions() {
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        palette.deleteSelected()
+        XCTAssertEqual(palette.filtered.count, 3)
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "e", charactersIgnoringModifiers: "e",
+            isARepeat: false, keyCode: 14)!
+        XCTAssertTrue(palette.handleKeyEquivalent(event))
+        XCTAssertEqual(palette.mode, .list)
+    }
+}
+
+final class PaletteActionCoverageTests: XCTestCase {
+    func testPaletteActionsCoverAllMenuCapabilities() {
+        let delegate = AppDelegate()
+        let names = delegate.paletteActions().map(\.name)
+        XCTAssertTrue(names.contains("Hide Terminal"))
+        for edge in ["Top", "Bottom", "Left", "Right"] {
+            XCTAssertTrue(
+                names.contains { $0.hasPrefix("Slide-In Edge: \(edge)") },
+                "missing edge action for \(edge)")
+        }
+        XCTAssertTrue(names.contains("Edit Config"))
+        XCTAssertTrue(names.contains("Edit Ghostty Config"))
+        XCTAssertTrue(names.contains("Reload Config"))
+        XCTAssertTrue(names.contains { $0.hasPrefix("Launch at Login:") })
+        XCTAssertTrue(names.contains("Quit QuikTerm"))
+        XCTAssertEqual(names.count, 10)
+    }
+
+    func testCurrentEdgeIsMarked() {
+        let delegate = AppDelegate()
+        let names = delegate.paletteActions().map(\.name)
+        XCTAssertTrue(names.contains("Slide-In Edge: Top ✓"),
+                      "default edge (top) should carry the checkmark")
+    }
+}
+
+final class CommandPaletteIntegrationTests: XCTestCase {
+    func testCmdShiftPTogglesPalette() {
+        let delegate = AppDelegate()
+        delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        _ = delegate.tabManager.newTab(cwd: nil)
+        delegate.panelController = PanelController(
+            config: .default, thickness: (450, 650))
+
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "P", charactersIgnoringModifiers: "P",
+            isARepeat: false, keyCode: 35)!
+        XCTAssertTrue(delegate.handleShortcut(event))
+        XCTAssertEqual(delegate.commandPalette?.isActive, true)
+
+        // Second cmd+shift+p is claimed by the open palette and closes it.
+        XCTAssertTrue(delegate.handleShortcut(event))
+        XCTAssertEqual(delegate.commandPalette?.isActive, false)
+
+        // Normal shortcuts flow again once the palette is gone.
+        XCTAssertTrue(delegate.handleShortcut(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "t", charactersIgnoringModifiers: "t",
+            isARepeat: false, keyCode: 17)!))
+        XCTAssertEqual(delegate.tabManager.tabs.count, 2)
+    }
+}

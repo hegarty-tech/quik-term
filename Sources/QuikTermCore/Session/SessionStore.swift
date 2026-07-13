@@ -24,6 +24,15 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
         }
     }
 
+    /// Leaf working directories in depth-first order.
+    public var leafCwds: [String] {
+        switch self {
+        case .leaf(let cwd, _, _): return [cwd]
+        case .split(_, _, let first, let second):
+            return first.leafCwds + second.leafCwds
+        }
+    }
+
     /// Font-zoom steps per leaf, depth-first (0 = default size).
     public var leafZooms: [Int] {
         switch self {
@@ -58,10 +67,14 @@ public struct TabSession: Codable, Equatable {
     public var color: String?
     /// Split tree; nil for a plain single-pane tab (and in old files).
     public var layout: PaneLayoutSession?
-    public init(cwd: String, color: String? = nil, layout: PaneLayoutSession? = nil) {
+    /// User-chosen tab name (saved tabs); nil shows the directory.
+    public var name: String?
+    public init(cwd: String, color: String? = nil,
+                layout: PaneLayoutSession? = nil, name: String? = nil) {
         self.cwd = cwd
         self.color = color
         self.layout = layout
+        self.name = name
     }
 }
 
