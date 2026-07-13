@@ -12,6 +12,8 @@ A fast quake-style slide-in terminal for macOS, built on
 - Each tab's working directory is restored across relaunches.
 - Auto-hides on focus loss; pin button keeps it open.
 - Fonts/themes come from your regular [Ghostty config](https://ghostty.org/docs/config).
+- `cmd+h` (or the menu bar's "QuikTerm Help") shows every shortcut and
+  feature in an in-panel overlay.
 
 ## Build
 
@@ -33,6 +35,9 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
     always_on_top = true        # false: normal window level — apps opened
                                 # from the terminal appear above it instead
                                 # of the panel hiding to make room
+    show_in_dock = false        # true: Dock icon + cmd+tab entry; clicking
+                                # the icon or switching to the app shows
+                                # the terminal
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload)
@@ -114,6 +119,20 @@ in the config:
 Values may be an app name (looked up in the Applications folders), a
 bundle identifier, or a full path to the .app. The Edit Config menu
 items honor a matching extension override as well.
+
+## File browser
+
+`cmd+shift+f` opens a Finder-style list rooted at the focused pane's
+directory (small icons, alternating rows, disclosure triangles):
+
+- Arrows move, `→`/`←` expand and collapse folders inline, typing
+  jumps to a name, `cmd+↑` re-roots at the parent directory.
+- `return` (or double-click) on a folder cds the terminal there and
+  closes the browser; on a file it opens it in its default app — or
+  the app mapped in `[open_with]`.
+- The cd is typed into the shell, so it only fires at an idle prompt
+  (a beep means the pane's foreground app has the keyboard).
+- `esc` closes without changing anything. Hidden files aren't listed.
 
 ## AI CLI notifications
 

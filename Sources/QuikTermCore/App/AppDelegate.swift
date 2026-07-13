@@ -15,6 +15,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var savedTabStore = SavedTabStore(url: SavedTabStore.defaultURL)
     var savedTabs: [SavedTab] = []
     var commandPalette: CommandPaletteView?
+    var fileBrowser: FileBrowserView?
+    var helpView: HelpView?
     var tabManager: TabManager!
     var contentView: PanelContentView!
     var keyMonitor: Any?
@@ -34,9 +36,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return
         }
 
+        NSApp.applicationIconImage = AppIcon.dockIcon()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(
-            systemSymbolName: "terminal.fill", accessibilityDescription: "QuikTerm")
+        statusItem.button?.image = AppIcon.menuBarIcon()
+        statusItem.button?.toolTip = "QuikTerm"
         statusItem.menu = buildMenu()
 
         let loaded = QuikConfig.load(from: QuikConfig.defaultURL)
@@ -126,7 +129,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         panelController.onVisibilityChanged = { [weak self] visible in
             guard let self else { return }
-            if !visible { self.commandPalette?.dismiss() }
+            if !visible {
+                self.commandPalette?.dismiss()
+                self.fileBrowser?.dismiss()
+                self.helpView?.dismiss()
+            }
             guard let tab = self.tabManager.activeTab else { return }
             // Showing the panel means the user is now looking at the
             // active pane — its attention badge is served.
@@ -284,9 +291,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.function, .numericPad])
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
-        // While the palette is open it owns the keyboard: it claims its
-        // own shortcuts and everything else goes to its text fields —
+        // While an overlay is open it owns the keyboard: it claims its
+        // own shortcuts and everything else goes to its controls —
         // tab/pane shortcuts must not fire underneath it.
+        if let help = helpView, help.isActive {
+            return help.handleKeyEquivalent(event)
+        }
+        if let browser = fileBrowser, browser.isActive {
+            return browser.handleKeyEquivalent(event)
+        }
         if let palette = commandPalette, palette.isActive {
             return palette.handleKeyEquivalent(event)
         }
@@ -296,6 +309,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         if flags == [.command, .shift], chars == "s" {
             promptSaveTabAs()
+            return true
+        }
+        if flags == [.command, .shift], chars == "f" {
+            toggleFileBrowser()
             return true
         }
         if flags == .command {
@@ -316,6 +333,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             case "=", "+": zoomActivePane(steps: 1); return true
             case "-": zoomActivePane(steps: -1); return true
             case "0": zoomActivePane(steps: 0); return true
+            case "h": toggleHelp(); return true
             default: return false
             }
         }
@@ -400,6 +418,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 run: { [weak self] in self?.setEdge(edge) }))
         }
         actions.append(PaletteAction(
+            name: "Always on Top: \(config.alwaysOnTop ? "On" : "Off")",
+            detail: config.alwaysOnTop
+                ? "panel floats above every window — pick to turn off"
+                : "panel is a normal window — pick to turn on",
+            run: { [weak self] in self?.toggleAlwaysOnTop() }))
+        actions.append(PaletteAction(
+            name: "Show in Dock: \(config.showInDock ? "On" : "Off")",
+            detail: config.showInDock
+                ? "in the Dock and cmd+tab — pick to hide"
+                : "menu-bar only — pick to add Dock icon and cmd+tab entry",
+            run: { [weak self] in self?.toggleShowInDock() }))
+        actions.append(PaletteAction(
             name: "Edit Config",
             detail: (QuikConfig.defaultURL.path as NSString)
                 .abbreviatingWithTildeInPath,
@@ -418,6 +448,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             name: "Launch at Login: \(loginOn ? "On" : "Off")",
             detail: "toggle starting QuikTerm when you log in",
             run: { [weak self] in self?.toggleLaunchAtLogin() }))
+        actions.append(PaletteAction(
+            name: "Help",
+            detail: "all shortcuts and features (cmd+h)",
+            run: { [weak self] in self?.toggleHelp() }))
         actions.append(PaletteAction(
             name: "Quit QuikTerm",
             detail: "asks for confirmation first",
@@ -506,6 +540,71 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         persistSession()
     }
 
+    /// cmd+h: overlay listing every shortcut and feature.
+    @objc func toggleHelp() {
+        if let help = helpView, help.isActive {
+            help.dismiss()
+            return
+        }
+        // Reachable from the menu bar while the panel is hidden.
+        if !panelController.isShown { panelController.show() }
+        if helpView == nil {
+            let help = HelpView()
+            help.frame = panelController.contentContainer.bounds
+            help.autoresizingMask = [.width, .height]
+            panelController.contentContainer.addSubview(
+                help, positioned: .above, relativeTo: nil)
+            help.onDismiss = { [weak self] in
+                guard let self else { return }
+                self.focusPane(self.tabManager.activeTab?.activePane)
+            }
+            helpView = help
+        }
+        helpView?.present(config: config)
+    }
+
+    /// cmd+shift+f: Finder-like list rooted at the focused pane's cwd.
+    func toggleFileBrowser() {
+        if let browser = fileBrowser, browser.isActive {
+            browser.dismiss()
+            return
+        }
+        guard let tab = tabManager.activeTab else { return }
+        let cwd = (tab.activePane as? GhosttySurfaceView)?.currentPwd
+            ?? tab.lastCwd
+        ensureFileBrowser().present(
+            root: URL(fileURLWithPath: SessionStore.validatedCwd(cwd)))
+    }
+
+    func ensureFileBrowser() -> FileBrowserView {
+        if let browser = fileBrowser { return browser }
+        let browser = FileBrowserView()
+        browser.frame = panelController.contentContainer.bounds
+        browser.autoresizingMask = [.width, .height]
+        panelController.contentContainer.addSubview(
+            browser, positioned: .above, relativeTo: nil)
+        browser.onOpenFile = { [weak self] url in
+            self?.openExternally(url)
+        }
+        browser.onChangeDirectory = { [weak self] url in
+            guard let self,
+                  let pane = self.tabManager.activeTab?.activePane
+                    as? GhosttySurfaceView else { return }
+            // cd only works at a prompt; don't type into vim/htop.
+            guard pane.foregroundCommand == nil else {
+                NSSound.beep()
+                return
+            }
+            pane.run(command: "cd " + ForegroundCommand.quoted(url.path))
+        }
+        browser.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.focusPane(self.tabManager.activeTab?.activePane)
+        }
+        fileBrowser = browser
+        return browser
+    }
+
     /// cmd+shift+s: open the palette directly on the Save Tab As form.
     func promptSaveTabAs() {
         let palette = ensureCommandPalette()
@@ -585,6 +684,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         edgeItem.submenu = edgeMenu
         menu.addItem(edgeItem)
 
+        let onTopItem = NSMenuItem(title: "Always on Top",
+                                   action: #selector(toggleAlwaysOnTop),
+                                   keyEquivalent: "")
+        onTopItem.target = self
+        menu.addItem(onTopItem)
+
+        let dockItem = NSMenuItem(title: "Show in Dock",
+                                  action: #selector(toggleShowInDock),
+                                  keyEquivalent: "")
+        dockItem.target = self
+        menu.addItem(dockItem)
+
         let editItem = NSMenuItem(title: "Edit Config…",
                                   action: #selector(editConfig), keyEquivalent: "")
         editItem.target = self
@@ -605,6 +716,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                                    action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
         menu.addItem(loginItem)
+
+        let helpItem = NSMenuItem(title: "QuikTerm Help",
+                                  action: #selector(toggleHelp), keyEquivalent: "")
+        helpItem.target = self
+        menu.addItem(helpItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit QuikTerm",
                                 action: #selector(NSApplication.terminate(_:)),
@@ -627,6 +743,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     func setEdge(_ edge: Edge) {
         config.edge = edge
+        applyConfig()
+        writeConfigBack()
+    }
+
+    @objc func toggleAlwaysOnTop() {
+        config.alwaysOnTop.toggle()
+        applyConfig()
+        writeConfigBack()
+    }
+
+    @objc func toggleShowInDock() {
+        config.showInDock.toggle()
         applyConfig()
         writeConfigBack()
     }
@@ -699,6 +827,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func applyConfig() {
         panelController.apply(config: config)
         aiMonitor?.aiNames = Set(config.aiCLIs)
+        NSApp.setActivationPolicy(config.showInDock ? .regular : .accessory)
+        // The Dock tile is rebuilt on the accessory→regular switch;
+        // re-assert our icon so it never shows the generic one.
+        if config.showInDock {
+            NSApp.applicationIconImage = AppIcon.dockIcon()
+        }
         contentView.placement = TabBarPlacement.resolve(edge: config.edge)
         contentView.slideEdge = config.edge
         contentView.needsLayout = true
@@ -723,12 +857,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     func updateStatusIcon() {
-        let name = configError == nil
-            ? "terminal.fill"
-            : "exclamationmark.triangle.fill"
-        statusItem.button?.image = NSImage(
-            systemSymbolName: name, accessibilityDescription: "QuikTerm")
-        statusItem.button?.toolTip = configError
+        statusItem.button?.image = configError == nil
+            ? AppIcon.menuBarIcon()
+            : NSImage(systemSymbolName: "exclamationmark.triangle.fill",
+                      accessibilityDescription: "QuikTerm config error")
+        statusItem.button?.toolTip = configError ?? "QuikTerm"
     }
 
     @objc func toggleLaunchAtLogin() {
@@ -752,7 +885,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if menuItem.action == #selector(toggleLaunchAtLogin) {
             menuItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         }
+        if menuItem.action == #selector(toggleAlwaysOnTop) {
+            menuItem.state = config.alwaysOnTop ? .on : .off
+        }
+        if menuItem.action == #selector(toggleShowInDock) {
+            menuItem.state = config.showInDock ? .on : .off
+        }
         return true
+    }
+
+    /// Dock icon clicked (only possible with show_in_dock).
+    public func applicationShouldHandleReopen(
+        _ sender: NSApplication, hasVisibleWindows flag: Bool
+    ) -> Bool {
+        if !panelController.isShown { panelController.show() }
+        return false
+    }
+
+    /// cmd+tab to QuikTerm (or Dock activation) should reveal the
+    /// terminal; no-op when the panel is already up or we activated
+    /// ourselves while showing it.
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        guard config.showInDock, !panelController.isShown else { return }
+        panelController.show()
     }
 
     public func applicationShouldTerminate(

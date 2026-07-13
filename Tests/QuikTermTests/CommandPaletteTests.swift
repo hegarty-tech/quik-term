@@ -370,8 +370,11 @@ final class PaletteActionCoverageTests: XCTestCase {
         XCTAssertTrue(names.contains("Edit Ghostty Config"))
         XCTAssertTrue(names.contains("Reload Config"))
         XCTAssertTrue(names.contains { $0.hasPrefix("Launch at Login:") })
+        XCTAssertTrue(names.contains { $0.hasPrefix("Always on Top:") })
+        XCTAssertTrue(names.contains { $0.hasPrefix("Show in Dock:") })
+        XCTAssertTrue(names.contains("Help"))
         XCTAssertTrue(names.contains("Quit QuikTerm"))
-        XCTAssertEqual(names.count, 10)
+        XCTAssertEqual(names.count, 13)
     }
 
     func testCurrentEdgeIsMarked() {

@@ -1,0 +1,257 @@
+import AppKit
+
+/// Help overlay (cmd+h): every shortcut and feature in one scrollable
+/// sheet, rendered in the palette's visual style. Esc closes.
+public final class HelpView: NSView {
+    public var onDismiss: (() -> Void)?
+    public var isActive: Bool { !isHidden }
+
+    struct Section {
+        let title: String
+        let items: [(key: String, text: String)]
+    }
+
+    /// Built from the live config so per-user settings (hotkey, edge,
+    /// open_with mappings, AI CLI list, …) show their actual values.
+    static func sections(config: QuikConfig) -> [Section] {
+        var links: [(key: String, text: String)] = [
+            ("cmd+click", "open URLs, OSC 8 hyperlinks, and plain file paths (resolved against the pane's directory; compiler file:line refs work)"),
+        ]
+        if config.openWith.isEmpty {
+            links.append(("[open_with] config",
+                          "map schemes/extensions to a specific app"))
+        } else {
+            links.append(("[open_with]", config.openWith.keys.sorted()
+                .map { "\($0) → \(config.openWith[$0]!)" }
+                .joined(separator: ", ")))
+        }
+        return [
+            Section(title: "Panel", items: [
+                (config.hotkey, "show / hide the terminal (global hotkey)"),
+                ("slide-in edge", "currently \(config.edge.rawValue) — change in the menu or palette"),
+                ("always_on_top", config.alwaysOnTop
+                    ? "on — the panel floats above every window"
+                    : "off — apps opened from the terminal appear above the panel"),
+                ("show_in_dock", config.showInDock
+                    ? "on — QuikTerm appears in the Dock and cmd+tab"
+                    : "off — menu-bar only"),
+                ("drag inner edge", "resize the panel; size is remembered"),
+                ("cmd+q", "quit (asks to confirm)"),
+                ("cmd+h", "this help"),
+            ]),
+            Section(title: "Tabs", items: [
+                ("cmd+t", "new tab (inherits current directory)"),
+                ("cmd+w", "close pane, then tab when it's the last pane"),
+                ("cmd+1…9", "jump to tab by position"),
+                ("ctrl+tab / ctrl+shift+tab", "next / previous tab"),
+                ("drag tab", "reorder (cmd+numbers follow the order)"),
+                ("right-click tab", "set a tab color"),
+                ("option-click tab", "close it"),
+            ]),
+            Section(title: "Splits", items: [
+                ("cmd+d / cmd+shift+d", "split right / split down"),
+                ("cmd+opt+arrows", "focus pane in that direction"),
+                ("cmd+] / cmd+[", "next / previous pane"),
+                ("cmd+ctrl+arrows", "move the divider (or drag it)"),
+                ("cmd+ctrl+=", "equalize all splits"),
+                ("cmd+= / cmd+- / cmd+0", "font zoom in / out / reset (remembered)"),
+            ]),
+            Section(title: "Command palette — cmd+shift+p", items: [
+                ("type", "filter commands, saved tabs, and app actions"),
+                ("return", "run selection"),
+                ("cmd+n / cmd+e / cmd+delete", "new / edit / delete entry"),
+                ("{branch} or {branch:main}", "placeholders prompt before running"),
+                ("app actions", "everything in the menu bar lives here too"),
+            ]),
+            Section(title: "Saved tabs", items: [
+                ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom)"),
+                ("palette entry", "reopen it — or jump to it if already open"),
+            ]),
+            Section(title: "File browser — cmd+shift+f", items: [
+                ("arrows / typing", "move selection / jump to a name"),
+                ("right / left", "expand / collapse a folder inline"),
+                ("return", "cd the terminal to a folder, or open a file"),
+                ("cmd+up", "re-root at the parent directory"),
+            ]),
+            Section(title: "Links & files", items: links),
+            Section(title: "AI CLIs", items: [
+                ("automatic", "when an AI CLI in a pane finishes or waits for input: macOS notification + orange tab dot"),
+                ("watched", config.aiCLIs.joined(separator: ", ")),
+                ("notifications", config.aiNotify
+                    ? "on — ai_notify = false disables them"
+                    : "off — ai_notify = true enables them"),
+            ]),
+            Section(title: "Config", items: [
+                ("~/.config/quik-term/config.toml", "edge, hotkey, screen, always_on_top, …"),
+                ("menu bar", "Edit Config, Edit Ghostty Config, Reload Config"),
+            ]),
+        ]
+    }
+
+    private let box = FlippedEffectView()
+    private let titleLabel = NSTextField(labelWithString: "QuikTerm Help")
+    private let scrollView = NSScrollView()
+    private let textView = NSTextView()
+    private let hintLabel = NSTextField(labelWithString: "esc close")
+
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { true }
+
+    public init() {
+        super.init(frame: .zero)
+        isHidden = true
+        wantsLayer = true
+
+        box.material = .menu
+        box.blendingMode = .withinWindow
+        box.state = .active
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 10
+        box.layer?.masksToBounds = true
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        addSubview(box)
+
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        box.addSubview(titleLabel)
+
+        textView.isEditable = false
+        textView.isSelectable = false
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 0, height: 4)
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+        scrollView.documentView = textView
+        box.addSubview(scrollView)
+
+        hintLabel.font = .systemFont(ofSize: 10)
+        hintLabel.textColor = .tertiaryLabelColor
+        hintLabel.alignment = .center
+        box.addSubview(hintLabel)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    public func present(config: QuikConfig) {
+        textView.textStorage?.setAttributedString(
+            Self.attributedHelp(config: config))
+        isHidden = false
+        needsLayout = true
+        window?.makeFirstResponder(self)
+    }
+
+    public func dismiss() {
+        guard isActive else { return }
+        isHidden = true
+        onDismiss?()
+    }
+
+    /// cmd+h toggles; other command shortcuts are swallowed so nothing
+    /// fires underneath the overlay.
+    public func handleKeyEquivalent(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .numericPad])
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        if flags == .command, chars == "h" {
+            dismiss()
+            return true
+        }
+        if flags.contains(.command) { return true }
+        return false
+    }
+
+    static func attributedHelp(config: QuikConfig) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let keyStyle = NSMutableParagraphStyle()
+        keyStyle.tabStops = [NSTextTab(textAlignment: .left, location: 210)]
+        keyStyle.headIndent = 210
+        keyStyle.paragraphSpacing = 3
+        let headerStyle = NSMutableParagraphStyle()
+        headerStyle.paragraphSpacingBefore = 14
+        headerStyle.paragraphSpacing = 6
+
+        for section in sections(config: config) {
+            result.append(NSAttributedString(
+                string: section.title + "\n",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: NSColor.labelColor,
+                    .paragraphStyle: headerStyle,
+                ]))
+            for item in section.items {
+                result.append(NSAttributedString(
+                    string: item.key + "\t",
+                    attributes: [
+                        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+                        .foregroundColor: NSColor.labelColor,
+                        .paragraphStyle: keyStyle,
+                    ]))
+                result.append(NSAttributedString(
+                    string: item.text + "\n",
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 11),
+                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .paragraphStyle: keyStyle,
+                    ]))
+            }
+        }
+        return result
+    }
+
+    // MARK: - Layout & interaction
+
+    public override func layout() {
+        super.layout()
+        let pad: CGFloat = 14
+        let boxWidth = min(680, bounds.width - 80)
+        let boxHeight = min(520, bounds.height - 100)
+        let innerWidth = boxWidth - pad * 2
+        var y = pad
+        titleLabel.frame = NSRect(x: pad, y: y, width: innerWidth, height: 18)
+        y += 18 + 6
+        let listHeight = boxHeight - y - 14 - 6 - pad
+        scrollView.frame = NSRect(x: pad, y: y, width: innerWidth, height: listHeight)
+        let contentWidth = scrollView.contentSize.width
+        textView.minSize = NSSize(width: contentWidth, height: listHeight)
+        textView.maxSize = NSSize(width: contentWidth, height: .greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.textContainer?.containerSize = NSSize(
+            width: contentWidth, height: .greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.frame.size.width = contentWidth
+        y += listHeight + 6
+        hintLabel.frame = NSRect(x: pad, y: y, width: innerWidth, height: 14)
+        box.frame = NSRect(x: (bounds.width - boxWidth) / 2,
+                           y: min(60, bounds.height * 0.1),
+                           width: boxWidth, height: boxHeight)
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.2).setFill()
+        bounds.fill()
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if !box.frame.contains(point) {
+            dismiss()
+        }
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 53: // esc
+            dismiss()
+        case 125, 126: // arrows scroll
+            let delta: CGFloat = event.keyCode == 125 ? 60 : -60
+            let point = scrollView.contentView.bounds.origin
+            scrollView.contentView.scroll(
+                to: NSPoint(x: point.x, y: max(0, point.y + delta)))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        default:
+            super.keyDown(with: event)
+        }
+    }
+}

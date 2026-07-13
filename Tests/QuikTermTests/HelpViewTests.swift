@@ -1,0 +1,89 @@
+import XCTest
+import AppKit
+@testable import QuikTermCore
+
+final class HelpViewTests: XCTestCase {
+    private func keyEvent(_ chars: String, _ flags: NSEvent.ModifierFlags,
+                          keyCode: UInt16 = 0) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: keyCode)!
+    }
+
+    private func haystack(_ config: QuikConfig) -> String {
+        HelpView.sections(config: config).map { section in
+            section.title + " " + section.items
+                .map { $0.key + " " + $0.text }.joined(separator: " ")
+        }.joined(separator: " ")
+    }
+
+    func testSectionsCoverAllFeatures() {
+        let hay = haystack(.default)
+        for needle in ["cmd+shift+p", "cmd+shift+f", "cmd+shift+s",
+                       "cmd+d", "cmd+click", "open_with", "ai_notify",
+                       "cmd+t", "cmd+ctrl+arrows", "Edit Ghostty Config"] {
+            XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
+        }
+    }
+
+    func testSectionsReflectUserConfig() {
+        var config = QuikConfig.default
+        config.hotkey = "cmd+f12"
+        config.edge = .left
+        config.alwaysOnTop = false
+        config.aiNotify = false
+        config.aiCLIs = ["claude", "myagent"]
+        config.openWith = ["md": "Typora"]
+        config.showInDock = true
+
+        let sections = HelpView.sections(config: config)
+        XCTAssertEqual(sections.first?.items.first?.key, "cmd+f12")
+        let hay = haystack(config)
+        XCTAssertTrue(hay.contains("currently left"))
+        XCTAssertTrue(hay.contains("off — apps opened from the terminal"))
+        XCTAssertTrue(hay.contains("claude, myagent"))
+        XCTAssertTrue(hay.contains("off — ai_notify = true enables them"))
+        XCTAssertTrue(hay.contains("md → Typora"))
+        XCTAssertTrue(hay.contains("on — QuikTerm appears in the Dock"))
+        XCTAssertFalse(hay.contains("ctrl+`"))
+    }
+
+    func testAttributedHelpRenders() {
+        let text = HelpView.attributedHelp(config: .default).string
+        XCTAssertTrue(text.contains("ctrl+`"))
+        XCTAssertTrue(text.contains("Command palette"))
+        XCTAssertTrue(text.contains("File browser"))
+    }
+
+    func testHandleKeyEquivalentTogglesAndSwallows() {
+        let help = HelpView()
+        help.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        help.present(config: .default)
+        XCTAssertTrue(help.isActive)
+        // Terminal shortcuts are swallowed while help is up.
+        XCTAssertTrue(help.handleKeyEquivalent(keyEvent("t", .command)))
+        XCTAssertTrue(help.isActive)
+        // Plain keys pass through (scrolling, etc.).
+        XCTAssertFalse(help.handleKeyEquivalent(keyEvent("a", [])))
+        // cmd+h closes it again.
+        XCTAssertTrue(help.handleKeyEquivalent(keyEvent("h", .command)))
+        XCTAssertFalse(help.isActive)
+    }
+
+    func testCmdHTogglesViaAppShortcut() {
+        let delegate = AppDelegate()
+        delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        _ = delegate.tabManager.newTab(cwd: nil)
+        delegate.panelController = PanelController(
+            config: .default, thickness: (450, 650))
+
+        let event = keyEvent("h", .command, keyCode: 4)
+        XCTAssertTrue(delegate.handleShortcut(event))
+        XCTAssertEqual(delegate.helpView?.isActive, true)
+
+        XCTAssertTrue(delegate.handleShortcut(event))
+        XCTAssertEqual(delegate.helpView?.isActive, false)
+    }
+}

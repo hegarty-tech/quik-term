@@ -70,6 +70,13 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
     }
 
+    func testShowInDockParsesAndRoundTrips() throws {
+        XCTAssertFalse(QuikConfig.default.showInDock)
+        let parsed = try QuikConfig.parse(toml: "show_in_dock = true")
+        XCTAssertTrue(parsed.showInDock)
+        XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
+    }
+
     func testPanelLevelFollowsAlwaysOnTop() {
         var config = QuikConfig.default
         let onTop = PanelController(config: config, thickness: (450, 650))

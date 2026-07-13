@@ -29,6 +29,9 @@ public struct QuikConfig: Equatable {
     /// false it behaves like a normal window: apps opened from the
     /// terminal can cover it, and it isn't hidden to show them.
     public var alwaysOnTop: Bool = true
+    /// Show QuikTerm in the Dock and the cmd+tab app switcher (default
+    /// is a menu-bar-only accessory app).
+    public var showInDock: Bool = false
     /// macOS notification when an AI CLI finishes/awaits input.
     public var aiNotify: Bool = true
     /// Process names recognized as AI CLIs.
@@ -88,6 +91,7 @@ public struct QuikConfig: Equatable {
             c.animationDuration = Double(i)
         }
         if let b = table["always_on_top"]?.bool { c.alwaysOnTop = b }
+        if let b = table["show_in_dock"]?.bool { c.showInDock = b }
         if let b = table["ai_notify"]?.bool { c.aiNotify = b }
         if let arr = table["ai_clis"]?.array {
             c.aiCLIs = arr.compactMap(\.string)
@@ -123,6 +127,7 @@ public struct QuikConfig: Equatable {
         screen = "\(screen.rawValue)"
         animation_duration = \(animationDuration)
         always_on_top = \(alwaysOnTop)
+        show_in_dock = \(showInDock)
         ai_notify = \(aiNotify)
         ai_clis = [\(clis)]
         """
