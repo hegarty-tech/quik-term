@@ -12,6 +12,7 @@ public protocol GhosttyRuntimeDelegate: AnyObject {
     func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool)
     func surfaceBellRang(_ view: GhosttySurfaceView)
     func surfaceNotification(_ view: GhosttySurfaceView, title: String, body: String)
+    func surfaceOpenURL(_ view: GhosttySurfaceView, url: String)
     func newTabRequested()
 }
 
@@ -151,6 +152,18 @@ public final class GhosttyRuntime {
             let body = notification.body.map { String(cString: $0) } ?? ""
             DispatchQueue.main.async {
                 rt.delegate?.surfaceNotification(view, title: title, body: body)
+            }
+            return true
+
+        case GHOSTTY_ACTION_OPEN_URL:
+            guard let view = surfaceView() else { return false }
+            let openURL = action.action.open_url
+            guard let base = openURL.url, openURL.len > 0 else { return false }
+            // Not necessarily NUL-terminated — honor len.
+            let url = String(decoding: UnsafeRawBufferPointer(
+                start: base, count: Int(openURL.len)), as: UTF8.self)
+            DispatchQueue.main.async {
+                rt.delegate?.surfaceOpenURL(view, url: url)
             }
             return true
 

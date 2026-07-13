@@ -25,10 +25,17 @@ public struct QuikConfig: Equatable {
     public var hotkey: String = "ctrl+`"
     public var screen: ScreenChoice = .main
     public var animationDuration: Double = 0.18
+    /// Keep the panel above every other window (floating level). When
+    /// false it behaves like a normal window: apps opened from the
+    /// terminal can cover it, and it isn't hidden to show them.
+    public var alwaysOnTop: Bool = true
     /// macOS notification when an AI CLI finishes/awaits input.
     public var aiNotify: Bool = true
     /// Process names recognized as AI CLIs.
     public var aiCLIs: [String] = QuikConfig.defaultAICLIs
+    /// `[open_with]` overrides: URL scheme or file extension → app
+    /// (name, bundle id, or .app path) used instead of the OS default.
+    public var openWith: [String: String] = [:]
 
     public static let defaultAICLIs = [
         "claude", "codex", "gemini", "aider", "goose", "opencode",
@@ -80,9 +87,17 @@ public struct QuikConfig: Equatable {
         } else if let i = table["animation_duration"]?.int {
             c.animationDuration = Double(i)
         }
+        if let b = table["always_on_top"]?.bool { c.alwaysOnTop = b }
         if let b = table["ai_notify"]?.bool { c.aiNotify = b }
         if let arr = table["ai_clis"]?.array {
             c.aiCLIs = arr.compactMap(\.string)
+        }
+        if let overrides = table["open_with"]?.table {
+            for key in overrides.keys {
+                if let app = overrides[key]?.string {
+                    c.openWith[key.lowercased()] = app
+                }
+            }
         }
         return c
     }
@@ -102,13 +117,21 @@ public struct QuikConfig: Equatable {
 
     public func tomlString() -> String {
         let clis = aiCLIs.map { "\"\($0)\"" }.joined(separator: ", ")
-        return """
+        var out = """
         edge = "\(edge.rawValue)"
         hotkey = "\(hotkey)"
         screen = "\(screen.rawValue)"
         animation_duration = \(animationDuration)
+        always_on_top = \(alwaysOnTop)
         ai_notify = \(aiNotify)
         ai_clis = [\(clis)]
         """
+        if !openWith.isEmpty {
+            out += "\n\n[open_with]"
+            for key in openWith.keys.sorted() {
+                out += "\n\(key) = \"\(openWith[key]!)\""
+            }
+        }
+        return out
     }
 }

@@ -30,6 +30,9 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
     hotkey = "ctrl+`"           # e.g. "cmd+shift+t", "f12"
     screen = "main"             # main | mouse
     animation_duration = 0.18
+    always_on_top = true        # false: normal window level — apps opened
+                                # from the terminal appear above it instead
+                                # of the panel hiding to make room
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload)
@@ -87,6 +90,30 @@ The palette also manages saved tabs:
   with that name is already open, it's selected instead). `cmd+e`
   renames a saved tab, `cmd+delete` removes it. Stored in
   `~/Library/Application Support/QuikTerm/saved-tabs.json`.
+
+## Links
+
+`cmd+click` opens detected URLs (and OSC 8 hyperlinks, e.g. from
+`ls --hyperlink=auto`) in their default app, with focus handed over.
+
+Plain file paths work too — no URL scheme needed: `cmd+click` any word
+that resolves to an existing file or directory (bare names from `ls`
+resolve against the pane's directory; `./relative`, `/absolute`, and
+`~/paths` all work, and compiler refs like `main.swift:12:5` open the
+file). Directories open in Finder. Paths containing spaces aren't
+detected.
+
+To override which app opens what, map URL schemes or file extensions
+in the config:
+
+    [open_with]
+    https = "Firefox"
+    md = "Typora"                       # file:// links ending in .md
+    toml = "com.microsoft.VSCode"       # bundle ids work too
+
+Values may be an app name (looked up in the Applications folders), a
+bundle identifier, or a full path to the .app. The Edit Config menu
+items honor a matching extension override as well.
 
 ## AI CLI notifications
 

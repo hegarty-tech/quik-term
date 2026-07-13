@@ -58,6 +58,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 guard let self, let surfaceView else { return }
                 self.paneDidFocus(surfaceView)
             }
+            surfaceView.onOpenFile = { [weak self] url in
+                self?.openExternally(url)
+            }
             return surfaceView
         })
 
@@ -649,11 +652,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         openInEditor(QuikConfig.ghosttyConfigURL())
     }
 
-    /// Opens a file with its LaunchServices default app; extensionless
-    /// files (like Ghostty's config) fall back to TextEdit. Creates the
-    /// file first so the editor isn't opened on nothing. The panel is
-    /// hidden first — it floats above normal windows and would keep
-    /// both cover and keyboard focus from the editor.
+    /// Opens a config file in an editor; extensionless files (like
+    /// Ghostty's config) fall back to TextEdit. Creates the file first
+    /// so the editor isn't opened on nothing.
     func openInEditor(_ url: URL) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
@@ -661,12 +662,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                                     withIntermediateDirectories: true)
             fm.createFile(atPath: url.path, contents: Data())
         }
-        if panelController.isShown {
+        openExternally(
+            url, fallbackApp: URL(fileURLWithPath: "/System/Applications/TextEdit.app"))
+    }
+
+    /// Opens a URL/document in the user's `[open_with]` override, else
+    /// its default app, handing keyboard focus over. An always-on-top
+    /// panel would cover the target, so it's hidden first; a
+    /// normal-level panel stays put and the app opens above it.
+    func openExternally(_ url: URL, fallbackApp: URL? = nil) {
+        if panelController.isShown, config.alwaysOnTop {
             panelController.hide()
         }
-        let appURL = NSWorkspace.shared.urlForApplication(toOpen: url)
-            ?? URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        // Cooperative activation (macOS 14): an already-running editor
+        let appURL = AppOpener.overrideApp(for: url, openWith: config.openWith)
+            ?? NSWorkspace.shared.urlForApplication(toOpen: url)
+            ?? fallbackApp
+        guard let appURL else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        // Cooperative activation (macOS 14): an already-running app
         // only comes frontmost if the active app — us — yields to it.
         if let bundleID = Bundle(url: appURL)?.bundleIdentifier {
             NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
@@ -794,6 +809,18 @@ extension AppDelegate: GhosttyRuntimeDelegate {
             body: body.isEmpty ? "Tab “\(tab.displayTitle)”" : body,
             tabID: tab.id)
         aiMonitor?.flagAttention(for: view)
+    }
+
+    /// cmd+click on a detected URL or OSC 8 hyperlink in the terminal.
+    public func surfaceOpenURL(_ view: GhosttySurfaceView, url rawURL: String) {
+        let url = URL(string: rawURL)
+            ?? rawURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+                .flatMap(URL.init(string:))
+        guard let url else {
+            NSLog("QuikTerm: unopenable URL from terminal: \(rawURL)")
+            return
+        }
+        openExternally(url)
     }
 
     public func newTabRequested() {

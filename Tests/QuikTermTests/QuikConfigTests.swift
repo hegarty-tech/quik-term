@@ -63,6 +63,29 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertEqual(reparsed, c)
     }
 
+    func testAlwaysOnTopParsesAndRoundTrips() throws {
+        XCTAssertTrue(QuikConfig.default.alwaysOnTop)
+        let parsed = try QuikConfig.parse(toml: "always_on_top = false")
+        XCTAssertFalse(parsed.alwaysOnTop)
+        XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
+    }
+
+    func testPanelLevelFollowsAlwaysOnTop() {
+        var config = QuikConfig.default
+        let onTop = PanelController(config: config, thickness: (450, 650))
+        XCTAssertEqual(onTop.panel.level, .floating)
+        XCTAssertTrue(onTop.panel.isFloatingPanel)
+
+        config.alwaysOnTop = false
+        let normal = PanelController(config: config, thickness: (450, 650))
+        XCTAssertEqual(normal.panel.level, .normal)
+        XCTAssertFalse(normal.panel.isFloatingPanel)
+
+        // Reload path: apply() re-levels an existing panel.
+        normal.apply(config: QuikConfig.default)
+        XCTAssertEqual(normal.panel.level, .floating)
+    }
+
     func testGhosttyConfigPrefersAppSupportWhenPresent() {
         let url = QuikConfig.ghosttyConfigURL(
             environment: [:], fileExists: { _ in true })

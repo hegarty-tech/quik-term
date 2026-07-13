@@ -306,12 +306,79 @@ public final class GhosttySurfaceView: NSView {
             surface, state, button, Self.ghosttyMods(event.modifierFlags))
     }
 
+    /// cmd+click landed on a plain file path (no URL scheme needed) —
+    /// the word under the pointer resolved, via the pane's cwd, to
+    /// something that exists on disk.
+    public var onOpenFile: ((URL) -> Void)?
+    private var swallowNextMouseUp = false
+
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.command),
+           let url = clickedFileURL(event) {
+            // Consume the click and its release: the file opens
+            // externally, ghostty shouldn't also start a selection.
+            swallowNextMouseUp = true
+            onOpenFile?(url)
+            return
+        }
         sendMouseButton(event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_LEFT)
     }
     public override func mouseUp(with event: NSEvent) {
+        if swallowNextMouseUp {
+            swallowNextMouseUp = false
+            return
+        }
         sendMouseButton(event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+    }
+
+    /// The word under the click, interpreted as a file path. URLs and
+    /// non-paths return nil and fall through to ghostty's own link
+    /// handling.
+    private func clickedFileURL(_ event: NSEvent) -> URL? {
+        guard let surface else { return nil }
+        // Sync ghostty's pointer to the click before asking for the
+        // word under it (the panel may appear without a mouse move).
+        sendMousePos(event)
+        var text = ghostty_text_s()
+        guard ghostty_surface_quicklook_word(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let ptr = text.text, text.text_len > 0 else { return nil }
+        let word = String(decoding: UnsafeRawBufferPointer(
+            start: ptr, count: Int(text.text_len)), as: UTF8.self)
+        return Self.resolveFilePath(word, cwd: currentPwd)
+    }
+
+    /// Interprets a clicked word as a filesystem path: trims wrapping
+    /// quotes/brackets, `ls -F` markers, and trailing punctuation,
+    /// drops a compiler-style :line(:col) suffix, expands ~, resolves
+    /// relative names against `cwd`, and answers only when the result
+    /// exists on disk (file or directory).
+    static func resolveFilePath(
+        _ word: String, cwd: String?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL? {
+        var s = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = s.first, "\"'`([{<".contains(first) { s.removeFirst() }
+        while let last = s.last, "\"'`)]}>,;*@:.".contains(last) { s.removeLast() }
+        if let range = s.range(of: #":\d+(:\d+)?$"#, options: .regularExpression) {
+            s.removeSubrange(range)
+        }
+        guard !s.isEmpty else { return nil }
+
+        let expanded: String
+        if s.hasPrefix("~") {
+            expanded = (s as NSString).expandingTildeInPath
+        } else if s.hasPrefix("/") {
+            expanded = s
+        } else if let cwd, !cwd.isEmpty {
+            expanded = cwd + "/" + s
+        } else {
+            return nil
+        }
+        let path = (expanded as NSString).standardizingPath
+        guard fileExists(path) else { return nil }
+        return URL(fileURLWithPath: path)
     }
     public override func rightMouseDown(with event: NSEvent) {
         sendMouseButton(event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)

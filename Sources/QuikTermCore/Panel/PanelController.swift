@@ -23,6 +23,21 @@ public final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         contentContainer.autoresizingMask = [.width, .height]
         panel.contentView = contentContainer
+        applyLevel()
+    }
+
+    /// The panel's level when not animating: above everything
+    /// (always_on_top, the default) or an ordinary window that other
+    /// apps can cover.
+    var restLevel: NSWindow.Level {
+        config.alwaysOnTop ? .floating : .normal
+    }
+
+    private func applyLevel() {
+        panel.isFloatingPanel = config.alwaysOnTop
+        if !animating {
+            panel.level = restLevel
+        }
     }
 
     public var edge: Edge { config.edge }
@@ -91,7 +106,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
             panel.animator().alphaValue = 1
         }, completionHandler: { [weak self] in
             guard let self else { return }
-            self.panel.level = .floating
+            self.panel.level = self.restLevel
             self.panel.makeKey()
             if let responder = self.preferredFirstResponder {
                 self.panel.makeFirstResponder(responder)
@@ -119,16 +134,17 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }, completionHandler: { [weak self] in
             guard let self else { return }
             self.panel.orderOut(nil)
-            self.panel.level = .floating
+            self.panel.level = self.restLevel
             self.animating = false
             self.onVisibilityChanged?(false)
         })
     }
 
-    /// Re-applies config (edge/screen/duration changes). Repositions
-    /// instantly if currently shown.
+    /// Re-applies config (edge/screen/duration/level changes).
+    /// Repositions instantly if currently shown.
     public func apply(config: QuikConfig) {
         self.config = config
+        applyLevel()
         if isShown {
             let vf = (panel.screen ?? targetScreen).visibleFrame
             let thickness = PanelGeometry.clampThickness(
