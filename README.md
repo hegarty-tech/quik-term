@@ -154,6 +154,14 @@ Config keys:
 The quiet detection is CPU-based (the AI process going idle for a few
 seconds), so it needs no configuration in the AI tool itself.
 
+## License
+
+MIT — see [LICENSE](LICENSE). QuikTerm embeds
+[Ghostty](https://github.com/ghostty-org/ghostty) (MIT) and uses
+[TOMLKit](https://github.com/LebJe/TOMLKit) (MIT, itself powered by the
+MIT-licensed [toml++](https://github.com/marzer/tomlplusplus)); see
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+
 ## Known v1 limitations
 
 - IME/preedit composition (CJK input, dead keys) is implemented but has
