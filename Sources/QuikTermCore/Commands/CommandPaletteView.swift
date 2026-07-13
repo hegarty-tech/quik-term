@@ -78,6 +78,9 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     public private(set) var commands: [PaletteCommand] = []
     public private(set) var savedTabs: [SavedTab] = []
     public private(set) var actions: [PaletteAction] = []
+    /// Filtered entries grouped for display: the user's own commands,
+    /// their saved tabs, and QuikTerm's built-in commands.
+    private(set) var groups: [(title: String, entries: [PaletteEntry])] = []
     private(set) var filtered: [PaletteEntry] = []
     private(set) var selectedIndex = 0
     private(set) var mode: Mode = .list
@@ -92,6 +95,8 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     private let scrollView = NSScrollView()
     private let listDocument = FlippedContentView()
     private var rowViews: [PaletteRowView] = []
+    /// Rows and section headers in display order, with their heights.
+    private var orderedListViews: [(view: NSView, height: CGFloat)] = []
     private let emptyLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "")
 
@@ -240,24 +245,29 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
 
     func refilter() {
         let query = searchField.stringValue
-        var entries = CommandFilter.apply(query: query, to: commands)
+        let mine = CommandFilter.apply(query: query, to: commands)
             .map(PaletteEntry.command)
-        entries += savedTabs.map(PaletteEntry.openTab).filter {
+        let tabs = savedTabs.map(PaletteEntry.openTab).filter {
             CommandFilter.matches(query: query,
                                   haystack: "tab \($0.name) \($0.detail)")
         }
+        var builtIn: [PaletteEntry] = []
         if onSaveTab != nil {
             let action = PaletteEntry.saveTab
             if CommandFilter.matches(query: query,
                                      haystack: "\(action.name) \(action.detail)") {
-                entries.append(action)
+                builtIn.append(action)
             }
         }
-        entries += actions.map(PaletteEntry.action).filter {
+        builtIn += actions.map(PaletteEntry.action).filter {
             CommandFilter.matches(query: query,
                                   haystack: "\($0.name) \($0.detail)")
         }
-        filtered = entries
+        groups = []
+        if !mine.isEmpty { groups.append(("Your Commands", mine)) }
+        if !tabs.isEmpty { groups.append(("Saved Tabs", tabs)) }
+        if !builtIn.isEmpty { groups.append(("App Commands", builtIn)) }
+        filtered = groups.flatMap(\.entries)
         selectedIndex = 0
         rebuildRows()
         applyMode()
@@ -310,17 +320,32 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     }
 
     private func rebuildRows() {
-        rowViews.forEach { $0.removeFromSuperview() }
-        rowViews = filtered.enumerated().map { i, entry in
-            let row = PaletteRowView(index: i, name: entry.name, detail: entry.detail)
-            row.isSelected = i == selectedIndex
-            row.onClick = { [weak self] index in
-                guard let self else { return }
-                self.selectedIndex = index
-                self.runSelected()
+        orderedListViews.forEach { $0.view.removeFromSuperview() }
+        orderedListViews = []
+        rowViews = []
+        var index = 0
+        for group in groups {
+            // A lone group needs no label; headers exist to separate
+            // the user's commands from the app's built-ins.
+            if groups.count > 1 {
+                let header = PaletteHeaderView(title: group.title)
+                listDocument.addSubview(header)
+                orderedListViews.append((header, PaletteHeaderView.height))
             }
-            listDocument.addSubview(row)
-            return row
+            for entry in group.entries {
+                let row = PaletteRowView(index: index, name: entry.name,
+                                         detail: entry.detail)
+                row.isSelected = index == selectedIndex
+                row.onClick = { [weak self] i in
+                    guard let self else { return }
+                    self.selectedIndex = i
+                    self.runSelected()
+                }
+                listDocument.addSubview(row)
+                orderedListViews.append((row, Self.rowHeight))
+                rowViews.append(row)
+                index += 1
+            }
         }
         needsLayout = true
     }
@@ -481,7 +506,8 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
             emptyLabel.stringValue = commands.isEmpty && savedTabs.isEmpty
                 ? "No commands yet — press ⌘N to add one"
                 : "No matching commands"
-            hintLabel.stringValue = "↩ run   ⌘N new   ⌘E edit   ⌘⌫ delete   esc close"
+            hintLabel.stringValue =
+                "↩ run   ⌘N new command   ⌘E edit   ⌘⌫ delete   esc close"
         case .edit, .saveTab:
             saveButton.title = "Save"
             hintLabel.stringValue = "↩ save   esc cancel"
@@ -546,16 +572,18 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
                 emptyLabel.frame = NSRect(x: pad, y: y + 10, width: innerWidth, height: 18)
                 listHeight = 38
             } else {
-                listHeight = Self.rowHeight
-                    * CGFloat(min(filtered.count, Self.maxVisibleRows))
+                let contentHeight = orderedListViews.reduce(0) { $0 + $1.height }
+                listHeight = min(contentHeight,
+                                 Self.rowHeight * CGFloat(Self.maxVisibleRows))
                 scrollView.frame = NSRect(x: pad, y: y, width: innerWidth, height: listHeight)
                 let contentWidth = scrollView.contentSize.width
                 listDocument.frame = NSRect(
-                    x: 0, y: 0, width: contentWidth,
-                    height: Self.rowHeight * CGFloat(filtered.count))
-                for (i, row) in rowViews.enumerated() {
-                    row.frame = NSRect(x: 0, y: CGFloat(i) * Self.rowHeight,
-                                       width: contentWidth, height: Self.rowHeight)
+                    x: 0, y: 0, width: contentWidth, height: contentHeight)
+                var rowY: CGFloat = 0
+                for (view, height) in orderedListViews {
+                    view.frame = NSRect(x: 0, y: rowY,
+                                        width: contentWidth, height: height)
+                    rowY += height
                 }
             }
             y += listHeight + 6
@@ -629,6 +657,29 @@ final class FlippedContentView: NSView {
 
 final class FlippedEffectView: NSVisualEffectView {
     override var isFlipped: Bool { true }
+}
+
+/// Section label separating the user's own commands from the app's
+/// built-ins.
+final class PaletteHeaderView: NSView {
+    static let height: CGFloat = 24
+
+    // Flipped with a fixed label frame — flexible margins would shove
+    // the label outside when the view is resized from its initial zero
+    // frame, drawing it over the neighboring row.
+    override var isFlipped: Bool { true }
+
+    init(title: String) {
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: title.uppercased())
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .tertiaryLabelColor
+        label.frame = NSRect(x: 12, y: Self.height - 17, width: 300, height: 14)
+        addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not supported") }
 }
 
 /// One palette result: name over the detail text, accent highlight when

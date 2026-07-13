@@ -329,6 +329,20 @@ final class CommandPaletteActionTests: XCTestCase {
                        ["Status", "Hide Terminal", "Reload Config"])
     }
 
+    func testEntriesGroupedByOrigin() {
+        XCTAssertEqual(palette.groups.map(\.title),
+                       ["Your Commands", "App Commands"])
+        XCTAssertEqual(palette.groups[0].entries.map(\.name), ["Status"])
+        XCTAssertEqual(palette.groups[1].entries.map(\.name),
+                       ["Hide Terminal", "Reload Config"])
+    }
+
+    func testSingleGroupWhenFilterNarrows() {
+        palette.searchField.stringValue = "re-read"
+        palette.refilter()
+        XCTAssertEqual(palette.groups.map(\.title), ["App Commands"])
+    }
+
     func testEnterRunsActionAndDismisses() {
         sendCommand(#selector(NSResponder.moveDown(_:)))
         sendCommand(#selector(NSResponder.insertNewline(_:)))

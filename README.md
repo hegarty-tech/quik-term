@@ -64,9 +64,10 @@ remembered per pane and restored too.
 
 ## Command palette
 
-`cmd+shift+p` opens a palette of your saved commands; picking one runs it
-in the focused pane (the command is typed into the shell followed by
-return):
+`cmd+shift+p` opens a palette grouped into three sections: **Your
+Commands** (ones you create — typed into the focused pane's shell),
+**Saved Tabs**, and **App Commands** (built into QuikTerm, mirroring
+the menu bar). For your commands:
 
 - Type to filter, arrows to select, `return` to run, `esc` to close.
 - `cmd+n` adds a command (name + command text), `cmd+e` edits the

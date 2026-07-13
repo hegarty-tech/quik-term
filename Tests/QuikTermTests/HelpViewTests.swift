@@ -23,7 +23,8 @@ final class HelpViewTests: XCTestCase {
         let hay = haystack(.default)
         for needle in ["cmd+shift+p", "cmd+shift+f", "cmd+shift+s",
                        "cmd+d", "cmd+click", "open_with", "ai_notify",
-                       "cmd+t", "cmd+ctrl+arrows", "Edit Ghostty Config"] {
+                       "cmd+t", "cmd+ctrl+arrows", "Edit Ghostty Config",
+                       "Your Commands", "App Commands"] {
             XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
         }
     }

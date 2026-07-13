@@ -101,6 +101,33 @@ final class CommandPaletteSavedTabTests: XCTestCase {
     func testEntriesIncludeTabsAndSaveAction() {
         XCTAssertEqual(palette.filtered.map(\.name),
                        ["Status", "work", "Save Tab As…"])
+        XCTAssertEqual(palette.groups.map(\.title),
+                       ["Your Commands", "Saved Tabs", "App Commands"])
+    }
+
+    func testSectionHeadersDoNotOverlapRows() {
+        palette.layoutSubtreeIfNeeded()
+        let document = palette.subviews
+            .flatMap { $0.subviews }
+            .compactMap { $0 as? NSScrollView }
+            .first!.documentView!
+        var listViews = document.subviews
+            .filter { $0 is PaletteHeaderView || $0 is PaletteRowView }
+        listViews.sort { $0.frame.minY < $1.frame.minY }
+        XCTAssertEqual(listViews.count, 6) // 3 headers + 3 rows
+        // Frames tile without gaps or overlap, and each header keeps
+        // its label inside its own bounds (regression: flexible margins
+        // pushed it over the neighboring row).
+        var y: CGFloat = 0
+        for view in listViews {
+            XCTAssertEqual(view.frame.minY, y, accuracy: 0.5)
+            y = view.frame.maxY
+            if let header = view as? PaletteHeaderView {
+                let label = header.subviews.first!
+                XCTAssertTrue(header.bounds.contains(label.frame),
+                              "header label escaped its bounds")
+            }
+        }
     }
 
     func testSaveActionAbsentWithoutHandler() {

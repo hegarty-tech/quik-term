@@ -57,11 +57,12 @@ public final class HelpView: NSView {
                 ("cmd+= / cmd+- / cmd+0", "font zoom in / out / reset (remembered)"),
             ]),
             Section(title: "Command palette — cmd+shift+p", items: [
-                ("type", "filter commands, saved tabs, and app actions"),
-                ("return", "run selection"),
-                ("cmd+n / cmd+e / cmd+delete", "new / edit / delete entry"),
-                ("{branch} or {branch:main}", "placeholders prompt before running"),
-                ("app actions", "everything in the menu bar lives here too"),
+                ("sections", "Your Commands (created by you, typed into the shell), Saved Tabs, and App Commands (built into QuikTerm)"),
+                ("type", "filter across every section"),
+                ("return", "run the selection — your commands run in the focused pane; App Commands act on QuikTerm itself"),
+                ("cmd+n / cmd+e / cmd+delete", "create / edit / delete your commands and saved tabs (App Commands are fixed)"),
+                ("{branch} or {branch:main}", "placeholders in your commands prompt for values before running"),
+                ("App Commands", "every menu bar item — hide, edges, configs, dock, help, quit"),
             ]),
             Section(title: "Saved tabs", items: [
                 ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom)"),
