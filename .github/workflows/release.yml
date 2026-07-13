@@ -1,0 +1,118 @@
+name: Release
+
+# Tag a version (git tag v1.0.0 && git push origin v1.0.0) to build,
+# sign (Developer ID + hardened runtime), notarize, staple, and publish
+# a GitHub release end users can open without Gatekeeper friction.
+#
+# Required repository secrets:
+#   MACOS_CERT_P12        base64 of the Developer ID Application .p12
+#   MACOS_CERT_PASSWORD   password protecting the .p12
+#   ASC_KEY_P8            base64 of the App Store Connect API key (.p8)
+#   ASC_KEY_ID            the API key's Key ID
+#   ASC_ISSUER_ID         the API key's Issuer ID
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  SIGN_IDENTITY: "Developer ID Application: William Hegarty (EQWMDN3W3D)"
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+
+      - name: Resolve GhosttyKit cache key
+        id: ghostty
+        run: echo "sha=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache GhosttyKit
+        id: ghostty-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Frameworks/GhosttyKit.xcframework
+            vendor/ghostty/zig-out/share
+          key: ghosttykit-macos15-zig0.15.2-${{ steps.ghostty.outputs.sha }}
+
+      - name: Build GhosttyKit
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
+        run: make ghostty
+
+      - name: Stamp version from tag
+        run: |
+          /usr/libexec/PlistBuddy \
+            -c "Set :CFBundleShortVersionString ${GITHUB_REF_NAME#v}" \
+            Resources/Info.plist
+
+      - name: Run tests
+        run: swift test
+
+      - name: Build app bundle
+        run: make app
+
+      - name: Import signing certificate
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > cert.p12
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security import cert.p12 -k build.keychain \
+            -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: \
+            -s -k "$KEYCHAIN_PASSWORD" build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+          rm cert.p12
+
+      - name: Sign (Developer ID, hardened runtime)
+        run: |
+          codesign --force --options runtime --timestamp \
+            --sign "$SIGN_IDENTITY" build/QuikTerm.app
+          codesign --verify --strict --deep --verbose=2 build/QuikTerm.app
+
+      - name: Notarize and staple
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          echo "$ASC_KEY_P8" | base64 --decode > asc-key.p8
+          ditto -c -k --keepParent build/QuikTerm.app notarize.zip
+          xcrun notarytool submit notarize.zip \
+            --key asc-key.p8 --key-id "$ASC_KEY_ID" \
+            --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple build/QuikTerm.app
+          spctl -a -vv -t exec build/QuikTerm.app
+          rm asc-key.p8 notarize.zip
+
+      - name: Package
+        run: |
+          ditto -c -k --keepParent build/QuikTerm.app \
+            "QuikTerm-${GITHUB_REF_NAME}.zip"
+          shasum -a 256 "QuikTerm-${GITHUB_REF_NAME}.zip" \
+            > "QuikTerm-${GITHUB_REF_NAME}.zip.sha256"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "QuikTerm-${GITHUB_REF_NAME}.zip" \
+            "QuikTerm-${GITHUB_REF_NAME}.zip.sha256" \
+            --title "QuikTerm $GITHUB_REF_NAME" \
+            --generate-notes
