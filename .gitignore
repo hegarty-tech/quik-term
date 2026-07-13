@@ -5,3 +5,8 @@ Frameworks/
 *.xcodeproj
 .swiftpm/
 .superpowers/
+
+# graphify: report + manifest are tracked; the graph and cache are
+# regenerated locally with `graphify update .`
+graphify-out/cache/
+graphify-out/graph.json
