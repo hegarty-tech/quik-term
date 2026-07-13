@@ -38,6 +38,7 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
     show_in_dock = false        # true: Dock icon + cmd+tab entry; clicking
                                 # the icon or switching to the app shows
                                 # the terminal
+    confirm_quit = true         # false: cmd+q quits without asking
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload)

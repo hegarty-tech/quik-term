@@ -449,12 +449,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             detail: "toggle starting QuikTerm when you log in",
             run: { [weak self] in self?.toggleLaunchAtLogin() }))
         actions.append(PaletteAction(
+            name: "Confirm Before Quit: \(config.confirmQuit ? "On" : "Off")",
+            detail: config.confirmQuit
+                ? "cmd+q asks first — pick to quit without asking"
+                : "cmd+q quits immediately — pick to ask first",
+            run: { [weak self] in self?.toggleConfirmQuit() }))
+        actions.append(PaletteAction(
             name: "Help",
             detail: "all shortcuts and features (cmd+h)",
             run: { [weak self] in self?.toggleHelp() }))
         actions.append(PaletteAction(
             name: "Quit QuikTerm",
-            detail: "asks for confirmation first",
+            detail: config.confirmQuit
+                ? "asks for confirmation first"
+                : "quits immediately (confirm_quit = false)",
             run: { NSApp.terminate(nil) }))
         return actions
     }
@@ -696,6 +704,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         dockItem.target = self
         menu.addItem(dockItem)
 
+        let confirmItem = NSMenuItem(title: "Confirm Before Quit",
+                                     action: #selector(toggleConfirmQuit),
+                                     keyEquivalent: "")
+        confirmItem.target = self
+        menu.addItem(confirmItem)
+
         let editItem = NSMenuItem(title: "Edit Config…",
                                   action: #selector(editConfig), keyEquivalent: "")
         editItem.target = self
@@ -756,6 +770,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @objc func toggleShowInDock() {
         config.showInDock.toggle()
         applyConfig()
+        writeConfigBack()
+    }
+
+    @objc func toggleConfirmQuit() {
+        config.confirmQuit.toggle()
         writeConfigBack()
     }
 
@@ -891,6 +910,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if menuItem.action == #selector(toggleShowInDock) {
             menuItem.state = config.showInDock ? .on : .off
         }
+        if menuItem.action == #selector(toggleConfirmQuit) {
+            menuItem.state = config.confirmQuit ? .on : .off
+        }
         return true
     }
 
@@ -913,6 +935,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     public func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
+        guard config.confirmQuit else { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Quit QuikTerm?"

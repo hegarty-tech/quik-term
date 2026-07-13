@@ -77,6 +77,13 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
     }
 
+    func testConfirmQuitParsesAndRoundTrips() throws {
+        XCTAssertTrue(QuikConfig.default.confirmQuit)
+        let parsed = try QuikConfig.parse(toml: "confirm_quit = false")
+        XCTAssertFalse(parsed.confirmQuit)
+        XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
+    }
+
     func testPanelLevelFollowsAlwaysOnTop() {
         var config = QuikConfig.default
         let onTop = PanelController(config: config, thickness: (450, 650))

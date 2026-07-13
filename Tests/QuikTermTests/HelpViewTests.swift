@@ -21,10 +21,15 @@ final class HelpViewTests: XCTestCase {
 
     func testSectionsCoverAllFeatures() {
         let hay = haystack(.default)
+        // Every config key must appear in the reference section.
         for needle in ["cmd+shift+p", "cmd+shift+f", "cmd+shift+s",
                        "cmd+d", "cmd+click", "open_with", "ai_notify",
                        "cmd+t", "cmd+ctrl+arrows", "Edit Ghostty Config",
-                       "Your Commands", "App Commands"] {
+                       "Your Commands", "App Commands",
+                       "edge = ", "hotkey = ", "screen = ",
+                       "animation_duration = ", "always_on_top = ",
+                       "show_in_dock = ", "confirm_quit = ",
+                       "ai_clis = ", "[open_with]"] {
             XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
         }
     }
@@ -48,6 +53,10 @@ final class HelpViewTests: XCTestCase {
         XCTAssertTrue(hay.contains("off — ai_notify = true enables them"))
         XCTAssertTrue(hay.contains("md → Typora"))
         XCTAssertTrue(hay.contains("on — QuikTerm appears in the Dock"))
+        // Config reference shows live values.
+        XCTAssertTrue(hay.contains("edge = \"left\""))
+        XCTAssertTrue(hay.contains("hotkey = \"cmd+f12\""))
+        XCTAssertTrue(hay.contains("always_on_top = false"))
         XCTAssertFalse(hay.contains("ctrl+`"))
     }
 

@@ -32,6 +32,8 @@ public struct QuikConfig: Equatable {
     /// Show QuikTerm in the Dock and the cmd+tab app switcher (default
     /// is a menu-bar-only accessory app).
     public var showInDock: Bool = false
+    /// Ask before quitting (cmd+q); false quits immediately.
+    public var confirmQuit: Bool = true
     /// macOS notification when an AI CLI finishes/awaits input.
     public var aiNotify: Bool = true
     /// Process names recognized as AI CLIs.
@@ -92,6 +94,7 @@ public struct QuikConfig: Equatable {
         }
         if let b = table["always_on_top"]?.bool { c.alwaysOnTop = b }
         if let b = table["show_in_dock"]?.bool { c.showInDock = b }
+        if let b = table["confirm_quit"]?.bool { c.confirmQuit = b }
         if let b = table["ai_notify"]?.bool { c.aiNotify = b }
         if let arr = table["ai_clis"]?.array {
             c.aiCLIs = arr.compactMap(\.string)
@@ -128,6 +131,7 @@ public struct QuikConfig: Equatable {
         animation_duration = \(animationDuration)
         always_on_top = \(alwaysOnTop)
         show_in_dock = \(showInDock)
+        confirm_quit = \(confirmQuit)
         ai_notify = \(aiNotify)
         ai_clis = [\(clis)]
         """

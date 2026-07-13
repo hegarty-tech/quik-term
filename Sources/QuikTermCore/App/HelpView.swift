@@ -36,7 +36,9 @@ public final class HelpView: NSView {
                     ? "on — QuikTerm appears in the Dock and cmd+tab"
                     : "off — menu-bar only"),
                 ("drag inner edge", "resize the panel; size is remembered"),
-                ("cmd+q", "quit (asks to confirm)"),
+                ("cmd+q", config.confirmQuit
+                    ? "quit (asks to confirm)"
+                    : "quit immediately (confirm_quit = false)"),
                 ("cmd+h", "this help"),
             ]),
             Section(title: "Tabs", items: [
@@ -82,9 +84,29 @@ public final class HelpView: NSView {
                     ? "on — ai_notify = false disables them"
                     : "off — ai_notify = true enables them"),
             ]),
-            Section(title: "Config", items: [
-                ("~/.config/quik-term/config.toml", "edge, hotkey, screen, always_on_top, …"),
-                ("menu bar", "Edit Config, Edit Ghostty Config, Reload Config"),
+            Section(title: "Config — ~/.config/quik-term/config.toml", items: [
+                ("to edit this file", "menu bar → Edit Config; after saving, menu bar → Reload Config applies it"),
+                ("fonts & theme", "not set here — set them in Ghostty's own config (menu bar → Edit Ghostty Config)"),
+                ("edge = \"\(config.edge.rawValue)\"",
+                 "screen edge the terminal slides from: top, bottom, left, right"),
+                ("hotkey = \"\(config.hotkey)\"",
+                 "global show/hide hotkey, e.g. \"cmd+shift+t\" or \"f12\""),
+                ("screen = \"\(config.screen.rawValue)\"",
+                 "display to appear on: main, or mouse (the one with the pointer)"),
+                ("animation_duration = \(config.animationDuration)",
+                 "slide animation length in seconds"),
+                ("always_on_top = \(config.alwaysOnTop)",
+                 "float above every window; false lets other apps cover the panel"),
+                ("show_in_dock = \(config.showInDock)",
+                 "Dock icon and cmd+tab entry; activating the app shows the terminal"),
+                ("confirm_quit = \(config.confirmQuit)",
+                 "ask before quitting; false makes cmd+q quit immediately"),
+                ("ai_notify = \(config.aiNotify)",
+                 "macOS notification when a watched AI CLI finishes or waits"),
+                ("ai_clis = [\"claude\", …]",
+                 "process names watched as AI CLIs (\(config.aiCLIs.count) configured — listed above)"),
+                ("[open_with]",
+                 "table of scheme/extension → app overrides, e.g. md = \"Typora\" (\(config.openWith.count) configured)"),
             ]),
         ]
     }
