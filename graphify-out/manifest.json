@@ -25,13 +25,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
-    "mtime": 1783967732.25511,
-    "ast_hash": "311c7b62458732a7cb97135068694e87",
+    "mtime": 1784039278.451905,
+    "ast_hash": "d7c03eba53ef282fa9a9c844866aae1f",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttySurfaceView.swift": {
-    "mtime": 1783968495.499476,
-    "ast_hash": "3c0ddcadb788f7781e258234798e17d6",
+    "mtime": 1784039997.885274,
+    "ast_hash": "8dc34dbc8661b71d85159ff97c34bca7",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/HotkeyManager.swift": {
@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1783968959.148304,
-    "ast_hash": "e89a3907e0ed3412e0a5b6234657bbd8",
+    "mtime": 1783997868.0683494,
+    "ast_hash": "8c2acb0b3f4cd346dfb48b155e4d45b8",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
@@ -17645,8 +17645,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/AI/AIActivityMonitor.swift": {
-    "mtime": 1783953939.3804944,
-    "ast_hash": "2689eabc7693f8419e8857b863f5dc05",
+    "mtime": 1784002551.408476,
+    "ast_hash": "55fc36ec9d72ca6ab80964fcd503657b",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/NotificationPoster.swift": {
@@ -17655,8 +17655,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/AIActivityTests.swift": {
-    "mtime": 1783954119.3768892,
-    "ast_hash": "2937d7589c5fb870715d65254405c98a",
+    "mtime": 1784002545.8593826,
+    "ast_hash": "81edcea68af6256d39780a9a755b0ff9",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Commands/SavedTabStore.swift": {
@@ -17675,8 +17675,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/AppOpenerTests.swift": {
-    "mtime": 1783968522.3549592,
-    "ast_hash": "2a387363df91e14ab0fd6d632aadd4b2",
+    "mtime": 1784040015.0268013,
+    "ast_hash": "6baefa746346edbb5715849c787ecdb5",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Files/FileBrowserView.swift": {
@@ -17987,6 +17987,11 @@
   "vendor/ghostty/.zig-cache/h/fc1cd681cbf330e08aff0d9bd09a2eb2.txt": {
     "mtime": 1783994871.9987204,
     "ast_hash": "0d9b8b376068131e07209f945cbb6de1",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/KeyInputTests.swift": {
+    "mtime": 1784039302.3109515,
+    "ast_hash": "1e5545a3e3dba829577670fe90864147",
     "semantic_hash": ""
   }
 }

@@ -53,6 +53,52 @@ final class FilePathClickTests: XCTestCase {
     func testRelativeWithoutCwdReturnsNil() {
         XCTAssertNil(resolve("README.md", cwd: nil, existing: ["/work/README.md"]))
     }
+
+    // MARK: Multi-candidate resolution (shell pwd → foreground process cwd)
+
+    private func resolve(_ word: String, candidates: [String?],
+                         existing: Set<String>) -> String? {
+        GhosttySurfaceView.resolveFilePath(
+            word, cwdCandidates: candidates,
+            fileExists: { existing.contains($0) })?.path
+    }
+
+    func testFallbackCandidateResolvesWhenFirstIsNil() {
+        // Shell reported no pwd (OSC 7 absent); the foreground process's
+        // cwd rescues the relative path.
+        XCTAssertEqual(
+            resolve("notes.md", candidates: [nil, "/proj"],
+                    existing: ["/proj/notes.md"]),
+            "/proj/notes.md")
+    }
+
+    func testFirstCandidateWins() {
+        XCTAssertEqual(
+            resolve("notes.md", candidates: ["/a", "/b"],
+                    existing: ["/a/notes.md", "/b/notes.md"]),
+            "/a/notes.md")
+    }
+
+    func testFallbackWhenFileMissingUnderFirstCandidate() {
+        // Shell pwd is stale/wrong; the file only exists under the
+        // foreground process's actual directory.
+        XCTAssertEqual(
+            resolve("notes.md", candidates: ["/stale", "/real"],
+                    existing: ["/real/notes.md"]),
+            "/real/notes.md")
+    }
+
+    func testNoCandidateResolvesReturnsNil() {
+        XCTAssertNil(
+            resolve("notes.md", candidates: [nil, nil], existing: ["/x/notes.md"]))
+    }
+
+    func testAbsolutePathResolvesRegardlessOfCandidates() {
+        XCTAssertEqual(
+            resolve("/etc/hosts", candidates: [nil, nil],
+                    existing: ["/etc/hosts"]),
+            "/etc/hosts")
+    }
 }
 
 final class AppOpenerTests: XCTestCase {

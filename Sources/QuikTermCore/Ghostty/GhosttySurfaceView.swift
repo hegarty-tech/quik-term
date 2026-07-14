@@ -194,7 +194,12 @@ public final class GhosttySurfaceView: NSView {
             }
         } else {
             if composing, Self.isBareControlChar(event.characters) { return }
-            let text = event.modifierFlags.contains(.command) ? nil : event.characters
+            let text = event.modifierFlags.contains(.command)
+                ? nil
+                : Self.ghosttyKeyText(
+                    event.characters,
+                    controlStripped: event.characters(byApplyingModifiers:
+                        event.modifierFlags.subtracting(.control)))
             handleKey(event, action: action,
                       text: composing ? nil : text, composing: composing)
         }
@@ -228,6 +233,32 @@ public final class GhosttySurfaceView: NSView {
         } else {
             _ = ghostty_surface_key(surface, key)
         }
+    }
+
+    /// Decides what text, if any, to hand libghostty for a key event.
+    /// Mirrors upstream `NSEvent.ghosttyCharacters`.
+    ///
+    /// Two single-character cases must NOT be sent as text, because
+    /// Ghostty's KeyEncoder derives the correct bytes from the keycode
+    /// (respecting terminal modes such as application-cursor-keys):
+    ///   - C0 control characters (< U+0020): return the characters with
+    ///     the control modifier stripped, letting the encoder apply the
+    ///     control mapping itself.
+    ///   - Private Use Area codepoints (U+F700–U+F8FF): function keys
+    ///     (arrows, Home/End, F-keys). Return nil — sending the PUA
+    ///     codepoint as text made these unreliable inside full-screen TUI
+    ///     apps that flip cursor-key mode.
+    ///
+    /// - Parameter controlStripped: the event's characters with the
+    ///   control modifier removed, evaluated only for control input.
+    static func ghosttyKeyText(_ characters: String?,
+                               controlStripped: @autoclosure () -> String?) -> String? {
+        guard let characters else { return nil }
+        if characters.count == 1, let scalar = characters.unicodeScalars.first {
+            if scalar.value < 0x20 { return controlStripped() }
+            if scalar.value >= 0xF700 && scalar.value <= 0xF8FF { return nil }
+        }
+        return characters
     }
 
     /// A single C0 control character (U+0000–U+001F), which an IME may
@@ -346,7 +377,31 @@ public final class GhosttySurfaceView: NSView {
         guard let ptr = text.text, text.text_len > 0 else { return nil }
         let word = String(decoding: UnsafeRawBufferPointer(
             start: ptr, count: Int(text.text_len)), as: UTF8.self)
-        return Self.resolveFilePath(word, cwd: currentPwd)
+        // Resolve against the shell's reported pwd first, then the
+        // foreground process's real cwd — the latter rescues relative
+        // paths (which coding CLIs print constantly) when the shell isn't
+        // emitting OSC 7 pwd reports.
+        return Self.resolveFilePath(
+            word, cwdCandidates: [currentPwd, foregroundProcessCwd])
+    }
+
+    /// The working directory of the process running in the foreground of
+    /// this pane, read straight from the kernel. Used as a fallback base
+    /// for resolving clicked relative paths when the shell doesn't report
+    /// its pwd via OSC 7. Returns nil if there is no foreground process or
+    /// the kernel query fails (e.g. the process exited).
+    private var foregroundProcessCwd: String? {
+        guard let pid = foregroundProcessID else { return nil }
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        let written = withUnsafeMutablePointer(to: &info) {
+            proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, $0, size)
+        }
+        guard written == size else { return nil }
+        let path = withUnsafeBytes(of: &info.pvi_cdir.vip_path) { raw -> String in
+            String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
+        }
+        return path.isEmpty ? nil : path
     }
 
     /// Interprets a clicked word as a filesystem path: trims wrapping
@@ -379,6 +434,28 @@ public final class GhosttySurfaceView: NSView {
         let path = (expanded as NSString).standardizingPath
         guard fileExists(path) else { return nil }
         return URL(fileURLWithPath: path)
+    }
+
+    /// Resolves `word` against several candidate working directories in
+    /// order, returning the first that names something on disk. A relative
+    /// click needs a base directory; the shell's OSC 7 pwd is the first
+    /// choice, but it is nil when shell integration isn't reporting and
+    /// stale when the foreground app has changed directory — so the
+    /// foreground process's real cwd is offered as a fallback.
+    static func resolveFilePath(
+        _ word: String, cwdCandidates: [String?],
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL? {
+        // Absolute/tilde words ignore the base, so a nil candidate still
+        // resolves them; dedupe so we don't re-check the same base.
+        var tried = Set<String>()
+        for cwd in cwdCandidates {
+            if let cwd, !tried.insert(cwd).inserted { continue }
+            if let url = resolveFilePath(word, cwd: cwd, fileExists: fileExists) {
+                return url
+            }
+        }
+        return nil
     }
     public override func rightMouseDown(with event: NSEvent) {
         sendMouseButton(event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)

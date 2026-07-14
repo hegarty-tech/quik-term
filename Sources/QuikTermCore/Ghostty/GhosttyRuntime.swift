@@ -21,6 +21,36 @@ public final class GhosttyRuntime {
     private var config: ghostty_config_t?
     public weak var delegate: GhosttyRuntimeDelegate?
 
+    /// One pasteboard item reduced to the two flavors we paste from.
+    struct PasteboardItem {
+        /// Filesystem path if the item is a file URL, else nil.
+        var fileURLPath: String?
+        /// Plain-text (`public.utf8-plain-text`) contents, else nil.
+        var string: String?
+    }
+
+    /// Builds the paste string from all pasteboard items, mirroring
+    /// upstream `NSPasteboard.getOpinionatedStringContents`: a file-URL
+    /// item contributes its shell-escaped path, any other item its plain
+    /// string; items are joined with spaces. Returns nil when nothing
+    /// text-like is present so the paste binding can fall through instead
+    /// of pasting an empty string. Reading only `.string` (as the old code
+    /// did) dropped file-copy and multi-item pastes, which read to the
+    /// user as paste being flaky.
+    static func clipboardString(from items: [PasteboardItem]) -> String? {
+        let parts = items.compactMap { item -> String? in
+            if let path = item.fileURLPath { return shellEscape(path) }
+            return item.string
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// POSIX single-quote escaping so a pasted file path survives the shell
+    /// intact regardless of spaces or metacharacters.
+    static func shellEscape(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     public init() throws {
         guard let config = ghostty_config_new() else { throw GhosttyError.configFailed }
         // Reuse the user's regular Ghostty config for fonts/theme/shell-integration.
@@ -54,7 +84,17 @@ public final class GhosttyRuntime {
             guard let userdata, location == GHOSTTY_CLIPBOARD_STANDARD else { return false }
             let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
             guard let surface = view.surface else { return false }
-            let str = NSPasteboard.general.string(forType: .string) ?? ""
+            let items = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+                GhosttyRuntime.PasteboardItem(
+                    fileURLPath: item.propertyList(forType: .fileURL)
+                        .flatMap { NSURL(pasteboardPropertyList: $0, ofType: .fileURL) as URL? }
+                        .flatMap { $0.isFileURL ? $0.path : nil },
+                    string: item.string(forType: .string))
+            }
+            // Nothing text-like on the pasteboard: return false so the paste
+            // binding falls through to the terminal instead of pasting an
+            // empty string.
+            guard let str = GhosttyRuntime.clipboardString(from: items) else { return false }
             str.withCString { ptr in
                 ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
             }
