@@ -51,9 +51,27 @@ jobs:
             vendor/ghostty/zig-out/share
           key: ghosttykit-macos26-zig0.15.2-${{ steps.ghostty.outputs.sha }}
 
-      - name: Build GhosttyKit
+      # GhosttyKit is heavy to build and zig currently fails to link on
+      # the hosted runner image, so a trusted prebuilt (uploaded from a
+      # dev machine as release "ghosttykit-<submodule sha>") is
+      # preferred; building from source remains the fallback.
+      - name: Get GhosttyKit (prebuilt, else build from source)
         if: steps.ghostty-cache.outputs.cache-hit != 'true'
-        run: make ghostty
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA="$(git -C vendor/ghostty rev-parse HEAD)"
+          if gh release download "ghosttykit-$SHA" --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ghosttykit*.tar.gz' --output ghosttykit.tar.gz; then
+            tar -xzf ghosttykit.tar.gz
+            rm ghosttykit.tar.gz
+            LIB="$(find Frameworks/GhosttyKit.xcframework -path '*macos*' -name '*.a' | head -1)"
+            nm -gU "$LIB" | grep -q "_ghostty_app_new"
+            echo "using prebuilt GhosttyKit for $SHA"
+          else
+            echo "no prebuilt for $SHA — building from source"
+            make ghostty
+          fi
 
       - name: Stamp version from tag
         run: |
