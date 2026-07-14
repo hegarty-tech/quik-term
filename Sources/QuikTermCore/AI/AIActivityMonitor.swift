@@ -189,7 +189,10 @@ public final class AIActivityMonitor {
             let step = AIActivity.step(states[id] ?? AIPaneState(),
                                        aiRunning: found != nil, cpuActive: active)
             states[id] = step.state
-            if step.state.phase != .waiting, attentionSet.remove(id) != nil {
+            // Clear the badge only when the AI CLI is gone. Resumed work
+            // (waiting → busy) keeps it: the badge persists until the user
+            // focuses the pane (clearAttention) or the pane closes.
+            if step.state.phase == .idle, attentionSet.remove(id) != nil {
                 changed = true
             }
             if step.notify, let found {

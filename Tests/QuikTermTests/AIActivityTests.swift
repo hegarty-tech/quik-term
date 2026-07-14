@@ -156,13 +156,16 @@ final class AIActivityMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.hasAttention(anyOf: [NSView(), pane]))
     }
 
-    func testResumingWorkClearsAttention() {
+    func testResumingWorkKeepsAttentionUntilFocus() {
         tick(2)
         cpuBusy = false
         tick(AIActivity.idleSamplesToWait)
         XCTAssertTrue(monitor.hasAttention(pane))
         cpuBusy = true
-        tick()
+        tick(3)                       // AI working again
+        XCTAssertTrue(monitor.hasAttention(pane),
+                      "badge persists through resumed work until the pane is focused")
+        monitor.clearAttention(for: pane)   // focusing the pane is what clears it
         XCTAssertFalse(monitor.hasAttention(pane))
     }
 
