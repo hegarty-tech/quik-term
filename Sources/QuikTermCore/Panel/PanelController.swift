@@ -86,10 +86,32 @@ public final class PanelController: NSObject, NSWindowDelegate {
     public func focus() {
         guard !animating, isShown else { return }
         panel.level = restLevel
+        grabFocus()
+    }
+
+    /// Takes keyboard focus, retrying on later event-loop ticks until the
+    /// panel is actually the key window. A nonactivating panel summoned by
+    /// global hotkey is frequently NOT key after a single
+    /// `makeKeyAndOrderFront` — macOS assigns key-window status over a
+    /// variable number of ticks — which left the panel looking focused
+    /// while keystrokes and dictation went to the app behind it. Mirrors
+    /// Ghostty's `QuickTerminalController.makeWindowKey`.
+    private func grabFocus(retries: Int = 10) {
+        guard isShown else { return }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // makeKeyAndOrderFront makes a nonactivating panel *key* (so it gets
+        // keyboard input) but, while the accessory app is inactive, does NOT
+        // raise it above other apps' windows — the panel stayed behind even
+        // though typing worked. orderFrontRegardless raises it regardless of
+        // app-active state, bringing it to the forefront.
+        panel.orderFrontRegardless()
         if let responder = preferredFirstResponder {
             panel.makeFirstResponder(responder)
+        }
+        guard !panel.isKeyWindow, retries > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
+            self?.grabFocus(retries: retries - 1)
         }
     }
 
@@ -113,14 +135,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
         // popUpMenu level lets the panel render above the menu bar while
         // animating in from the top edge; lowered afterward so IME popups work.
         panel.level = .popUpMenu
-        panel.makeKeyAndOrderFront(nil)
-        // Take keyboard focus immediately — deferring activation to the
-        // animation completion leaves keystrokes going to the previous app
-        // during the slide-in.
-        NSApp.activate(ignoringOtherApps: true)
-        if let responder = preferredFirstResponder {
-            panel.makeFirstResponder(responder)
-        }
+        // Start grabbing focus immediately (the retry loop keeps trying
+        // through the slide-in) so keystrokes don't land in the previously
+        // active app during the animation.
+        grabFocus()
 
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = config.animationDuration
@@ -130,12 +148,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }, completionHandler: { [weak self] in
             guard let self else { return }
             self.panel.level = self.restLevel
-            self.panel.makeKey()
-            if let responder = self.preferredFirstResponder {
-                self.panel.makeFirstResponder(responder)
-            }
-            NSApp.activate(ignoringOtherApps: true)
             self.animating = false
+            // Re-assert focus now that the window is fully on-screen; the
+            // retry loop settles any key-window assignment lost mid-slide.
+            self.grabFocus()
         })
     }
 
