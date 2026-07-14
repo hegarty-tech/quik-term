@@ -66,8 +66,31 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// True when the panel is shown, focused, and the app is active.
+    private var isFocused: Bool {
+        NSApp.isActive && panel.isKeyWindow
+    }
+
     public func toggle() {
-        if isShown { hide() } else { show() }
+        if isShown {
+            // If the panel is visible but doesn't have focus (e.g. another
+            // app is active on top of it), bring it into focus rather than
+            // hiding it. Only hide when it's already the focused window.
+            if isFocused { hide() } else { focus() }
+        } else {
+            show()
+        }
+    }
+
+    /// Raises the already-shown panel and takes keyboard focus.
+    public func focus() {
+        guard !animating, isShown else { return }
+        panel.level = restLevel
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let responder = preferredFirstResponder {
+            panel.makeFirstResponder(responder)
+        }
     }
 
     public func show() {
