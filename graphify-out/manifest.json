@@ -5,8 +5,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1783975686.5091348,
-    "ast_hash": "e6bda5a978e5fc178a5d9b2f79a83a96",
+    "mtime": 1783979004.3274803,
+    "ast_hash": "983bf57c8159cb4f5cf10fc45f13d220",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -20,8 +20,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Config/QuikConfig.swift": {
-    "mtime": 1783974602.8521025,
-    "ast_hash": "c4e7ff47fcdd48b27e8cd8b4a141dc96",
+    "mtime": 1783978980.274498,
+    "ast_hash": "0f8f3e2b2cc62271d31b932b7d23bd5a",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
@@ -100,8 +100,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/QuikConfigTests.swift": {
-    "mtime": 1783974640.4343069,
-    "ast_hash": "d2efb9041619140e5e95f1b556ebd86c",
+    "mtime": 1783979022.4602814,
+    "ast_hash": "f057bd43adaaa98b08d732aa9c592c42",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
@@ -120,8 +120,8 @@
     "semantic_hash": ""
   },
   "scripts/build-ghosttykit.sh": {
-    "mtime": 1783817106.045777,
-    "ast_hash": "2daf8042895417b164d699c567f33aee",
+    "mtime": 1783995174.6183841,
+    "ast_hash": "3f1cfe836fe0e1b4279983e4c2176276",
     "semantic_hash": ""
   },
   "vendor/ghostty/.github/scripts/check-translations.sh": {
@@ -7380,13 +7380,13 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/benchmark/cli.zig": {
-    "mtime": 1783794532.3980882,
-    "ast_hash": "aa95694c6f866ad1b5a04c0c7d8208c2",
+    "mtime": 1783994815.4340918,
+    "ast_hash": "63322b0630024c1bd9cb567214094959",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/benchmark/main.zig": {
-    "mtime": 1783794532.3981612,
-    "ast_hash": "21dce2c33058dc3898e77e003d447214",
+    "mtime": 1783994815.4342227,
+    "ast_hash": "a171939721bcc97c12726af64dff811a",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/benchmark/options.zig": {
@@ -8785,8 +8785,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/Screen.zig": {
-    "mtime": 1783794532.5459442,
-    "ast_hash": "f4b9a0ea9815205ffa6d2b51b95a8e0e",
+    "mtime": 1783994815.4350975,
+    "ast_hash": "d748018ecee99e4d9da10f06a124f082",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/ScreenSet.zig": {
@@ -9090,8 +9090,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/hash_map.zig": {
-    "mtime": 1783794532.55704,
-    "ast_hash": "797f537c907592051bf86b3e363346ee",
+    "mtime": 1783994815.4354122,
+    "ast_hash": "2455f778e730060d41a5fca33d88533c",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/highlight.zig": {
@@ -9100,8 +9100,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/hyperlink.zig": {
-    "mtime": 1783794532.5572882,
-    "ast_hash": "be063d2ef3680a4de1f0a8078afbac04",
+    "mtime": 1783994815.4356682,
+    "ast_hash": "a82096540601fe799147bf1e00d1f6c0",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/kitty.zig": {
@@ -9275,8 +9275,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/page.zig": {
-    "mtime": 1783794532.5626097,
-    "ast_hash": "3c3ab513cf8bf0d3a486aedbc5192b4f",
+    "mtime": 1783994815.4362864,
+    "ast_hash": "135819b0ccc2993f04e7d5080005ccd1",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/parse_table.zig": {
@@ -9330,8 +9330,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/search/viewport.zig": {
-    "mtime": 1783794532.564559,
-    "ast_hash": "f46ff760d158f5a7f2e261f7e94636d1",
+    "mtime": 1783994815.4367507,
+    "ast_hash": "cdca079b60e5644fc91739adadbf9f05",
     "semantic_hash": ""
   },
   "vendor/ghostty/src/terminal/selection_codepoints.zig": {
@@ -9575,27 +9575,27 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/Metadata.appintents/version.json": {
-    "mtime": 1783795646.662263,
+    "mtime": 1783995201.2136955,
     "ast_hash": "37aa5d9212f9dc66bad4f5b6f62df952",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/bash-completion/completions/ghostty.bash": {
-    "mtime": 1783795646.6859124,
+    "mtime": 1783995201.242639,
     "ast_hash": "f7ebecd43265dafcbfefa6b60aa23b19",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/shell-integration/bash/bash-preexec.sh": {
-    "mtime": 1783795646.6891363,
+    "mtime": 1783995201.2473392,
     "ast_hash": "7d3bb0437d1ace1109346ecb239990df",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/shell-integration/bash/ghostty.bash": {
-    "mtime": 1783795646.6888337,
+    "mtime": 1783995201.2470384,
     "ast_hash": "b1ddb82af871bff66a1df88a675435d4",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/share/bash-completion/completions/ghostty.bash": {
-    "mtime": 1783794694.9033885,
+    "mtime": 1783994872.1417458,
     "ast_hash": "f7ebecd43265dafcbfefa6b60aa23b19",
     "semantic_hash": ""
   },
@@ -9610,8 +9610,8 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1783976664.503351,
-    "ast_hash": "f2e41e1a582d6e660bc65e00c829c985",
+    "mtime": 1783979436.3142288,
+    "ast_hash": "895839e10b28cfc8f87db21c2c42836f",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-11-quikterm.md": {
@@ -15265,8 +15265,8 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/.zig-cache/h/cad9fdd3743f601bf783bebbfa75dcfd.txt": {
-    "mtime": 1783794576.581828,
-    "ast_hash": "8dc363bd6d9dccf873946eac16666d2a",
+    "mtime": 1783994858.0316427,
+    "ast_hash": "fc6bb890053bc7ab39c2e5a8bb41e5c2",
     "semantic_hash": ""
   },
   "vendor/ghostty/.zig-cache/h/cb35ab49875e4a0c65b08b03a981f278.txt": {
@@ -17095,43 +17095,43 @@
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/doc/ghostty.1.html": {
-    "mtime": 1783795646.6876311,
-    "ast_hash": "de2a14e9633a22fbab4968b4a6fdbea1",
+    "mtime": 1783995201.245765,
+    "ast_hash": "143051c3beb750edcfd15b671c26e40c",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/doc/ghostty.1.md": {
-    "mtime": 1783795646.6870084,
-    "ast_hash": "ac52e909fc8f872c0598ed59daf278e7",
+    "mtime": 1783995201.244985,
+    "ast_hash": "edfca8c2534fa73a3f97fdf42a06572d",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/doc/ghostty.5.html": {
-    "mtime": 1783795646.6866734,
-    "ast_hash": "2c84a6d462a66b2427f8fb0938dddd75",
+    "mtime": 1783995201.2436128,
+    "ast_hash": "9db7beb3c1eae9fcfda853ddf7c82b0d",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/Ghostty.app/Contents/Resources/ghostty/doc/ghostty.5.md": {
-    "mtime": 1783795646.6873367,
-    "ast_hash": "fb4b6dc00bef6f631c379ca57d9a5677",
+    "mtime": 1783995201.2453084,
+    "ast_hash": "c5e8e637bc43e1b16457156fa91a2d98",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/share/ghostty/doc/ghostty.1.html": {
-    "mtime": 1783794661.6336744,
-    "ast_hash": "de2a14e9633a22fbab4968b4a6fdbea1",
+    "mtime": 1783994865.917421,
+    "ast_hash": "143051c3beb750edcfd15b671c26e40c",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/share/ghostty/doc/ghostty.1.md": {
-    "mtime": 1783794654.9686584,
-    "ast_hash": "ac52e909fc8f872c0598ed59daf278e7",
+    "mtime": 1783994864.6246307,
+    "ast_hash": "edfca8c2534fa73a3f97fdf42a06572d",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/share/ghostty/doc/ghostty.5.html": {
-    "mtime": 1783794661.7836318,
-    "ast_hash": "2c84a6d462a66b2427f8fb0938dddd75",
+    "mtime": 1783994866.1490114,
+    "ast_hash": "9db7beb3c1eae9fcfda853ddf7c82b0d",
     "semantic_hash": ""
   },
   "vendor/ghostty/zig-out/share/ghostty/doc/ghostty.5.md": {
-    "mtime": 1783794655.0472896,
-    "ast_hash": "fb4b6dc00bef6f631c379ca57d9a5677",
+    "mtime": 1783994865.1805258,
+    "ast_hash": "c5e8e637bc43e1b16457156fa91a2d98",
     "semantic_hash": ""
   },
   "vendor/ghostty/images/Ghostty.icon/Assets/Ghostty.png": {
@@ -17640,8 +17640,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/CommandPaletteTests.swift": {
-    "mtime": 1783976649.0912538,
-    "ast_hash": "7cfd36c099bc620d00e8e70eaac295f3",
+    "mtime": 1783979026.2172716,
+    "ast_hash": "837f64627e8596af3d383769ded0748b",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/AI/AIActivityMonitor.swift": {
@@ -17690,13 +17690,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/HelpView.swift": {
-    "mtime": 1783976644.7111626,
-    "ast_hash": "fbcf330e871c3bd4e9386c07f5ff4092",
+    "mtime": 1783979017.7572675,
+    "ast_hash": "d2c45f616c52f893d141433234005e73",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/HelpViewTests.swift": {
-    "mtime": 1783976654.3924155,
-    "ast_hash": "656daca5e3243e46b2fbb1f56b1ae15f",
+    "mtime": 1783979028.6533728,
+    "ast_hash": "b6a063b264db7defa54711dac23be552",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppIcon.swift": {
@@ -17712,6 +17712,281 @@
   "scripts/appicon/main.swift": {
     "mtime": 1783975667.8508792,
     "ast_hash": "58ddf93e18b8b4c31716120a8b2ab5cb",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/c/4d23616bdf37476ac03c02fc652b307f/options.zig": {
+    "mtime": 1783994858.4557695,
+    "ast_hash": "6eb22df63c8d0ac47962afad86736b2a",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/c/6023d69a35665d1f55361daaaab005a9/options.zig": {
+    "mtime": 1783994857.9306078,
+    "ast_hash": "5710dd35296a63591c836d772716d3fb",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/c/ae7cb59da7ef968e53ec9fadfa7ddd5a/options.zig": {
+    "mtime": 1783994857.9315424,
+    "ast_hash": "462bc2585fb1ff815a53b5c63af076d6",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/c/b772af7000a47e2566c0f2a44413f189/options.zig": {
+    "mtime": 1783994857.929021,
+    "ast_hash": "1f074f0a150a30e60eb69fd8117aa575",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/c/ff04d33060ae7dc4ce17c2ad12f023e0/options.zig": {
+    "mtime": 1783994857.9280775,
+    "ast_hash": "4180c7c30a5c8840ef9625cc91b191b6",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/o/791abf10133519fae7c584ea2d57b5b0/ghostty.bash": {
+    "mtime": 1783994872.1417458,
+    "ast_hash": "f7ebecd43265dafcbfefa6b60aa23b19",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/o/7e661a1fa9f06abdd24ae2c95d83a12a/helpgen.zig": {
+    "mtime": 1783994861.7357452,
+    "ast_hash": "6c9540c968e5d7a846f704e50ab7c427",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/src/benchmark/HyperlinkMap.zig": {
+    "mtime": 1783994815.433945,
+    "ast_hash": "8abc6a5e25efd154aea38bc7632ebab2",
+    "semantic_hash": ""
+  },
+  ".github/workflows/release.yml": {
+    "mtime": 1783995178.0534928,
+    "ast_hash": "7d5b5030ea73ab1bbba2bb2b2ac22b2c",
+    "semantic_hash": ""
+  },
+  "THIRD-PARTY-LICENSES.md": {
+    "mtime": 1783979433.8345194,
+    "ast_hash": "946ea015dc060df4e0788dab48cf6623",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/00876632cf01a32bd89b44d1bfa9728f.txt": {
+    "mtime": 1783994872.1463869,
+    "ast_hash": "a1fd3f67abaf25877e47cc873369215e",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/0209c6ad049e367c05ea53a1b61e2797.txt": {
+    "mtime": 1783994872.1763806,
+    "ast_hash": "685e3f061ecd833650e63e664ace07b7",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/045f2fc338016d17f383f172f994ed7d.txt": {
+    "mtime": 1783994864.4611259,
+    "ast_hash": "7e96a68908b8c81b3045af0b54575156",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/08b8b6c97081f21d19c2d1960fcd3e08.txt": {
+    "mtime": 1783994944.6610718,
+    "ast_hash": "446cabcfef63607e4abc108b63a8e0a5",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/0b3ed5e87bc06dca5ce9359c706ae2cf.txt": {
+    "mtime": 1783994865.1808765,
+    "ast_hash": "76f92494118348e773a30b7ef87a5638",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/10e76e5a04dfdd8be9d2d68b66012d70.txt": {
+    "mtime": 1783994943.7461023,
+    "ast_hash": "0c3c5a22cf9dd071a75e8b805e2cde63",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/131a2bf1d5cbdaf31af6fb35edd08d40.txt": {
+    "mtime": 1783994872.1604886,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/13d5443a1189c3b290a9954bc43546b3.txt": {
+    "mtime": 1783994944.013377,
+    "ast_hash": "6b5a5e243b6a05683a1ed3e1f5ef337c",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/153e9426a3556c57d6b2e773ecf7feb2.txt": {
+    "mtime": 1783994943.9053645,
+    "ast_hash": "548ffb990932567bcdd5b35b9eae6da6",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/20bbee3877ab5de0350e931bb85081de.txt": {
+    "mtime": 1783994861.737678,
+    "ast_hash": "e362dc594f8d70fd8352a69fd5df3cd2",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/2172954b5de7c52af086e2cd535469ea.txt": {
+    "mtime": 1783994949.0171454,
+    "ast_hash": "c4198723af7e4f904dbaf733c7f48248",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/2ad5d21d26406c22d894ae0c10604822.txt": {
+    "mtime": 1783994866.57072,
+    "ast_hash": "ddae915eb78e5e2a4c6dce310eb136f0",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/31f9695bfbfc092e685625f817abdbb6.txt": {
+    "mtime": 1783994872.133833,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/3d36abd1034709de282d9192a0d9b4f1.txt": {
+    "mtime": 1783994872.1344092,
+    "ast_hash": "b40f8f3172f40b98feee88c99b1be75e",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/407e197e97654a75204543c0a1b9f5a8.txt": {
+    "mtime": 1783994950.0017586,
+    "ast_hash": "462028dc0ef16cf6eb3de4aa2e4e318b",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/4d4041eac356f65639f50b4018d37e57.txt": {
+    "mtime": 1783994872.1345558,
+    "ast_hash": "971bb5dd54591152f5e1109e69afd5f2",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/51fd5db1001e348b4359a6a32336fee7.txt": {
+    "mtime": 1783994866.1493034,
+    "ast_hash": "ddae915eb78e5e2a4c6dce310eb136f0",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/57ddcc36e2a222884ef2982c40eeccc4.txt": {
+    "mtime": 1783994949.6046798,
+    "ast_hash": "61cbc113b10fff9563083a9c6a62d808",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/59a02096d640c6132def398c9073a6bd.txt": {
+    "mtime": 1783994944.5511448,
+    "ast_hash": "ba051fb6f8be739493d24495e7b66bf5",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/691a95fd76dc2f67159bd75e0ff80a0e.txt": {
+    "mtime": 1783994948.9023857,
+    "ast_hash": "56ae3f7f8f89f74b56adf67594647b50",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/69923c32aabe2e059fd70d7248324a23.txt": {
+    "mtime": 1783994890.5338492,
+    "ast_hash": "5fa489358b1b068bff9f1d73d75e5f5d",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/6f6803a7f03e0ac24aeafa2807e44777.txt": {
+    "mtime": 1783994872.1599739,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/7d48d698a740b3c3fce1b0cc8022fd23.txt": {
+    "mtime": 1783994872.1364188,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/859524b9f499e5fa3f4af5a22d1ee2d3.txt": {
+    "mtime": 1783994890.4488366,
+    "ast_hash": "e9741d878e06daa3505a7d8ca2d5a97e",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/9203d94b9720987e5150df4498897a38.txt": {
+    "mtime": 1783994890.2514737,
+    "ast_hash": "148bf802c72012a8e986b1dbff3daff5",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/928123b94c59a33e5d4d3a736202317a.txt": {
+    "mtime": 1783994943.8807125,
+    "ast_hash": "7d6a5644aa916743d7cec07821c53454",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/97ddae5546aa593d9058e1353665ed67.txt": {
+    "mtime": 1783994950.5613244,
+    "ast_hash": "61112a1f8ba7986bbf5818a0a188b7d1",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/99c49f70254779ff3fdb7470396835ae.txt": {
+    "mtime": 1783994861.73587,
+    "ast_hash": "92c516a7bdab0c3e3fdbf4f24f1f4574",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/a0c0b2c750756e4d57c6e2ea93a349a7.txt": {
+    "mtime": 1783994872.137942,
+    "ast_hash": "8224c0d62b47023ad294c55b671cc3ae",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/bb872d53878bdfdd98a8663e21000d4c.txt": {
+    "mtime": 1783994872.141808,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/be773ae8a403eed5fa85b26566ace453.txt": {
+    "mtime": 1783994951.6556864,
+    "ast_hash": "4f01e75ee61a1d598977e83c63d39dd9",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/cf11a71f0d2c12abfdf2a151f7f18024.txt": {
+    "mtime": 1783994864.6247606,
+    "ast_hash": "97714a9b9a7cf7ccf50c591ecc16935d",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/d6464717427093fdee83353c70e19384.txt": {
+    "mtime": 1783994858.5941222,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/da4cfe564fa246ca3df66f4374546d03.txt": {
+    "mtime": 1783994949.883997,
+    "ast_hash": "eab824ac00bf7b8d02e7f34f203e1f6f",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/de1e2f05623710a7b7abc308b6375f97.txt": {
+    "mtime": 1783994872.1618667,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/dedf636573d362f1d11e9961ec402e63.txt": {
+    "mtime": 1783994872.1607056,
+    "ast_hash": "019bcd6c6ffa42606e4880d4fdfca18b",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/ee30e22cee6e8af64cb76e990703aa93.txt": {
+    "mtime": 1783994865.9175837,
+    "ast_hash": "124d76191a68d061367063bd440a8ae4",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/ee5aff42af63456b34ca6988bd44aeab.txt": {
+    "mtime": 1783994866.0688028,
+    "ast_hash": "124d76191a68d061367063bd440a8ae4",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/ef4612852d1a1be4c4713ad56b1ddef6.txt": {
+    "mtime": 1783994872.1336637,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/ef592515cd1b5586de6bd93aecd75aae.txt": {
+    "mtime": 1783994865.01458,
+    "ast_hash": "a5d33f775547e27a18d9d7a572e1527a",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/f01a5a2e7e712a06ebc7881cec337913.txt": {
+    "mtime": 1783994872.159006,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/f1dcb8c1bfb21a07f6852bafb52fb24f.txt": {
+    "mtime": 1783994872.1358783,
+    "ast_hash": "bb5f7804a9a6a691d6b5f163d508af40",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/f4681876d0c8e6d6855a91e2165d2cbf.txt": {
+    "mtime": 1783994872.1666493,
+    "ast_hash": "c1b4abf8d693d793dd9cec14bc5a09fd",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/f790dd1124749b450f45d8422dcc1961.txt": {
+    "mtime": 1783994861.5330348,
+    "ast_hash": "059c54ca04675661648d4758265e553d",
+    "semantic_hash": ""
+  },
+  "vendor/ghostty/.zig-cache/h/fc1cd681cbf330e08aff0d9bd09a2eb2.txt": {
+    "mtime": 1783994871.9987204,
+    "ast_hash": "0d9b8b376068131e07209f945cbb6de1",
     "semantic_hash": ""
   }
 }

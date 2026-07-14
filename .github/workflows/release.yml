@@ -66,7 +66,9 @@ jobs:
             tar -xzf ghosttykit.tar.gz
             rm ghosttykit.tar.gz
             LIB="$(find Frameworks/GhosttyKit.xcframework -path '*macos*' -name '*.a' | head -1)"
-            nm -gU "$LIB" | grep -q "_ghostty_app_new"
+            # grep consumes all output — grep -q + pipefail turns nm's
+            # SIGPIPE on early match into a spurious failure.
+            nm -gU "$LIB" | grep "_ghostty_app_new" >/dev/null
             echo "using prebuilt GhosttyKit for $SHA"
           else
             echo "no prebuilt for $SHA — building from source"

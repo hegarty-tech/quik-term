@@ -55,7 +55,10 @@ done
 # missing the libghostty exports — which then fails much later at app
 # link time with pages of missing symbols. Fail here, clearly, instead.
 LIB="$(find "$ROOT/Frameworks/GhosttyKit.xcframework" -path '*macos*' -name '*.a' | head -1)"
-if [ -z "$LIB" ] || ! nm -gU "$LIB" 2>/dev/null | grep -q "_ghostty_app_new"; then
+# grep must consume all of nm's output: with -q it exits on the first
+# match, nm dies with SIGPIPE, and pipefail turns the *success* into a
+# failed pipeline.
+if [ -z "$LIB" ] || ! nm -gU "$LIB" 2>/dev/null | grep "_ghostty_app_new" >/dev/null; then
   echo "error: GhosttyKit macOS library is missing libghostty symbols" >&2
   echo "       (zig build failed earlier than the tolerated libghostty-vt step)" >&2
   exit 1
