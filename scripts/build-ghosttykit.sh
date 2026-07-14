@@ -37,4 +37,14 @@ done
 rm -rf "$ROOT/Frameworks/GhosttyKit.xcframework"
 mkdir -p "$ROOT/Frameworks"
 cp -R macos/GhosttyKit.xcframework "$ROOT/Frameworks/"
-echo "OK: Frameworks/GhosttyKit.xcframework"
+
+# A partially-failed zig build can emit an xcframework whose library is
+# missing the libghostty exports — which then fails much later at app
+# link time with pages of missing symbols. Fail here, clearly, instead.
+LIB="$(find "$ROOT/Frameworks/GhosttyKit.xcframework" -path '*macos*' -name '*.a' | head -1)"
+if [ -z "$LIB" ] || ! nm -gU "$LIB" 2>/dev/null | grep -q "_ghostty_app_new"; then
+  echo "error: GhosttyKit macOS library is missing libghostty symbols" >&2
+  echo "       (zig build failed earlier than the tolerated libghostty-vt step)" >&2
+  exit 1
+fi
+echo "OK: Frameworks/GhosttyKit.xcframework ($LIB exports libghostty)"
