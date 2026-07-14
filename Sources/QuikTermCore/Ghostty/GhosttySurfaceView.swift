@@ -13,6 +13,9 @@ public final class GhosttySurfaceView: NSView {
         self.runtime = runtime
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
+        // Accept files, text, and images dropped from Finder, browsers, etc.
+        registerForDraggedTypes(Array(Self.dropTypes))
+
         guard let app = runtime.app else { return }
         var cfg = ghostty_surface_config_new()
         cfg.userdata = Unmanaged.passUnretained(self).toOpaque()
@@ -611,5 +614,33 @@ extension GhosttySurfaceView: NSTextInputClient {
 
         // Outside keyDown (candidate picked by mouse, dictation): raw text.
         sendText(chars)
+    }
+}
+
+// MARK: - Drag & drop destination
+
+/// Dropping a file (from Finder), text, or an image (from a browser or a
+/// screenshot) injects it into the terminal: files and images become
+/// shell-escaped paths, text is pasted verbatim. Images are what let a
+/// user drop a picture straight into a CLI like Claude that reads image
+/// files by path.
+extension GhosttySurfaceView {
+    static let dropTypes: Set<NSPasteboard.PasteboardType> = [
+        .fileURL, .string, .png, .tiff,
+    ]
+
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let types = sender.draggingPasteboard.types,
+              !Set(types).isDisjoint(with: Self.dropTypes) else { return [] }
+        return .copy
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let text = ClipboardPaste.pasteText(from: sender.draggingPasteboard)
+        else { return false }
+        // Defer to the next tick: mutating terminal state inside the drag
+        // callback can reenter AppKit's drag session.
+        DispatchQueue.main.async { [weak self] in self?.sendText(text) }
+        return true
     }
 }

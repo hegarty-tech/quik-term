@@ -25,13 +25,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
-    "mtime": 1784039278.451905,
-    "ast_hash": "d7c03eba53ef282fa9a9c844866aae1f",
+    "mtime": 1784058080.2093399,
+    "ast_hash": "eddc4e322fe7d936f6d6f4c63f685c21",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttySurfaceView.swift": {
-    "mtime": 1784039997.885274,
-    "ast_hash": "8dc34dbc8661b71d85159ff97c34bca7",
+    "mtime": 1784058118.4304168,
+    "ast_hash": "3a20a67e739c62fe4ea30f34795bc29c",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/HotkeyManager.swift": {
@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1783997868.0683494,
-    "ast_hash": "8c2acb0b3f4cd346dfb48b155e4d45b8",
+    "mtime": 1784058162.5517921,
+    "ast_hash": "1fc79971d19541aefa8f182b7e78f793",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
@@ -17755,8 +17755,8 @@
     "semantic_hash": ""
   },
   ".github/workflows/release.yml": {
-    "mtime": 1783995178.0534928,
-    "ast_hash": "7d5b5030ea73ab1bbba2bb2b2ac22b2c",
+    "mtime": 1784043504.3787174,
+    "ast_hash": "14cbe7aee6c8e265c7212880d5ca1833",
     "semantic_hash": ""
   },
   "THIRD-PARTY-LICENSES.md": {
@@ -17990,8 +17990,18 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/KeyInputTests.swift": {
-    "mtime": 1784039302.3109515,
-    "ast_hash": "1e5545a3e3dba829577670fe90864147",
+    "mtime": 1784058186.4738367,
+    "ast_hash": "45d86f9534813e2ba8a38ae26f70bc49",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Ghostty/ClipboardPaste.swift": {
+    "mtime": 1784058051.2227993,
+    "ast_hash": "04595b0d55b500a8b340f58ffa089710",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/ClipboardPasteTests.swift": {
+    "mtime": 1784058212.4300547,
+    "ast_hash": "9361e4e32f5eb41765988af46bb70378",
     "semantic_hash": ""
   }
 }

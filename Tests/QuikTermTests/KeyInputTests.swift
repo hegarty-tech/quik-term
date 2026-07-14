@@ -52,44 +52,4 @@ final class KeyInputTests: XCTestCase {
     func testNilCharactersReturnsNil() {
         XCTAssertNil(GhosttySurfaceView.ghosttyKeyText(nil, controlStripped: nil))
     }
-
-    // MARK: clipboardString — robust paste content selection
-
-    func testPlainTextPasteJoinsSingleItem() {
-        let items = [GhosttyRuntime.PasteboardItem(fileURLPath: nil, string: "hello")]
-        XCTAssertEqual(GhosttyRuntime.clipboardString(from: items), "hello")
-    }
-
-    func testEmptyPasteboardReturnsNil() {
-        XCTAssertNil(GhosttyRuntime.clipboardString(from: []))
-    }
-
-    func testItemWithNoTextLikeContentReturnsNil() {
-        let items = [GhosttyRuntime.PasteboardItem(fileURLPath: nil, string: nil)]
-        XCTAssertNil(GhosttyRuntime.clipboardString(from: items))
-    }
-
-    func testFileURLPastesShellEscapedPath() {
-        let items = [GhosttyRuntime.PasteboardItem(
-            fileURLPath: "/tmp/my file.txt", string: nil)]
-        XCTAssertEqual(GhosttyRuntime.clipboardString(from: items), "'/tmp/my file.txt'")
-    }
-
-    func testMultipleItemsJoinWithSpaces() {
-        let items = [
-            GhosttyRuntime.PasteboardItem(fileURLPath: "/a b", string: nil),
-            GhosttyRuntime.PasteboardItem(fileURLPath: nil, string: "text"),
-        ]
-        XCTAssertEqual(GhosttyRuntime.clipboardString(from: items), "'/a b' text")
-    }
-
-    func testFileURLPreferredOverStringOnSameItem() {
-        let items = [GhosttyRuntime.PasteboardItem(
-            fileURLPath: "/path", string: "file:///path")]
-        XCTAssertEqual(GhosttyRuntime.clipboardString(from: items), "'/path'")
-    }
-
-    func testShellEscapeEscapesEmbeddedSingleQuote() {
-        XCTAssertEqual(GhosttyRuntime.shellEscape("it's"), "'it'\\''s'")
-    }
 }
