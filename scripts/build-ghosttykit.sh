@@ -38,6 +38,19 @@ rm -rf "$ROOT/Frameworks/GhosttyKit.xcframework"
 mkdir -p "$ROOT/Frameworks"
 cp -R macos/GhosttyKit.xcframework "$ROOT/Frameworks/"
 
+# SwiftPM's classic (native) build system rejects xcframework static
+# libraries not named lib*.a ("unexpected binary name … should be
+# prefixed with lib") and then links without them. The pinned ghostty
+# commit emits the macOS slice as ghostty-internal.a — rename it and
+# patch the manifest so both SwiftPM build systems accept it.
+PLIST="$ROOT/Frameworks/GhosttyKit.xcframework/Info.plist"
+find "$ROOT/Frameworks/GhosttyKit.xcframework" -name '*.a' ! -name 'lib*' | while read -r lib; do
+  base="$(basename "$lib")"
+  mv "$lib" "$(dirname "$lib")/lib$base"
+  sed -i '' "s|<string>$base</string>|<string>lib$base</string>|g" "$PLIST"
+  echo "normalized: $base -> lib$base"
+done
+
 # A partially-failed zig build can emit an xcframework whose library is
 # missing the libghostty exports — which then fails much later at app
 # link time with pages of missing symbols. Fail here, clearly, instead.
