@@ -60,7 +60,18 @@ enum ClipboardPaste {
         from pasteboard: NSPasteboard,
         writeImage: (Data) -> String? = writeTempPNG
     ) -> String? {
-        let items = (pasteboard.pasteboardItems ?? []).map { item in
+        joined(resolve(from: pasteboard, writeImage: writeImage))
+    }
+
+    /// Resolves every pasteboard item, including the materialized-image
+    /// fallback (only attempted when no file/text item joined — same
+    /// precedence `pasteText` always had). Exposed separately so the ssh
+    /// remote-paste path can transfer the local paths before joining.
+    static func resolve(
+        from pasteboard: NSPasteboard,
+        writeImage: (Data) -> String? = writeTempPNG
+    ) -> [Item] {
+        var items = (pasteboard.pasteboardItems ?? []).map { item in
             Item(
                 fileURLPath: item.propertyList(forType: .fileURL)
                     .flatMap { NSURL(pasteboardPropertyList: $0, ofType: .fileURL) as URL? }
@@ -68,15 +79,34 @@ enum ClipboardPaste {
                 imagePath: nil,
                 string: item.string(forType: .string))
         }
-        if let text = joined(items) { return text }
-
-        // No text or file — materialize an image if the pasteboard has one.
-        if let data = pngData(png: pasteboard.data(forType: .png),
+        if joined(items) == nil,
+           let data = pngData(png: pasteboard.data(forType: .png),
                               tiff: pasteboard.data(forType: .tiff)),
            let path = writeImage(data) {
-            return shellEscape(path)
+            items.append(Item(fileURLPath: nil, imagePath: path, string: nil))
         }
-        return nil
+        return items
+    }
+
+    /// The transferable local paths, in the order `joined` emits them
+    /// (fileURLPath wins over imagePath — mirror that here).
+    static func localPaths(_ items: [Item]) -> [String] {
+        items.compactMap { $0.fileURLPath ?? $0.imagePath }
+    }
+
+    /// The same items with each transferable path replaced, in order, by
+    /// the corresponding entry of `remotePaths`. Text items pass through.
+    static func substituting(_ items: [Item], remotePaths: [String]) -> [Item] {
+        var remaining = remotePaths[...]
+        return items.map { item in
+            var item = item
+            if item.fileURLPath != nil, let r = remaining.popFirst() {
+                item.fileURLPath = r
+            } else if item.imagePath != nil, let r = remaining.popFirst() {
+                item.imagePath = r
+            }
+            return item
+        }
     }
 
     /// Writes PNG bytes to a uniquely named file under a QuikTerm subfolder
