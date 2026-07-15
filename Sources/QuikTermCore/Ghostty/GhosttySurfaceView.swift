@@ -636,11 +636,36 @@ extension GhosttySurfaceView {
     }
 
     public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let text = ClipboardPaste.pasteText(from: sender.draggingPasteboard)
-        else { return false }
+        let items = ClipboardPaste.resolve(from: sender.draggingPasteboard)
+        guard let localText = ClipboardPaste.joined(items) else { return false }
         // Defer to the next tick: mutating terminal state inside the drag
-        // callback can reenter AppKit's drag session.
-        DispatchQueue.main.async { [weak self] in self?.sendText(text) }
+        // callback can reenter AppKit's drag session. Nothing is typed
+        // until a remote transfer (if any) finishes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.remotePasteText(items: items, localText: localText) { [weak self] text in
+                self?.sendText(text)
+            }
+        }
         return true
+    }
+
+    /// Runs the remote-paste decision for this pane: detects an ssh
+    /// foreground session, transfers file/image items, and completes
+    /// (always on main) with the text to inject — remote paths on
+    /// success, the local text otherwise. Failure/progress notices go
+    /// through the runtime delegate's notification path.
+    func remotePasteText(items: [ClipboardPaste.Item], localText: String,
+                         completion: @escaping (String) -> Void) {
+        RemotePaste.finalText(
+            items: items,
+            localText: localText,
+            foregroundPid: foregroundProcessID,
+            notify: { [weak self] title, body in
+                guard let self else { return }
+                self.runtime?.delegate?.surfaceNotification(
+                    self, title: title, body: body)
+            },
+            completion: completion)
     }
 }

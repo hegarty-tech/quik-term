@@ -53,13 +53,21 @@ public final class GhosttyRuntime {
         runtime.read_clipboard_cb = { userdata, location, state in
             guard let userdata, location == GHOSTTY_CLIPBOARD_STANDARD else { return false }
             let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
-            guard let surface = view.surface else { return false }
+            guard view.surface != nil else { return false }
             // Resolve text, file URLs, or a materialized image path from the
             // pasteboard. Nil means nothing paste-worthy, so return false and
             // let the paste binding fall through instead of pasting "".
-            guard let str = ClipboardPaste.pasteText(from: .general) else { return false }
-            str.withCString { ptr in
-                ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+            let items = ClipboardPaste.resolve(from: .general)
+            guard let localText = ClipboardPaste.joined(items) else { return false }
+            // May complete asynchronously (ssh remote transfer): libghostty
+            // holds the request open until complete_clipboard_request runs.
+            // Guard the surface again at completion — the pane can close
+            // while scp is in flight.
+            view.remotePasteText(items: items, localText: localText) { [weak view] text in
+                guard let view, let surface = view.surface else { return }
+                text.withCString { ptr in
+                    ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+                }
             }
             return true
         }
