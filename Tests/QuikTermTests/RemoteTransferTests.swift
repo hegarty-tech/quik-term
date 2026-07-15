@@ -49,7 +49,7 @@ final class RemoteTransferArgsTests: XCTestCase {
         XCTAssertEqual(
             RemoteTransfer.remotePaths(localPaths: ["/a/report.pdf", "/b/dir"],
                                        remoteDir: "/tmp/qt"),
-            ["/tmp/qt/report.pdf", "/tmp/qt/dir"])
+            ["/tmp/qt/0/report.pdf", "/tmp/qt/1/dir"])
     }
 
     func testEnsureAskpassWritesExecutableScript() throws {
@@ -126,6 +126,39 @@ final class RemoteTransferUploadTests: XCTestCase {
         RemoteTransfer.upload(localPaths: ["/a/x.png"], to: dest,
                               runner: fake.run) { result = $0 }
         XCTAssertEqual(fake.calls.count, 4)
+        guard case .failure? = result else { return XCTFail("expected failure") }
+    }
+
+    func testMultipleFilesGetDistinctRemoteSubdirs() {
+        let fake = FakeRunner(codes: [0, 0, 0])  // mkdir ok, scp #0 ok, scp #1 ok
+        var result: Result<[String], RemoteTransfer.Failure>?
+        var completions = 0
+        RemoteTransfer.upload(localPaths: ["/a/Screenshot.png", "/b/Screenshot.png"], to: dest,
+                              runner: fake.run) { result = $0; completions += 1 }
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(fake.calls.count, 3)
+        XCTAssertEqual(fake.calls[0].tool, "/usr/bin/ssh")
+        XCTAssertTrue(fake.calls[0].args.contains { $0.hasSuffix("/0") })
+        XCTAssertTrue(fake.calls[0].args.contains { $0.hasSuffix("/1") })
+        XCTAssertEqual(fake.calls[1].tool, "/usr/bin/scp")
+        XCTAssertEqual(fake.calls[2].tool, "/usr/bin/scp")
+        guard case .success(let paths)? = result else {
+            return XCTFail("expected success, got \(String(describing: result))")
+        }
+        XCTAssertEqual(paths.count, 2)
+        XCTAssertNotEqual(paths[0], paths[1])
+        XCTAssertTrue(paths.contains { $0.contains("/0/Screenshot.png") })
+        XCTAssertTrue(paths.contains { $0.contains("/1/Screenshot.png") })
+    }
+
+    func testMultiFileSecondScpFailureIsFailure() {
+        // batch: mkdir ok, scp0 ok, scp1 fail → retry: mkdir ok, scp0 ok, scp1 fail
+        let fake = FakeRunner(codes: [0, 0, 1, 0, 0, 1])
+        var result: Result<[String], RemoteTransfer.Failure>?
+        var completions = 0
+        RemoteTransfer.upload(localPaths: ["/a/x.png", "/b/x.png"], to: dest,
+                              runner: fake.run) { result = $0; completions += 1 }
+        XCTAssertEqual(completions, 1)
         guard case .failure? = result else { return XCTFail("expected failure") }
     }
 }

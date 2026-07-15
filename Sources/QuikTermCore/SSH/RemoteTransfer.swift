@@ -62,9 +62,13 @@ enum RemoteTransfer {
     }
 
     /// scp preserves basenames, so the remote tool sees "report.pdf",
-    /// not a UUID.
+    /// not a UUID. Each file gets its own index-numbered subdir so two
+    /// local files sharing a basename (e.g. two "Screenshot.png"s from
+    /// different directories) can't collide on the remote side.
     static func remotePaths(localPaths: [String], remoteDir: String) -> [String] {
-        localPaths.map { remoteDir + "/" + ($0 as NSString).lastPathComponent }
+        localPaths.enumerated().map { i, path in
+            "\(remoteDir)/\(i)/" + (path as NSString).lastPathComponent
+        }
     }
 
     /// SSH_ASKPASS helper: osascript joins the -e lines into one script,
@@ -115,6 +119,11 @@ enum RemoteTransfer {
             return
         }
 
+        // Each file gets its own "<remoteDir>/<i>" subdir so identical
+        // basenames from different local directories can't clobber each
+        // other on the remote side (see remotePaths).
+        let subdirs = (0..<localPaths.count).map { "\(remoteDir)/\($0)" }
+
         func attempt(batch: Bool, orRetry retry: Bool) {
             // SSH_ASKPASS_REQUIRE=force (OpenSSH ≥ 8.4) makes ssh use the
             // dialog even though it has no tty of its own.
@@ -129,19 +138,29 @@ enum RemoteTransfer {
                         message: "\(stage) exited \(code)")))
                 }
             }
-            runner("/usr/bin/ssh",
-                   sshArgs(dest: dest, controlPath: control, batch: batch,
-                           remoteCommand: ["mkdir", "-p", remoteDir]),
-                   env) { code in
-                guard code == 0 else { return fail("ssh mkdir", code) }
-                runner("/usr/bin/scp",
-                       scpArgs(dest: dest, controlPath: control, batch: batch,
-                               localPaths: localPaths, remoteDir: remoteDir),
-                       env) { code in
-                    guard code == 0 else { return fail("scp", code) }
-                    completion(.success(remotePaths(
+            // Uploads localPaths[i...] sequentially, one scp per file, so
+            // each file lands in its own subdir. The first failure in this
+            // pass calls fail(), which either retries the whole sequence
+            // (mkdir + all scp) once with askpass, or completes .failure.
+            func uploadNext(_ i: Int) {
+                guard i < localPaths.count else {
+                    return completion(.success(remotePaths(
                         localPaths: localPaths, remoteDir: remoteDir)))
                 }
+                runner("/usr/bin/scp",
+                       scpArgs(dest: dest, controlPath: control, batch: batch,
+                               localPaths: [localPaths[i]], remoteDir: subdirs[i]),
+                       env) { code in
+                    guard code == 0 else { return fail("scp", code) }
+                    uploadNext(i + 1)
+                }
+            }
+            runner("/usr/bin/ssh",
+                   sshArgs(dest: dest, controlPath: control, batch: batch,
+                           remoteCommand: ["mkdir", "-p"] + subdirs),
+                   env) { code in
+                guard code == 0 else { return fail("ssh mkdir", code) }
+                uploadNext(0)
             }
         }
         attempt(batch: true, orRetry: true)
