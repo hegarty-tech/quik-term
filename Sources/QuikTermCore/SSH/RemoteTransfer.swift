@@ -54,6 +54,8 @@ enum RemoteTransfer {
         if let p = dest.port { args += ["-P", p] }  // scp spells port -P
         var target = dest.destination
         if let l = dest.login, !target.contains("@") { target = "\(l)@\(target)" }
+        // -- ends option parsing so a source path beginning with "-" can't be read as an scp flag.
+        args.append("--")
         args += localPaths
         args.append("\(target):\(remoteDir)/")
         return args

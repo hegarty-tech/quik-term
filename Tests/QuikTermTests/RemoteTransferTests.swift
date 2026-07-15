@@ -23,7 +23,7 @@ final class RemoteTransferArgsTests: XCTestCase {
             "-o", "ControlMaster=auto", "-o", "ControlPath=/cp/%C",
             "-o", "ControlPersist=10m", "-o", "ConnectTimeout=10",
             "-P", "2222",
-            "/a/x.png", "bill@devbox:/tmp/qt/",
+            "--", "/a/x.png", "bill@devbox:/tmp/qt/",
         ])
     }
 
@@ -32,6 +32,17 @@ final class RemoteTransferArgsTests: XCTestCase {
         let args = RemoteTransfer.scpArgs(dest: d, controlPath: "/cp", batch: true,
                                           localPaths: ["/a/x.png"], remoteDir: "/tmp/qt")
         XCTAssertEqual(args.last, "bill@devbox:/tmp/qt/")
+    }
+
+    func testSCPArgsGuardsLeadingDashPaths() {
+        let args = RemoteTransfer.scpArgs(dest: dest, controlPath: "/cp", batch: false,
+                                          localPaths: ["-oProxyCommand=evil"], remoteDir: "/tmp/qt")
+        guard let dashIndex = args.firstIndex(of: "--"),
+              let evilIndex = args.firstIndex(of: "-oProxyCommand=evil") else {
+            XCTFail("Expected '--' and '-oProxyCommand=evil' in args")
+            return
+        }
+        XCTAssertLessThan(dashIndex, evilIndex, "-- should appear before the malicious path")
     }
 
     func testRemotePathsPreserveBasenames() {
