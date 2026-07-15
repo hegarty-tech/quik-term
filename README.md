@@ -14,6 +14,13 @@ A fast quake-style slide-in terminal for macOS, built on
 - Fonts/themes come from your regular [Ghostty config](https://ghostty.org/docs/config).
 - `cmd+h` (or the menu bar's "QuikTerm Help") shows every shortcut and
   feature in an in-panel overlay.
+- **Remote paste over ssh** — pasting an image or dropping a file into a
+  pane whose foreground process is `ssh` copies it to the remote host
+  (scp, with QuikTerm-managed connection sharing) and types the *remote*
+  path, so remote CLIs like Claude Code can read it. Password prompts
+  appear as a native dialog; key/agent auth is silent. Tip: enabling
+  `ControlMaster auto` in `~/.ssh/config` lets QuikTerm reuse your own
+  session's connection, making even the first paste prompt-free.
 
 ## Build
 

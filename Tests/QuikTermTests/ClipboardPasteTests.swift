@@ -137,3 +137,44 @@ final class ClipboardPasteTests: XCTestCase {
         return image.tiffRepresentation!
     }
 }
+
+final class ClipboardPasteRemoteHelpersTests: XCTestCase {
+    func testLocalPathsPrefersFileURLThenImage() {
+        let items = [
+            ClipboardPaste.Item(fileURLPath: "/a/report.pdf", imagePath: nil, string: nil),
+            ClipboardPaste.Item(fileURLPath: nil, imagePath: "/tmp/p.png", string: nil),
+            ClipboardPaste.Item(fileURLPath: nil, imagePath: nil, string: "hello"),
+        ]
+        XCTAssertEqual(ClipboardPaste.localPaths(items), ["/a/report.pdf", "/tmp/p.png"])
+    }
+
+    func testSubstitutingReplacesInOrderAndSkipsText() {
+        let items = [
+            ClipboardPaste.Item(fileURLPath: "/a/report.pdf", imagePath: nil, string: nil),
+            ClipboardPaste.Item(fileURLPath: nil, imagePath: nil, string: "hello"),
+            ClipboardPaste.Item(fileURLPath: nil, imagePath: "/tmp/p.png", string: nil),
+        ]
+        let out = ClipboardPaste.substituting(
+            items, remotePaths: ["/tmp/qt/report.pdf", "/tmp/qt/p.png"])
+        XCTAssertEqual(ClipboardPaste.joined(out),
+                       "'/tmp/qt/report.pdf' hello '/tmp/qt/p.png'")
+    }
+
+    func testResolveMatchesPasteTextForImageFallback() {
+        // An image-only pasteboard: resolve() must contain exactly the
+        // materialized image item, and joined(resolve()) == pasteText().
+        let pb = NSPasteboard(name: NSPasteboard.Name("qt-test-resolve"))
+        pb.clearContents()
+        let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                   isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+            .representation(using: .png, properties: [:])!
+        pb.setData(png, forType: .png)
+
+        let items = ClipboardPaste.resolve(from: pb, writeImage: { _ in "/tmp/fake.png" })
+        XCTAssertEqual(ClipboardPaste.localPaths(items), ["/tmp/fake.png"])
+        XCTAssertEqual(ClipboardPaste.joined(items),
+                       ClipboardPaste.pasteText(from: pb, writeImage: { _ in "/tmp/fake.png" }))
+    }
+}
