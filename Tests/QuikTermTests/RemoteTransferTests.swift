@@ -63,3 +63,69 @@ final class RemoteTransferArgsTests: XCTestCase {
         XCTAssertTrue(content.contains("hidden answer"))
     }
 }
+
+final class RemoteTransferUploadTests: XCTestCase {
+    private let dest = SSHDestination(destination: "devbox", port: nil, login: nil)
+
+    /// Records each invocation and replies with scripted exit codes.
+    private final class FakeRunner {
+        var calls: [(tool: String, args: [String], env: [String: String])] = []
+        var codes: [Int32]
+        init(codes: [Int32]) { self.codes = codes }
+        func run(_ tool: String, _ args: [String], _ env: [String: String],
+                 _ done: @escaping (Int32) -> Void) {
+            calls.append((tool, args, env))
+            done(codes.removeFirst())
+        }
+    }
+
+    func testHappyPathBatch() {
+        let fake = FakeRunner(codes: [0, 0])  // mkdir ok, scp ok
+        var result: Result<[String], RemoteTransfer.Failure>?
+        RemoteTransfer.upload(localPaths: ["/a/x.png"], to: dest,
+                              runner: fake.run) { result = $0 }
+        XCTAssertEqual(fake.calls.count, 2)
+        XCTAssertEqual(fake.calls[0].tool, "/usr/bin/ssh")
+        XCTAssertTrue(fake.calls[0].args.contains("BatchMode=yes"))
+        XCTAssertTrue(fake.calls[0].env.isEmpty)
+        XCTAssertEqual(fake.calls[1].tool, "/usr/bin/scp")
+        guard case .success(let paths)? = result else {
+            return XCTFail("expected success, got \(String(describing: result))")
+        }
+        XCTAssertEqual(paths.count, 1)
+        XCTAssertTrue(paths[0].hasPrefix("/tmp/quikterm-"))
+        XCTAssertTrue(paths[0].hasSuffix("/x.png"))
+    }
+
+    func testBatchAuthFailureRetriesWithAskpass() {
+        let fake = FakeRunner(codes: [255, 0, 0])  // batch mkdir fails → retry
+        var result: Result<[String], RemoteTransfer.Failure>?
+        RemoteTransfer.upload(localPaths: ["/a/x.png"], to: dest,
+                              runner: fake.run) { result = $0 }
+        XCTAssertEqual(fake.calls.count, 3)
+        // Retry drops BatchMode and gains the askpass environment.
+        XCTAssertFalse(fake.calls[1].args.contains("BatchMode=yes"))
+        XCTAssertNotNil(fake.calls[1].env["SSH_ASKPASS"])
+        XCTAssertEqual(fake.calls[1].env["SSH_ASKPASS_REQUIRE"], "force")
+        guard case .success? = result else { return XCTFail("expected success") }
+    }
+
+    func testBothAttemptsFailingIsFailure() {
+        let fake = FakeRunner(codes: [255, 255])  // batch mkdir, askpass mkdir
+        var result: Result<[String], RemoteTransfer.Failure>?
+        RemoteTransfer.upload(localPaths: ["/a/x.png"], to: dest,
+                              runner: fake.run) { result = $0 }
+        guard case .failure? = result else { return XCTFail("expected failure") }
+    }
+
+    func testSCPFailureAfterRetryIsFailure() {
+        let fake = FakeRunner(codes: [0, 1])  // mkdir ok, scp fails (batch)…
+        // …then retry: mkdir ok, scp fails again.
+        fake.codes += [0, 1]
+        var result: Result<[String], RemoteTransfer.Failure>?
+        RemoteTransfer.upload(localPaths: ["/a/x.png"], to: dest,
+                              runner: fake.run) { result = $0 }
+        XCTAssertEqual(fake.calls.count, 4)
+        guard case .failure? = result else { return XCTFail("expected failure") }
+    }
+}

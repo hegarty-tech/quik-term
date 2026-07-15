@@ -86,4 +86,88 @@ enum RemoteTransfer {
             [.posixPermissions: 0o755], ofItemAtPath: url.path)
         return url.path
     }
+
+    /// Executes a tool with extra environment merged over the current one,
+    /// reporting the exit status. Injected so upload logic tests without
+    /// spawning processes.
+    typealias Runner = (_ tool: String, _ args: [String],
+                        _ extraEnv: [String: String],
+                        _ done: @escaping (Int32) -> Void) -> Void
+
+    /// Uploads `localPaths` into a fresh /tmp/quikterm-<uuid>/ on the
+    /// remote and completes with the corresponding remote paths. First
+    /// attempt is BatchMode (never blocks on auth); on failure it retries
+    /// once with the askpass dialog. Any second failure completes
+    /// .failure — the caller falls back to pasting local paths.
+    public static func upload(
+        localPaths: [String], to dest: SSHDestination,
+        runner: @escaping Runner = run,
+        completion: @escaping (Result<[String], Failure>) -> Void
+    ) {
+        let remoteDir = "/tmp/quikterm-" + UUID().uuidString
+        let control: String
+        let askpass: String
+        do {
+            control = try ensureControlDir()
+            askpass = try ensureAskpass()
+        } catch {
+            completion(.failure(Failure(message: "setup failed: \(error)")))
+            return
+        }
+
+        func attempt(batch: Bool, orRetry retry: Bool) {
+            // SSH_ASKPASS_REQUIRE=force (OpenSSH ≥ 8.4) makes ssh use the
+            // dialog even though it has no tty of its own.
+            let env = batch ? [:] : ["SSH_ASKPASS": askpass,
+                                     "SSH_ASKPASS_REQUIRE": "force",
+                                     "DISPLAY": ":0"]
+            func fail(_ stage: String, _ code: Int32) {
+                if retry {
+                    attempt(batch: false, orRetry: false)
+                } else {
+                    completion(.failure(Failure(
+                        message: "\(stage) exited \(code)")))
+                }
+            }
+            runner("/usr/bin/ssh",
+                   sshArgs(dest: dest, controlPath: control, batch: batch,
+                           remoteCommand: ["mkdir", "-p", remoteDir]),
+                   env) { code in
+                guard code == 0 else { return fail("ssh mkdir", code) }
+                runner("/usr/bin/scp",
+                       scpArgs(dest: dest, controlPath: control, batch: batch,
+                               localPaths: localPaths, remoteDir: remoteDir),
+                       env) { code in
+                    guard code == 0 else { return fail("scp", code) }
+                    completion(.success(remotePaths(
+                        localPaths: localPaths, remoteDir: remoteDir)))
+                }
+            }
+        }
+        attempt(batch: true, orRetry: true)
+    }
+
+    /// The real runner: silent subprocess, exit status delivered on main.
+    static func run(_ tool: String, _ args: [String],
+                    _ extraEnv: [String: String],
+                    _ done: @escaping (Int32) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: tool)
+            p.arguments = args
+            p.environment = ProcessInfo.processInfo.environment
+                .merging(extraEnv) { _, new in new }
+            p.standardInput = FileHandle.nullDevice
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            do {
+                try p.run()
+                p.waitUntilExit()
+                let status = p.terminationStatus
+                DispatchQueue.main.async { done(status) }
+            } catch {
+                DispatchQueue.main.async { done(-1) }
+            }
+        }
+    }
 }
