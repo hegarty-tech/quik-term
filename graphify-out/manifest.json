@@ -18010,8 +18010,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/RemoteTransfer.swift": {
-    "mtime": 1784079727.088169,
-    "ast_hash": "0a69aa8fb61ef44614bdad49d72a8ab1",
+    "mtime": 1784080957.138821,
+    "ast_hash": "467bd8973f814ef0f1f405c08e98ed82",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/SSHDestination.swift": {
@@ -18025,8 +18025,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTransferTests.swift": {
-    "mtime": 1784079454.1583254,
-    "ast_hash": "cedf8d3ab2b81f9fd444c9472882c60d",
+    "mtime": 1784080929.486705,
+    "ast_hash": "430c81e774f2c808f89b847daaf49f63",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SSHDestinationTests.swift": {
