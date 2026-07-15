@@ -55,3 +55,46 @@ final class SSHDestinationTests: XCTestCase {
         XCTAssertNil(SSHDestination.parse(argv: ["ssh", "ssh://bill@devbox:22"]))
     }
 }
+
+final class SSHDetectTests: XCTestCase {
+    /// Fake process table: pid → (ppid, comm), pid → argv.
+    private func detect(start: pid_t,
+                        tree: [pid_t: (pid_t, String)],
+                        argvs: [pid_t: [String]]) -> SSHDestination? {
+        SSHDestination.detect(startingAt: start,
+                              info: { tree[$0] },
+                              argv: { argvs[$0] })
+    }
+
+    func testForegroundIsSSH() {
+        let d = detect(start: 300,
+                       tree: [300: (200, "ssh"), 200: (1, "zsh")],
+                       argvs: [300: ["ssh", "devbox"]])
+        XCTAssertEqual(d?.destination, "devbox")
+    }
+
+    func testSSHIsAncestorOfForeground() {
+        // e.g. ssh spawned a local ProxyCommand child that is foreground.
+        let d = detect(start: 400,
+                       tree: [400: (300, "nc"), 300: (200, "ssh"), 200: (1, "zsh")],
+                       argvs: [300: ["ssh", "-p", "2222", "devbox"]])
+        XCTAssertEqual(d?.port, "2222")
+    }
+
+    func testStopsAtShell() {
+        // An idle shell (or anything non-ssh above it) is not a session.
+        XCTAssertNil(detect(start: 200,
+                            tree: [200: (1, "zsh")],
+                            argvs: [:]))
+    }
+
+    func testNonSSHForegroundIsNil() {
+        XCTAssertNil(detect(start: 300,
+                            tree: [300: (200, "vim"), 200: (1, "zsh")],
+                            argvs: [300: ["vim", "notes.md"]]))
+    }
+
+    func testUnknownPidIsNil() {
+        XCTAssertNil(detect(start: 999, tree: [:], argvs: [:]))
+    }
+}

@@ -51,3 +51,29 @@ struct SSHDestination: Equatable {
         return nil
     }
 }
+
+extension SSHDestination {
+    /// Walks up the process tree from `pid` looking for an ssh client,
+    /// stopping at the pane's shell — the same bounded walk as
+    /// `AIProcess.aiCLI`. When the pane is inside an ssh session, the
+    /// *local* foreground process is ssh itself (the remote program is
+    /// invisible to the local process table).
+    static func detect(
+        startingAt pid: pid_t,
+        info: (pid_t) -> (ppid: pid_t, comm: String)? = {
+            AIProcess.info(of: $0).map { ($0.ppid, $0.comm) }
+        },
+        argv: (pid_t) -> [String]? = ForegroundCommand.argv(of:)
+    ) -> SSHDestination? {
+        var current = pid
+        for _ in 0..<6 {
+            guard current > 1, let info = info(current) else { return nil }
+            if info.comm == "ssh" {
+                return parse(argv: argv(current) ?? [])
+            }
+            if ForegroundCommand.shells.contains(info.comm) { return nil }
+            current = info.ppid
+        }
+        return nil
+    }
+}
