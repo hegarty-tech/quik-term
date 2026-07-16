@@ -23,6 +23,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var aiMonitor: AIActivityMonitor?
     var notificationPoster = NotificationPoster()
     var aiTimer: Timer?
+    var sessionSaveTimer: Timer?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -124,6 +125,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         hotkeyManager.onHotkey = { [weak self] in self?.togglePanel() }
         applyConfig()
+        startSessionSaveHeartbeat()
 
         panelController.onThicknessChanged = { [weak self] _, _ in self?.persistSession() }
 
@@ -248,8 +250,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     /// `captureCommands` records each pane's foreground process for
-    /// relaunch; only done for the final save at quit (it costs a sysctl
-    /// per pane).
+    /// relaunch (it costs a sysctl per pane). Enabled for every persisted
+    /// save so a crash — which never reaches `applicationWillTerminate` —
+    /// can still restore what was running.
     func snapshotSession(captureCommands: Bool = false) -> SessionState {
         var state = SessionState.default
         state.tabs = tabManager.tabs.map { tab in
@@ -275,7 +278,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     func persistSession() {
-        sessionStore.scheduleSave(snapshotSession())
+        sessionStore.scheduleSave(snapshotSession(captureCommands: true))
+    }
+
+    /// Foreground commands change without any QuikTerm session event —
+    /// launching `claude` in a shell fires nothing. A periodic heartbeat
+    /// keeps the persisted snapshot current so a crash loses at most a few
+    /// seconds of running-command state.
+    func startSessionSaveHeartbeat() {
+        sessionSaveTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.sessionStore.saveNow(self.snapshotSession(captureCommands: true))
+        }
+        timer.tolerance = 2
+        sessionSaveTimer = timer
     }
 
     func refreshTabBar() {

@@ -2,7 +2,57 @@ import AppKit
 import GhosttyKit
 
 public enum QuikTermMain {
+    static let crashLogURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/QuikTerm/crash.log")
+
+    /// Records the last uncaught ObjC exception to disk before the process
+    /// aborts. Purely diagnostic — it cannot stop the abort — but it turns
+    /// an otherwise-silent disappearance (e.g. AppKit/ViewBridge status-item
+    /// asserts, which skip crash-report generation and the quit dialog) into
+    /// something we can read after the fact. The handler is @convention(c)
+    /// and cannot capture state, so it derives the log path itself.
+    static func installExceptionLogger() {
+        NSSetUncaughtExceptionHandler { exception in
+            let entry = QuikTermMain.crashLogEntry(
+                name: exception.name.rawValue,
+                reason: exception.reason,
+                symbols: exception.callStackSymbols,
+                date: Date())
+            QuikTermMain.appendCrashLog(entry, to: QuikTermMain.crashLogURL)
+        }
+    }
+
+    /// One human-readable crash record. Pure so it can be tested directly.
+    static func crashLogEntry(
+        name: String, reason: String?, symbols: [String], date: Date
+    ) -> String {
+        """
+        ---
+        \(ISO8601DateFormatter().string(from: date))
+        \(name): \(reason ?? "(no reason)")
+        \(symbols.joined(separator: "\n"))
+
+        """
+    }
+
+    /// Appends `entry` to `url`, creating the file (and its directory) if
+    /// absent, so successive crashes accumulate rather than overwrite.
+    static func appendCrashLog(_ entry: String, to url: URL) {
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let data = entry.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
     public static func run() {
+        installExceptionLogger()
+
         // Must be the first libghostty call in the process.
         if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
             let alert = NSAlert()

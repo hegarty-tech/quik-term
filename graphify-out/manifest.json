@@ -5,13 +5,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1783979004.3274803,
-    "ast_hash": "983bf57c8159cb4f5cf10fc45f13d220",
+    "mtime": 1784212365.0663295,
+    "ast_hash": "a9f39ea46073733e2528f4c4191eb2e8",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
-    "mtime": 1783817106.038576,
-    "ast_hash": "1f5deeab85261ce7015bd5d70be42743",
+    "mtime": 1784212463.7017772,
+    "ast_hash": "e797e4f6d454bf4fe5d52f119c5a5896",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Config/HotkeySpec.swift": {
@@ -25,12 +25,12 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
-    "mtime": 1784080097.8645587,
+    "mtime": 1784125078.5212877,
     "ast_hash": "fb3fd74171345f1ea911e4073b93b4e0",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttySurfaceView.swift": {
-    "mtime": 1784080089.8114936,
+    "mtime": 1784125078.5214782,
     "ast_hash": "1e824a6697393c01bcbebcfd7fb7f7d8",
     "semantic_hash": ""
   },
@@ -9610,7 +9610,7 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1784080125.9054837,
+    "mtime": 1784125078.5209353,
     "ast_hash": "86cb37f6b1cf7fd192faa680aacb246d",
     "semantic_hash": ""
   },
@@ -17995,42 +17995,42 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/ClipboardPaste.swift": {
-    "mtime": 1784078784.4857433,
+    "mtime": 1784125078.5211208,
     "ast_hash": "546a132e82b2b6554b440a3b8dced6f6",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/ClipboardPasteTests.swift": {
-    "mtime": 1784078766.6441376,
+    "mtime": 1784125078.522116,
     "ast_hash": "dcedca4ac7fe1aedff3042f33f1c51f7",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/RemotePaste.swift": {
-    "mtime": 1784079845.1659331,
+    "mtime": 1784125078.5216668,
     "ast_hash": "494a46bddfb30a3e52c8f0c303843c3a",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/RemoteTransfer.swift": {
-    "mtime": 1784080957.138821,
+    "mtime": 1784125078.521818,
     "ast_hash": "467bd8973f814ef0f1f405c08e98ed82",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/SSHDestination.swift": {
-    "mtime": 1784078571.2970068,
+    "mtime": 1784125078.5219367,
     "ast_hash": "ca1e89205c48abde70a0d29810142700",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemotePasteTests.swift": {
-    "mtime": 1784079832.236495,
+    "mtime": 1784125078.5222237,
     "ast_hash": "0b93e7d5163745c2581754c21e14b97a",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTransferTests.swift": {
-    "mtime": 1784080929.486705,
+    "mtime": 1784125078.522343,
     "ast_hash": "430c81e774f2c808f89b847daaf49f63",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SSHDestinationTests.swift": {
-    "mtime": 1784078553.2486322,
+    "mtime": 1784125078.5224512,
     "ast_hash": "872cc96e323ff825f48230668c04ed37",
     "semantic_hash": ""
   },
@@ -18042,6 +18042,11 @@
   "docs/superpowers/specs/2026-07-14-ssh-remote-paste-design.md": {
     "mtime": 1784077414.2308648,
     "ast_hash": "88585ed9d4267aadf698b035b946920f",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/CrashLogTests.swift": {
+    "mtime": 1784212439.5346582,
+    "ast_hash": "817a0d0ceb979e199dbd45b2e2dd238c",
     "semantic_hash": ""
   }
 }
