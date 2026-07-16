@@ -98,13 +98,14 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// Ghostty's `QuickTerminalController.makeWindowKey`.
     private func grabFocus(retries: Int = 10) {
         guard isShown else { return }
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        // Activate so QuikTerm becomes the OS frontmost application, not just
+        // a key window. This only takes effect because the panel is an
+        // activating panel (see SlidePanel): a nonactivating panel would let
+        // us be key while some other app stayed frontmost, so external
+        // "paste into the frontmost app" tools (Raycast dictation, clipboard
+        // managers) would paste into that other app instead of our panel.
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        // makeKeyAndOrderFront makes a nonactivating panel *key* (so it gets
-        // keyboard input) but, while the accessory app is inactive, does NOT
-        // raise it above other apps' windows — the panel stayed behind even
-        // though typing worked. orderFrontRegardless raises it regardless of
-        // app-active state, bringing it to the forefront.
         panel.orderFrontRegardless()
         if let responder = preferredFirstResponder {
             panel.makeFirstResponder(responder)
