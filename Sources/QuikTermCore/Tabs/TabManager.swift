@@ -46,7 +46,9 @@ public final class Tab {
     public func layoutSnapshot(
         cwdFor: (NSView) -> String?,
         commandFor: (NSView) -> String? = { _ in nil },
-        zoomFor: (NSView) -> Int = { _ in 0 }
+        zoomFor: (NSView) -> Int = { _ in 0 },
+        titleFor: (NSView) -> String? = { _ in nil },
+        colorFor: (NSView) -> String? = { _ in nil }
     ) -> PaneLayoutSession {
         func walk(_ node: NSView) -> PaneLayoutSession {
             if let split = node as? PaneSplitView, split.arrangedSubviews.count == 2 {
@@ -59,10 +61,13 @@ public final class Tab {
             let zoom = zoomFor(node)
             return .leaf(cwd: cwdFor(node) ?? NSHomeDirectory(),
                          command: commandFor(node),
-                         zoom: zoom == 0 ? nil : zoom)
+                         zoom: zoom == 0 ? nil : zoom,
+                         title: titleFor(node),
+                         color: colorFor(node))
         }
         guard let root = view.subviews.first else {
-            return .leaf(cwd: lastCwd ?? NSHomeDirectory(), command: nil, zoom: nil)
+            return .leaf(cwd: lastCwd ?? NSHomeDirectory(), command: nil,
+                         zoom: nil, title: nil, color: nil)
         }
         return walk(root)
     }
@@ -127,12 +132,17 @@ public final class Tab {
     func updateFocusDimming() {
         for pane in panes {
             let focused = appearsFocused && (panes.count == 1 || pane === activePane)
-            let dim = pane.subviews.compactMap { $0 as? PaneDimOverlay }.first
-                ?? PaneDimOverlay.install(on: pane)
+            let host = pane.paneSurface ?? pane
+            let dim = host.subviews.compactMap { $0 as? PaneDimOverlay }.first
+                ?? PaneDimOverlay.install(on: host)
             dim.isHidden = focused
-            let ring = pane.subviews.compactMap { $0 as? PaneFocusRing }.first
-                ?? PaneFocusRing.install(on: pane)
+            let ring = host.subviews.compactMap { $0 as? PaneFocusRing }.first
+                ?? PaneFocusRing.install(on: host)
             ring.isHidden = !(focused && panes.count > 1)
+            if let container = pane as? PaneContainer {
+                container.showsTitleBar = panes.count > 1
+                container.setActive(focused)
+            }
         }
     }
 
@@ -312,7 +322,7 @@ public final class TabManager {
         factory: (String?) -> NSView, panes: inout [NSView]
     ) -> NSView {
         switch layout {
-        case .leaf(let cwd, _, _):
+        case .leaf(let cwd, _, _, _, _):
             let pane = factory(cwd)
             pane.frame = NSRect(origin: .zero, size: size)
             panes.append(pane)
@@ -356,7 +366,8 @@ public final class TabManager {
     public func closePane(_ pane: NSView) {
         guard let tab = tab(for: pane),
               let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-        if tab.closePane(pane) {
+        let container = tab.panes.first { $0 === pane || $0.paneSurface === pane } ?? pane
+        if tab.closePane(container) {
             onChange?()
         } else {
             closeTab(at: index)
@@ -424,6 +435,6 @@ public final class TabManager {
     }
 
     public func tab(for pane: NSView) -> Tab? {
-        tabs.first { $0.panes.contains { $0 === pane } }
+        tabs.first { $0.panes.contains { $0 === pane || $0.paneSurface === pane } }
     }
 }

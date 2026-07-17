@@ -34,10 +34,13 @@ final class SessionStoreTests: XCTestCase {
     func testSplitLayoutRoundTrips() {
         let layout = PaneLayoutSession.split(
             sideBySide: true, ratio: 0.3,
-            first: .leaf(cwd: "/tmp", command: "vim notes.txt", zoom: 2),
+            first: .leaf(cwd: "/tmp", command: "vim notes.txt", zoom: 2,
+                        title: nil, color: nil),
             second: .split(sideBySide: false, ratio: 0.5,
-                           first: .leaf(cwd: "/usr", command: nil, zoom: -1),
-                           second: .leaf(cwd: "/", command: nil, zoom: nil)))
+                           first: .leaf(cwd: "/usr", command: nil, zoom: -1,
+                                       title: nil, color: nil),
+                           second: .leaf(cwd: "/", command: nil, zoom: nil,
+                                        title: nil, color: nil)))
         var state = SessionState.default
         state.tabs = [TabSession(cwd: "/tmp", layout: layout)]
         let store = SessionStore(url: tempURL())
@@ -90,5 +93,49 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(SessionStore.validatedCwd("/tmp"), "/tmp")
         XCTAssertEqual(SessionStore.validatedCwd("/nope/nope"), NSHomeDirectory())
         XCTAssertEqual(SessionStore.validatedCwd(nil), NSHomeDirectory())
+    }
+
+    func testLeafTitleAndColorRoundTrip() {
+        let layout = PaneLayoutSession.split(
+            sideBySide: true, ratio: 0.5,
+            first: .leaf(cwd: "/tmp", command: nil, zoom: nil,
+                         title: "Logs", color: "blue"),
+            second: .leaf(cwd: "/usr", command: nil, zoom: nil,
+                          title: nil, color: nil))
+        var state = SessionState.default
+        state.tabs = [TabSession(cwd: "/tmp", layout: layout)]
+        let store = SessionStore(url: tempURL())
+        store.saveNow(state)
+        XCTAssertEqual(store.load(), state)
+        XCTAssertEqual(layout.leafTitles, ["Logs", nil])
+        XCTAssertEqual(layout.leafColors, ["blue", nil])
+    }
+
+    func testLoadOldLeafWithoutTitleColorFields() throws {
+        let url = tempURL()
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A pre-feature session file: leaf has only cwd/command/zoom.
+        let old = """
+        {"tabs":[{"cwd":"/tmp","layout":{"leaf":{"cwd":"/tmp","command":null,"zoom":null}}}],
+         "activeTabIndex":0,"horizontalThickness":450,"verticalThickness":650}
+        """
+        try old.write(to: url, atomically: true, encoding: .utf8)
+        let state = SessionStore(url: url).load()
+        XCTAssertEqual(state.tabs.first?.layout?.leafTitles, [nil])
+        XCTAssertEqual(state.tabs.first?.layout?.leafColors, [nil])
+    }
+
+    func testHasTitleAndHasColor() {
+        let plain = PaneLayoutSession.leaf(cwd: "/tmp", command: nil, zoom: nil,
+                                           title: nil, color: nil)
+        XCTAssertFalse(plain.hasTitle); XCTAssertFalse(plain.hasColor)
+        let titled = PaneLayoutSession.leaf(cwd: "/tmp", command: nil, zoom: nil,
+                                            title: "X", color: nil)
+        XCTAssertTrue(titled.hasTitle); XCTAssertFalse(titled.hasColor)
+        let split = PaneLayoutSession.split(sideBySide: true, ratio: 0.5,
+            first: plain,
+            second: .leaf(cwd: "/x", command: nil, zoom: nil, title: nil, color: "blue"))
+        XCTAssertFalse(split.hasTitle); XCTAssertTrue(split.hasColor)
     }
 }

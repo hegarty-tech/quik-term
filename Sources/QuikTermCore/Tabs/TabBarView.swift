@@ -376,40 +376,16 @@ private final class TabItemView: NSView {
     }
 
     private func showColorMenu(with event: NSEvent) {
-        NSMenu.popUpContextMenu(colorMenu(), with: event, for: self)
+        NSMenu.popUpContextMenu(TabColorMenu.menu(current: color) { [weak self] picked in
+            guard let self else { return }
+            self.onColor?(self.index, picked)
+        }, with: event, for: self)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { colorMenu() }
-
-    private func colorMenu() -> NSMenu {
-        let menu = NSMenu()
-        for c in TabColor.allCases {
-            let item = NSMenuItem(title: c.rawValue.capitalized,
-                                  action: #selector(colorPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.image = Self.swatch(c.nsColor)
-            item.representedObject = c.rawValue
-            item.state = c == color ? .on : .off
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        let none = NSMenuItem(title: "No Color",
-                              action: #selector(colorPicked(_:)), keyEquivalent: "")
-        none.target = self
-        none.state = color == nil ? .on : .off
-        menu.addItem(none)
-        return menu
-    }
-
-    @objc private func colorPicked(_ sender: NSMenuItem) {
-        onColor?(index, (sender.representedObject as? String).flatMap(TabColor.init(rawValue:)))
-    }
-
-    private static func swatch(_ color: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-            return true
+    override func menu(for event: NSEvent) -> NSMenu? {
+        TabColorMenu.menu(current: color) { [weak self] picked in
+            guard let self else { return }
+            self.onColor?(self.index, picked)
         }
     }
 }

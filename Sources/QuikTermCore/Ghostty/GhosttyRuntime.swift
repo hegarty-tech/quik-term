@@ -141,6 +141,7 @@ public final class GhosttyRuntime {
             let pwd = String(cString: cPwd)
             DispatchQueue.main.async {
                 view.currentPwd = pwd
+                view.onPwdChanged?()
                 // First pwd report means the shell is at a prompt — safe to
                 // replay a restored foreground command.
                 view.flushPendingCommand()
