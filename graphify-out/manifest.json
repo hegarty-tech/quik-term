@@ -65,8 +65,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Session/SessionStore.swift": {
-    "mtime": 1783955666.6933124,
-    "ast_hash": "cc8df07a6663eb1fd0880c0b76d0a710",
+    "mtime": 1784313277.3011043,
+    "ast_hash": "cb52a8d655ff9eb98640f8024a9bae55",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabBarPlacement.swift": {
@@ -75,13 +75,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabBarView.swift": {
-    "mtime": 1783954024.9826548,
-    "ast_hash": "ceaa90224ac0b49d58be008320312d9d",
+    "mtime": 1784312892.3158689,
+    "ast_hash": "6623b27bb2c77693bb33a07c1865ba89",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabManager.swift": {
-    "mtime": 1783955663.103985,
-    "ast_hash": "28b985fb27c65f3932c4db2a81c58e4b",
+    "mtime": 1784313288.9617314,
+    "ast_hash": "43b71d7846e281a68cfe5070ca4e2401",
     "semantic_hash": ""
   },
   "Sources/QuikTermMain/main.swift": {
@@ -105,8 +105,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
-    "mtime": 1783831209.580092,
-    "ast_hash": "4612c555dec1eea7dcfbce416174db78",
+    "mtime": 1784313302.8798532,
+    "ast_hash": "156a001cfabb6a3884b5ea8dd2b2b3d5",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SmokeTests.swift": {
@@ -115,8 +115,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/TabManagerTests.swift": {
-    "mtime": 1783834069.524396,
-    "ast_hash": "bfa01c42f167f08cfd533a5427fd53fb",
+    "mtime": 1784313327.8877835,
+    "ast_hash": "d8de07e9c4568dcf130953b163d9177c",
     "semantic_hash": ""
   },
   "scripts/build-ghosttykit.sh": {
@@ -17665,8 +17665,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SavedTabTests.swift": {
-    "mtime": 1783977198.041856,
-    "ast_hash": "3ff3ae19c5c554cbd25b0e9b0ef247a1",
+    "mtime": 1784313318.6237476,
+    "ast_hash": "0e7c5a276e8d2ff62fd527ac4daff3f1",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppOpener.swift": {
@@ -18047,6 +18047,36 @@
   "Tests/QuikTermTests/CrashLogTests.swift": {
     "mtime": 1784296672.5960274,
     "ast_hash": "817a0d0ceb979e199dbd45b2e2dd238c",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Tabs/PaneTitle.swift": {
+    "mtime": 1784312651.8678668,
+    "ast_hash": "9e39607b022048429a9e3c6271e4212a",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Tabs/TabColorMenu.swift": {
+    "mtime": 1784312883.3807468,
+    "ast_hash": "e4bdb9aa6e47e1854a49877885ad36a5",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/PaneTitleTests.swift": {
+    "mtime": 1784312633.6555386,
+    "ast_hash": "91447300309e91e38f51b0da24f5f53d",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/TabColorMenuTests.swift": {
+    "mtime": 1784312868.8817804,
+    "ast_hash": "50a3595657086f1473ed2d6580c13d4c",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-07-17-pane-title-strip.md": {
+    "mtime": 1784312524.184445,
+    "ast_hash": "e649170993046e117da4631aaf2f53b4",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/specs/2026-07-17-pane-title-strip-design.md": {
+    "mtime": 1784311985.0441356,
+    "ast_hash": "29e20fb02018eafbfa3f3b2bfbf5e129",
     "semantic_hash": ""
   }
 }

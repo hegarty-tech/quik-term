@@ -1,16 +1,16 @@
 # Graph Report - quik-term  (2026-07-17)
 
 ## Corpus Check
-- 2035 files · ~11,189,077 words
+- 2041 files · ~11,195,553 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 83648 nodes · 98790 edges · 2531 communities (1705 shown, 826 thin omitted)
-- Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 452 edges (avg confidence: 0.8)
+- 83709 nodes · 98868 edges · 2544 communities (1710 shown, 834 thin omitted)
+- Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 459 edges (avg confidence: 0.8)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `50f8778a`
+- Built from commit: `ddaf030b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -452,7 +452,6 @@
 - [[_COMMUNITY_Community 438|Community 438]]
 - [[_COMMUNITY_Community 439|Community 439]]
 - [[_COMMUNITY_Community 440|Community 440]]
-- [[_COMMUNITY_Community 441|Community 441]]
 - [[_COMMUNITY_Community 442|Community 442]]
 - [[_COMMUNITY_Community 443|Community 443]]
 - [[_COMMUNITY_Community 444|Community 444]]
@@ -554,6 +553,7 @@
 - [[_COMMUNITY_Community 542|Community 542]]
 - [[_COMMUNITY_Community 543|Community 543]]
 - [[_COMMUNITY_Community 544|Community 544]]
+- [[_COMMUNITY_Community 545|Community 545]]
 - [[_COMMUNITY_Community 546|Community 546]]
 - [[_COMMUNITY_Community 547|Community 547]]
 - [[_COMMUNITY_Community 548|Community 548]]
@@ -671,7 +671,6 @@
 - [[_COMMUNITY_Community 662|Community 662]]
 - [[_COMMUNITY_Community 663|Community 663]]
 - [[_COMMUNITY_Community 664|Community 664]]
-- [[_COMMUNITY_Community 665|Community 665]]
 - [[_COMMUNITY_Community 666|Community 666]]
 - [[_COMMUNITY_Community 667|Community 667]]
 - [[_COMMUNITY_Community 668|Community 668]]
@@ -825,7 +824,6 @@
 - [[_COMMUNITY_Community 819|Community 819]]
 - [[_COMMUNITY_Community 820|Community 820]]
 - [[_COMMUNITY_Community 822|Community 822]]
-- [[_COMMUNITY_Community 823|Community 823]]
 - [[_COMMUNITY_Community 824|Community 824]]
 - [[_COMMUNITY_Community 825|Community 825]]
 - [[_COMMUNITY_Community 826|Community 826]]
@@ -950,6 +948,7 @@
 - [[_COMMUNITY_Community 949|Community 949]]
 - [[_COMMUNITY_Community 950|Community 950]]
 - [[_COMMUNITY_Community 951|Community 951]]
+- [[_COMMUNITY_Community 952|Community 952]]
 - [[_COMMUNITY_Community 953|Community 953]]
 - [[_COMMUNITY_Community 954|Community 954]]
 - [[_COMMUNITY_Community 955|Community 955]]
@@ -1089,6 +1088,7 @@
 - [[_COMMUNITY_Community 1094|Community 1094]]
 - [[_COMMUNITY_Community 1095|Community 1095]]
 - [[_COMMUNITY_Community 1096|Community 1096]]
+- [[_COMMUNITY_Community 1097|Community 1097]]
 - [[_COMMUNITY_Community 1098|Community 1098]]
 - [[_COMMUNITY_Community 1099|Community 1099]]
 - [[_COMMUNITY_Community 1100|Community 1100]]
@@ -1342,7 +1342,6 @@
 - [[_COMMUNITY_Community 1361|Community 1361]]
 - [[_COMMUNITY_Community 1362|Community 1362]]
 - [[_COMMUNITY_Community 1363|Community 1363]]
-- [[_COMMUNITY_Community 1364|Community 1364]]
 - [[_COMMUNITY_Community 1365|Community 1365]]
 - [[_COMMUNITY_Community 1366|Community 1366]]
 - [[_COMMUNITY_Community 1367|Community 1367]]
@@ -1484,7 +1483,6 @@
 - [[_COMMUNITY_Community 1511|Community 1511]]
 - [[_COMMUNITY_Community 1512|Community 1512]]
 - [[_COMMUNITY_Community 1513|Community 1513]]
-- [[_COMMUNITY_Community 1514|Community 1514]]
 - [[_COMMUNITY_Community 1515|Community 1515]]
 - [[_COMMUNITY_Community 1516|Community 1516]]
 - [[_COMMUNITY_Community 1517|Community 1517]]
@@ -1983,7 +1981,6 @@
 - [[_COMMUNITY_Community 2510|Community 2510]]
 - [[_COMMUNITY_Community 2512|Community 2512]]
 - [[_COMMUNITY_Community 2513|Community 2513]]
-- [[_COMMUNITY_Community 2514|Community 2514]]
 - [[_COMMUNITY_Community 2515|Community 2515]]
 - [[_COMMUNITY_Community 2516|Community 2516]]
 - [[_COMMUNITY_Community 2517|Community 2517]]
@@ -1995,10 +1992,23 @@
 - [[_COMMUNITY_Community 2523|Community 2523]]
 - [[_COMMUNITY_Community 2524|Community 2524]]
 - [[_COMMUNITY_Community 2525|Community 2525]]
+- [[_COMMUNITY_Community 2526|Community 2526]]
 - [[_COMMUNITY_Community 2527|Community 2527]]
+- [[_COMMUNITY_Community 2528|Community 2528]]
+- [[_COMMUNITY_Community 2529|Community 2529]]
+- [[_COMMUNITY_Community 2530|Community 2530]]
+- [[_COMMUNITY_Community 2531|Community 2531]]
+- [[_COMMUNITY_Community 2532|Community 2532]]
+- [[_COMMUNITY_Community 2533|Community 2533]]
 - [[_COMMUNITY_Community 2534|Community 2534]]
+- [[_COMMUNITY_Community 2535|Community 2535]]
+- [[_COMMUNITY_Community 2536|Community 2536]]
+- [[_COMMUNITY_Community 2537|Community 2537]]
 - [[_COMMUNITY_Community 2538|Community 2538]]
+- [[_COMMUNITY_Community 2539|Community 2539]]
 - [[_COMMUNITY_Community 2540|Community 2540]]
+- [[_COMMUNITY_Community 2541|Community 2541]]
+- [[_COMMUNITY_Community 2542|Community 2542]]
 - [[_COMMUNITY_Community 2549|Community 2549]]
 
 ## God Nodes (most connected - your core abstractions)
@@ -2016,19 +2026,19 @@
 ## Surprising Connections (you probably didn't know these)
 - `FlippedEffectView` --inherits--> `NSVisualEffectView`  [EXTRACTED]
   Sources/QuikTermCore/Commands/CommandPaletteView.swift → vendor/ghostty/macos/Sources/Features/About/AboutView.swift
-- `GhosttyRuntimeDelegate` --inherits--> `AnyObject`  [EXTRACTED]
-  Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift → vendor/ghostty/macos/Sources/Helpers/ExpiringUndoManager.swift
 - `write()` --calls--> `NSBitmapImageRep`  [INFERRED]
   scripts/appicon/main.swift → Tests/QuikTermTests/AppIconTests.swift
 - `out1()` --calls--> `ConcatUpperLower()`  [INFERRED]
   vendor/ghostty/.zig-cache/o/45039aab331e8db7b8d2900b06745fe5/hwy/ops/x86_128-inl.h → vendor/ghostty/.zig-cache/o/45039aab331e8db7b8d2900b06745fe5/hwy/ops/arm_sve-inl.h
 - `IntDivUsingFloatDiv()` --calls--> `TF`  [INFERRED]
   vendor/ghostty/.zig-cache/o/45039aab331e8db7b8d2900b06745fe5/hwy/ops/generic_ops-inl.h → vendor/ghostty/.zig-cache/o/45039aab331e8db7b8d2900b06745fe5/hwy/ops/x86_128-inl.h
+- `GhosttyRuntimeDelegate` --inherits--> `AnyObject`  [EXTRACTED]
+  Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift → vendor/ghostty/macos/Sources/Helpers/ExpiringUndoManager.swift
 
 ## Import Cycles
 - None detected.
 
-## Communities (2531 total, 826 thin omitted)
+## Communities (2544 total, 834 thin omitted)
 
 ### Community 0 - "Community 0"
 Cohesion: 0.00
@@ -2208,7 +2218,7 @@ Nodes (16): struct_spvc_buffer_range, struct_spvc_combined_image_sampler, struct
 
 ### Community 44 - "Community 44"
 Cohesion: 0.01
-Nodes (175): Key, a, altLeft, altRight, arrowDown, arrowLeft, arrowRight, arrowUp (+167 more)
+Nodes (176): Key, a, altLeft, altRight, arrowDown, arrowLeft, arrowRight, arrowUp (+168 more)
 
 ### Community 45 - "Community 45"
 Cohesion: 0.29
@@ -2216,23 +2226,19 @@ Nodes (6): MatchKind, Property, Result, Slant, Spacing, Weight
 
 ### Community 46 - "Community 46"
 Cohesion: 0.01
-Nodes (127): google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), strings(), crash() (+119 more)
+Nodes (134): google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), strings(), crash() (+126 more)
 
 ### Community 48 - "Community 48"
 Cohesion: 0.01
-Nodes (92): google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), new(), google_breakpad(), StabsReader(), google_breakpad() (+84 more)
-
-### Community 49 - "Community 49"
-Cohesion: 0.03
-Nodes (4): Clipboard, computeFraction(), Surface, translateMouseButton()
+Nodes (108): Algo, google_breakpad(), google_breakpad(), google_breakpad(), google_breakpad(), new(), google_breakpad(), StabsReader() (+100 more)
 
 ### Community 50 - "Community 50"
 Cohesion: 0.05
-Nodes (115): D2, AESInvMixColumns(), AESLastRound(), AESLastRoundInv(), AESRound(), AESRoundInv(), AllFalse(), AllTrue() (+107 more)
+Nodes (118): D2, AESInvMixColumns(), AESLastRound(), AESLastRoundInv(), AESRound(), AESRoundInv(), AllFalse(), AllTrue() (+110 more)
 
 ### Community 51 - "Community 51"
 Cohesion: 0.06
-Nodes (21): DispatchSourceSignal, AppDelegate, QuickTerminalState, ToggleVisibilityState, Any, BaseTerminalController, Bool, DerivedConfig (+13 more)
+Nodes (22): DispatchSourceSignal, AppDelegate, NSApplicationDelegate, QuickTerminalState, ToggleVisibilityState, Any, BaseTerminalController, Bool (+14 more)
 
 ### Community 52 - "Community 52"
 Cohesion: 0.02
@@ -2244,19 +2250,19 @@ Nodes (12): __mbstate_t, struct___darwin_pthread_handler_rec, struct_lconv, stru
 
 ### Community 54 - "Community 54"
 Cohesion: 0.04
-Nodes (48): simdutf_warn_unused, string_view, base64_options, last_chunk_handling_options, result, count_code_points(), trim_partial_utf8(), arm_validate_utf32le_with_errors() (+40 more)
+Nodes (54): char_type, full_result, _mm512_loadu_si512, simdutf_warn_unused, string_view, base64_options, last_chunk_handling_options, result (+46 more)
 
 ### Community 55 - "Community 55"
 Cohesion: 0.07
-Nodes (79): activateInspector(), catchAllIsIgnore(), childExited(), childExitedAbnormally(), clipboardWrite(), close(), closingAction(), colorSchemeCallback() (+71 more)
+Nodes (81): activateInspector(), catchAllIsIgnore(), childExited(), childExitedAbnormally(), clipboardWrite(), close(), closingAction(), colorSchemeCallback() (+73 more)
 
 ### Community 56 - "Community 56"
 Cohesion: 0.05
-Nodes (98): else, k157, max_lanes_to_store, MulComplex(), MulComplexConj(), detail(), AbsDiff(), AddSub() (+90 more)
+Nodes (100): else, k157, max_lanes_to_store, detail(), detail(), AbsDiff(), AddSub(), AESInvMixColumns() (+92 more)
 
 ### Community 58 - "Community 58"
-Cohesion: 0.04
-Nodes (84): encoding_type, __m512i, _mm512_loadu_si512, __mmask64, OUTPUT, SIMDUTF_DLLIMPORTEXPORT, Tdst, tuple (+76 more)
+Cohesion: 0.08
+Nodes (29): FT_Int32, FT_UInt32, FT_MSB_i386(), FT_MulFix_arm(), FT_MulFix_i386(), FT_MulFix_x86_64(), cplusplus_typeof(), OUTPUT (+21 more)
 
 ### Community 59 - "Community 59"
 Cohesion: 0.05
@@ -2271,8 +2277,8 @@ Cohesion: 0.06
 Nodes (85): resample_row_1(), stbi__clamp(), stbi__compute_y_16(), stbi__convert_16_to_8(), stbi__convert_8_to_16(), stbi_convert_iphone_png_to_rgb(), stbi_convert_iphone_png_to_rgb_thread(), stbi_convert_wchar_to_utf8() (+77 more)
 
 ### Community 62 - "Community 62"
-Cohesion: 0.03
-Nodes (56): Child, int8x16_t, __m128i, __mmask32, uint16x8_t, uint32x4_t, uint64x2_t, uint8x16_t (+48 more)
+Cohesion: 0.04
+Nodes (46): Child, int8x16_t, __m128i, uint16x8_t, uint32x4_t, uint64x2_t, uint8x16_t, vector_type (+38 more)
 
 ### Community 63 - "Community 63"
 Cohesion: 0.02
@@ -2284,11 +2290,11 @@ Nodes (12): __mbstate_t, struct___darwin_pthread_handler_rec, struct_lconv, stru
 
 ### Community 65 - "Community 65"
 Cohesion: 0.06
-Nodes (79): Indices256, Abs(), AddSub(), AllFalse(), AllTrue(), And(), AndNot(), AVX2ShrI16Vec256() (+71 more)
+Nodes (78): Indices256, Abs(), AddSub(), AllFalse(), AllTrue(), And(), AndNot(), AVX2ShrI16Vec256() (+70 more)
 
 ### Community 66 - "Community 66"
-Cohesion: 0.08
-Nodes (27): Component, Direction, Node, Slot, Node, leaf, split, Path (+19 more)
+Cohesion: 0.07
+Nodes (36): sequence, Component, Direction, Node, Slot, NewDirection, down, left (+28 more)
 
 ### Community 67 - "Community 67"
 Cohesion: 0.04
@@ -2307,8 +2313,8 @@ Cohesion: 0.05
 Nodes (10): ImFontAtlasRectId_GetGeneration(), ImFontAtlasRectId_GetIndex(), ImFontAtlasRectId_Make(), ImGui(), IMGUI_STB_NAMESPACE(), ImLinearRemapClamp(), ImSaturate(), ImStb() (+2 more)
 
 ### Community 71 - "Community 71"
-Cohesion: 0.05
-Nodes (72): hwy(), Num0BitsAboveMS1Bit_Nonzero64(), Num0BitsBelowLS1Bit_Nonzero64(), Indices128, CompressBits(), LoadMaskBits(), Not(), Reverse() (+64 more)
+Cohesion: 0.07
+Nodes (62): Num0BitsAboveMS1Bit_Nonzero64(), Num0BitsBelowLS1Bit_Nonzero64(), Indices128, Reverse(), TableLookupBytes(), AESInvMixColumns(), AESLastRound(), AESLastRoundInv() (+54 more)
 
 ### Community 72 - "Community 72"
 Cohesion: 0.05
@@ -2320,7 +2326,7 @@ Nodes (68): appendGrapheme(), assertIntegrity(), blankCell(), CharsetArray, Char
 
 ### Community 74 - "Community 74"
 Cohesion: 0.04
-Nodes (80): Alignment, Angle, ButtonStyle, Configuration, Corner, ColorizedGhosttyIconView, DismissAction, EnvironmentKey (+72 more)
+Nodes (62): Alignment, ButtonStyle, Configuration, Corner, EnvironmentKey, Float32, FocusedValueKey, ghostty_surface_config_s (+54 more)
 
 ### Community 75 - "Community 75"
 Cohesion: 0.06
@@ -2328,23 +2334,23 @@ Nodes (72): Num0BitsAboveMS1Bit_Nonzero32(), Num0BitsBelowLS1Bit_Nonzero32(), MF
 
 ### Community 76 - "Community 76"
 Cohesion: 0.03
-Nodes (34): ClearBit(), GetSpan(), GetSpanPtrBegin(), GetSpanPtrEnd(), ImBitArrayClearAllBits(), ImBitArrayClearBit(), ImBitArrayGetStorageSizeInBytes(), ImBitArraySetBit() (+26 more)
+Nodes (39): ClearBit(), GetCurrentTabBar(), GetSpan(), GetSpanPtrBegin(), GetSpanPtrEnd(), ImBitArrayClearAllBits(), ImBitArrayClearBit(), ImBitArrayGetStorageSizeInBytes() (+31 more)
 
 ### Community 77 - "Community 77"
-Cohesion: 0.06
-Nodes (65): Destination, _mm256_loadu_si256, _mm_loadu_si128, pair, ScalarConvert, VectorizedConvert, Source, utf8_length_from_latin1() (+57 more)
+Cohesion: 0.05
+Nodes (89): Destination, encoding_type, _mm256_loadu_si256, pair, ScalarConvert, SIMDUTF_DLLIMPORTEXPORT, VectorizedConvert, Source (+81 more)
 
 ### Community 78 - "Community 78"
-Cohesion: 0.08
-Nodes (20): AppDelegate, NSApplicationDelegate, NSStatusItem, PaletteAction, PanelContentView, PanelController, SessionState, AIActivityMonitor (+12 more)
+Cohesion: 0.07
+Nodes (22): AppDelegate, NSStatusItem, PaletteAction, PanelContentView, PanelController, SessionState, AIActivityMonitor, Any (+14 more)
 
 ### Community 79 - "Community 79"
 Cohesion: 0.05
 Nodes (39): NonDraggableHostingView, NSWindow, TabColorIndicatorView, Any, Bool, CGFloat, DerivedConfig, Double (+31 more)
 
 ### Community 80 - "Community 80"
-Cohesion: 0.05
-Nodes (23): CachedValue, SurfaceView, Action, Any, AnyCancellable, CGPoint, CGSize, DerivedConfig (+15 more)
+Cohesion: 0.06
+Nodes (20): CachedValue, SurfaceView, Action, Any, AnyCancellable, CGPoint, DerivedConfig, Encoder (+12 more)
 
 ### Community 81 - "Community 81"
 Cohesion: 0.11
@@ -2352,7 +2358,7 @@ Nodes (17): FileBrowserOutlineView, FileBrowserView, FileNode, NSOutlineView, NS
 
 ### Community 82 - "Community 82"
 Cohesion: 0.05
-Nodes (61): float16_t, AESInvMixColumns(), AESLastRound(), AESLastRoundInv(), AESRound(), AESRoundInv(), CeilInt(), CLMulLower() (+53 more)
+Nodes (67): DF, Compute(), hwy(), float16_t, AESInvMixColumns(), AESLastRound(), AESLastRoundInv(), AESRound() (+59 more)
 
 ### Community 83 - "Community 83"
 Cohesion: 0.06
@@ -2371,12 +2377,12 @@ Cohesion: 0.04
 Nodes (29): ComputeDerivativeMode, addBlendEquation(), addBlockStorageOverride(), addProcess(), addProcessArgument(), addProcesses(), addSemanticName(), getBlockStorageOverride() (+21 more)
 
 ### Community 87 - "Community 87"
-Cohesion: 0.06
-Nodes (20): MTKView, MTLCommandQueue, NSTextInputClient, InspectorView, Any, Bool, CGRect, ghostty_input_action_e (+12 more)
+Cohesion: 0.05
+Nodes (27): InspectorView, MTKView, MTLCommandQueue, Ghostty, InspectableSurface, InspectorView, InspectorViewRepresentable, Any (+19 more)
 
 ### Community 88 - "Community 88"
-Cohesion: 0.10
-Nodes (47): AccessChain, Decoration, Dim, ImageFormat, accessChainPush(), accessChainPushComponent(), getAccessChain(), getConstantScalar() (+39 more)
+Cohesion: 0.09
+Nodes (55): Decoration, Dim, ImageFormat, Op, getConstantScalar(), getImageType(), getImageTypeFormat(), getNumColumns() (+47 more)
 
 ### Community 89 - "Community 89"
 Cohesion: 0.03
@@ -2420,23 +2426,23 @@ Nodes (55): vaba_s16(), vaba_u16(), vabal_high_s16(), vabal_high_u16(), vabal_s1
 
 ### Community 99 - "Community 99"
 Cohesion: 0.05
-Nodes (53): atomic_ptr, active_implementation_instance(), available_implementation_pointers(), begin(), builtin_implementation(), end(), get_arm64_singleton(), get_fallback_singleton() (+45 more)
+Nodes (54): atomic_ptr, initializer_list, active_implementation_instance(), available_implementation_pointers(), begin(), builtin_implementation(), end(), get_arm64_singleton() (+46 more)
 
 ### Community 101 - "Community 101"
 Cohesion: 0.07
 Nodes (25): ColorizedGhosttyIcon, AppIcon, blueprint, chalkboard, custom, customStyle, glass, holographic (+17 more)
 
 ### Community 102 - "Community 102"
-Cohesion: 0.07
-Nodes (17): load, simdutf_make_int8x16_t, splat, check_multibyte_lengths(), check_special_cases(), is_incomplete(), must_be_2_3_continuation(), simd8 (+9 more)
+Cohesion: 0.04
+Nodes (32): friend, load, simdutf_always_inline, simdutf_make_int8x16_t, splat, U, Pointer, bit_andnot() (+24 more)
 
 ### Community 103 - "Community 103"
 Cohesion: 0.11
 Nodes (54): stbi__at_eof(), stbi__bmp_info(), stbi__bmp_parse_header(), stbi__bmp_set_mask_defaults(), stbi__bmp_test(), stbi__bmp_test_raw(), stbi__check_png_header(), stbi__get16be() (+46 more)
 
 ### Community 104 - "Community 104"
-Cohesion: 0.05
-Nodes (23): CDeviceAttributes, ClipboardContent, ClipboardWrite, Effects, free(), get(), get_multi(), getTyped() (+15 more)
+Cohesion: 0.09
+Nodes (19): CDeviceAttributes, ClipboardContent, ClipboardWrite, get(), get_multi(), getTyped(), mode_get(), mode_set() (+11 more)
 
 ### Community 105 - "Community 105"
 Cohesion: 0.06
@@ -2451,8 +2457,8 @@ Cohesion: 0.07
 Nodes (8): ConfigTests, MenuShortcutManagerTests, TemporaryConfig, Ghostty, String, Bool, String, URL
 
 ### Community 108 - "Community 108"
-Cohesion: 0.04
-Nodes (22): Class, config, Private, properties, setGtkEnv(), fieldByKey(), get(), getValue() (+14 more)
+Cohesion: 0.05
+Nodes (24): MouseEventWrapper, fieldByKey(), get(), getValue(), FileFormatter, KeyEvent, ScrollMods, Entry (+16 more)
 
 ### Community 109 - "Community 109"
 Cohesion: 0.07
@@ -2471,8 +2477,8 @@ Cohesion: 0.06
 Nodes (35): arg, From, BF16FromF64(), bfloat16_t(), BitCastScalar(), bits(), CeilLog2(), ConvertScalarTo() (+27 more)
 
 ### Community 115 - "Community 115"
-Cohesion: 0.10
-Nodes (15): NSAccessibility, NSMenuItemValidation, NSServicesMenuRequestor, Ghostty.SurfaceView, Int, NSAttributedString, NSDraggingInfo, NSDragOperation (+7 more)
+Cohesion: 0.08
+Nodes (18): NSAccessibility, NSMenuItemValidation, NSServicesMenuRequestor, NSTextInputClient, Ghostty.SurfaceView, Bool, ghostty_input_action_e, NSAttributedString (+10 more)
 
 ### Community 117 - "Community 117"
 Cohesion: 0.05
@@ -2483,28 +2489,28 @@ Cohesion: 0.05
 Nodes (44): AUTH_TYPE_FIX_(), CFConvertFloat32HostToSwapped(), CFConvertFloat32SwappedToHost(), CFConvertFloatHostToSwapped(), CFConvertFloatSwappedToHost(), CFSwapInt32(), CFSwapInt32BigToHost(), CFSwapInt32HostToBig() (+36 more)
 
 ### Community 119 - "Community 119"
-Cohesion: 0.08
-Nodes (34): FocusTerminalIntent, InputTextIntent, KeyEventIntent, KeyEventMods, command, control, option, shift (+26 more)
+Cohesion: 0.06
+Nodes (39): CloseTerminalIntent, FocusTerminalIntent, InputTextIntent, KeyEventIntent, KeyEventMods, command, control, option (+31 more)
 
 ### Community 120 - "Community 120"
-Cohesion: 0.10
-Nodes (40): DERIVED, DF, Compute(), hwy(), IN0_T, IN1_T, IN_T, detail() (+32 more)
+Cohesion: 0.15
+Nodes (30): DERIVED, IN0_T, IN1_T, IN_T, OUT_T, decltype(), Func(), Load() (+22 more)
 
 ### Community 121 - "Community 121"
 Cohesion: 0.10
 Nodes (23): ImClamp(), ImDot(), ImFloor(), ImGuiViewport(), ImGuiWindow(), ImInvLength(), ImLengthSqr(), ImLerp() (+15 more)
 
 ### Community 122 - "Community 122"
-Cohesion: 0.08
-Nodes (27): CommandPaletteView, FlippedContentView, FlippedEffectView, PaletteAction, PaletteEntry, action, command, openTab (+19 more)
+Cohesion: 0.07
+Nodes (33): CommandPaletteView, FlippedContentView, FlippedEffectView, Mode, edit, list, params, saveTab (+25 more)
 
 ### Community 123 - "Community 123"
 Cohesion: 0.08
 Nodes (20): ArgsFormatter, Config, deinit(), execCommand(), flatpakExit(), focusGained(), getProcessInfo(), init() (+12 more)
 
 ### Community 124 - "Community 124"
-Cohesion: 0.15
-Nodes (33): vector_i8, vector_u16, vector_u32, vector_u8, L, validate(), validate_with_errors(), as_vector_u16() (+25 more)
+Cohesion: 0.12
+Nodes (38): _mm_loadu_si128, vector_i8, vector_u16, vector_u32, vector_u8, L, validate(), validate_with_errors() (+30 more)
 
 ### Community 125 - "Community 125"
 Cohesion: 0.05
@@ -2540,11 +2546,11 @@ Nodes (11): intToError(), Encoding, Face, LoadFlags, RenderMode, SfntTag, Target
 
 ### Community 134 - "Community 134"
 Cohesion: 0.06
-Nodes (23): GhosttySurfaceView, Any, Bool, ClipboardPaste, ghostty_input_action_e, ghostty_surface_t, GhosttyRuntime, Int (+15 more)
+Nodes (25): GhosttySurfaceView, Bool, ClipboardPaste, ghostty_input_action_e, ghostty_input_mods_e, ghostty_input_mouse_button_e, ghostty_input_mouse_state_e, ghostty_input_scroll_mods_t (+17 more)
 
 ### Community 135 - "Community 135"
 Cohesion: 0.09
-Nodes (25): NSObject, NSWindowRestoration, TerminalRestorable, TerminalRestorableState, TerminalRestoreError, delegateInvalid, identifierUnknown, stateDecodeFailed (+17 more)
+Nodes (24): NSWindowRestoration, TerminalRestorable, TerminalRestorableState, TerminalRestoreError, delegateInvalid, identifierUnknown, stateDecodeFailed, windowDidNotLoad (+16 more)
 
 ### Community 136 - "Community 136"
 Cohesion: 0.06
@@ -2583,8 +2589,8 @@ Cohesion: 0.05
 Nodes (38): CFConvertDoubleHostToSwapped(), CFConvertDoubleSwappedToHost(), CFConvertFloat64HostToSwapped(), CFConvertFloat64SwappedToHost(), CFSwapInt64(), CFSwapInt64BigToHost(), CFSwapInt64HostToBig(), __DARWIN_OSSwapConstInt64() (+30 more)
 
 ### Community 145 - "Community 145"
-Cohesion: 0.09
-Nodes (32): constexpr_write_ptr(), convert(), convert_safe_constexpr(), convert_with_errors(), count_code_points(), detail(), extra_len(), internal() (+24 more)
+Cohesion: 0.13
+Nodes (24): convert(), convert_safe_constexpr(), convert_with_errors(), count_code_points(), detail(), extra_len(), internal(), latin1_to_utf16() (+16 more)
 
 ### Community 146 - "Community 146"
 Cohesion: 0.07
@@ -2599,8 +2605,8 @@ Cohesion: 0.09
 Nodes (30): DropDelegate, DropInfo, DropProposal, DropState, GeometryProxy, Drop, DropState, dropping (+22 more)
 
 ### Community 149 - "Community 149"
-Cohesion: 0.08
-Nodes (26): ghostty_build_mode_e, AllocatedString, AutoUpdateChannel, stable, tip, ClipboardContent, Ghostty, Ghostty.Notification (+18 more)
+Cohesion: 0.07
+Nodes (31): ghostty_build_mode_e, AllocatedString, AutoUpdateChannel, stable, tip, ClipboardContent, ClipboardRequest, osc_52_read (+23 more)
 
 ### Community 150 - "Community 150"
 Cohesion: 0.07
@@ -2611,8 +2617,8 @@ Cohesion: 0.07
 Nodes (13): C, Dynamic, DynamicPalette, DynamicRGB, generate256Color(), LAB, Name, paletteCval() (+5 more)
 
 ### Community 152 - "Community 152"
-Cohesion: 0.09
-Nodes (32): base64_options, chartype, explicit, InputPtr, last_chunk_handling_options, namespace, OutputPtr, requires (+24 more)
+Cohesion: 0.13
+Nodes (24): InputPtr, namespace, OutputPtr, requires, result, simdutf_really_inline, count_code_points(), trim_partial_utf8() (+16 more)
 
 ### Community 153 - "Community 153"
 Cohesion: 0.10
@@ -2631,8 +2637,8 @@ Cohesion: 0.08
 Nodes (15): SPUDownloadData, SPUStandardUserDriver, SPUUserDriver, SPUUserUpdateState, UpdateDriver, Bool, Bundle, Double (+7 more)
 
 ### Community 157 - "Community 157"
-Cohesion: 0.11
-Nodes (26): AppEnum, Ghostty, Ghostty.Input, Ghostty.Input.Action, Ghostty.Input.Key, Ghostty.Input.Momentum, Ghostty.Input.MouseButton, Ghostty.Input.MouseState (+18 more)
+Cohesion: 0.10
+Nodes (29): AppEnum, ghostty_binding_flags_e, BindingFlags, Ghostty, Ghostty.Input, Ghostty.Input.Action, Ghostty.Input.Key, Ghostty.Input.Momentum (+21 more)
 
 ### Community 158 - "Community 158"
 Cohesion: 0.13
@@ -2668,15 +2674,15 @@ Nodes (15): ClipboardConfirmationView, DerivedConfig, TerminalSplitOperation, An
 
 ### Community 166 - "Community 166"
 Cohesion: 0.12
-Nodes (19): TabTitleEditorDelegate, TabUIState, NSTextFieldDelegate, TabTitleEditor, TabUIState, Any, Bool, DispatchWorkItem (+11 more)
+Nodes (18): TabTitleEditorDelegate, TabUIState, TabTitleEditor, TabUIState, Any, Bool, DispatchWorkItem, Notification (+10 more)
 
 ### Community 167 - "Community 167"
 Cohesion: 0.14
 Nodes (34): load_jpeg_image(), stbi__addsizes_valid(), stbi__bitcount(), stbi__blinn_8x8(), stbi__bmp_load(), stbi__compute_y(), stbi__convert_format(), stbi__convert_format16() (+26 more)
 
 ### Community 169 - "Community 169"
-Cohesion: 0.07
-Nodes (25): VisualEffectBackground, NSDraggingContext, NSDraggingSession, NSDraggingSource, NSViewRepresentable, PreferenceKey, DraggingSurfaceKey, Ghostty (+17 more)
+Cohesion: 0.09
+Nodes (21): NSDraggingContext, NSDraggingSession, NSDraggingSource, NSViewRepresentable, PreferenceKey, DraggingSurfaceKey, Ghostty, Notification.Name (+13 more)
 
 ### Community 170 - "Community 170"
 Cohesion: 0.15
@@ -2688,7 +2694,7 @@ Nodes (31): equal(), stbtt__add_point(), stbtt__compute_crossings_x(), stbtt__cu
 
 ### Community 172 - "Community 172"
 Cohesion: 0.09
-Nodes (21): BackgroundBlur, disabled, macosGlassClear, macosGlassRegular, radius, ResizeOverlayPosition, bottom_center, bottom_left (+13 more)
+Nodes (20): glslang(), getAsCompiler(), getInfoSink(), getObjectCode(), getUniformBindings(), linkable(), setExcludedAttributes(), TLinker() (+12 more)
 
 ### Community 173 - "Community 173"
 Cohesion: 0.11
@@ -2696,7 +2702,7 @@ Nodes (24): AttributeHash, ClassDef, expr, attr_key(), coalesce_codepoints_to_ra
 
 ### Community 174 - "Community 174"
 Cohesion: 0.03
-Nodes (54): base32, friend, simdutf_always_inline, U, Pointer, Self, simdutf_really_inline, T (+46 more)
+Nodes (65): base32, Tdst, vbool4_t, simdutf_really_inline, T, utf16_length_from_utf8(), vuint32m4_t, align_down() (+57 more)
 
 ### Community 175 - "Community 175"
 Cohesion: 0.13
@@ -2783,16 +2789,16 @@ Cohesion: 0.07
 Nodes (30): _mm256_mask_and_epi32(), _mm256_mask_and_epi64(), _mm256_mask_andnot_epi32(), _mm256_mask_andnot_epi64(), _mm256_mask_gf2p8mul_epi8(), _mm256_mask_or_epi32(), _mm256_mask_or_epi64(), _mm256_mask_popcnt_epi16() (+22 more)
 
 ### Community 196 - "Community 196"
-Cohesion: 0.11
-Nodes (12): SavedTab, SavedTabStore, SavedTabIntegrationTests, SavedTabStoreTests, TabCustomNameTests, PaneLayoutSession, String, URL (+4 more)
+Cohesion: 0.10
+Nodes (13): SavedTab, SavedTabStore, Identifiable, SavedTabIntegrationTests, SavedTabStoreTests, TabCustomNameTests, PaneLayoutSession, String (+5 more)
 
 ### Community 197 - "Community 197"
 Cohesion: 0.09
 Nodes (25): BackportVisibility, Backport, BackportKeyPressResult, handled, ignored, BackportNSGlassStyle, clear, regular (+17 more)
 
 ### Community 198 - "Community 198"
-Cohesion: 0.09
-Nodes (22): ExpiringTarget, ExpiringUndoManager, DebugBuildWarningView, TerminalView, TerminalViewDelegate, TerminalViewModel, UpdateOverlay, UndoManager (+14 more)
+Cohesion: 0.16
+Nodes (11): ExpiringTarget, ExpiringUndoManager, UndoManager, Any, Bool, Duration, Hasher, Set (+3 more)
 
 ### Community 199 - "Community 199"
 Cohesion: 0.10
@@ -2840,11 +2846,11 @@ Nodes (15): action, action_key, Class, Command, CommandData, CommandPalette, con
 
 ### Community 210 - "Community 210"
 Cohesion: 0.07
-Nodes (19): Class, Private, properties, signals, virtual_methods, Ghostty, Surface, App (+11 more)
+Nodes (19): Class, config, Private, properties, setGtkEnv(), Ghostty, Surface, App (+11 more)
 
 ### Community 211 - "Community 211"
 Cohesion: 0.09
-Nodes (20): glslang(), getAsCompiler(), getInfoSink(), getObjectCode(), getUniformBindings(), linkable(), setExcludedAttributes(), TLinker() (+12 more)
+Nodes (24): CUnsignedInt, BellFeatures, Ghostty, Ghostty.Config, MacDockDropBehavior, new_tab, new_window, MacHidden (+16 more)
 
 ### Community 212 - "Community 212"
 Cohesion: 0.07
@@ -2891,8 +2897,8 @@ Cohesion: 0.09
 Nodes (19): computeViewportPos(), Data, get(), getTyped(), image_get(), image_get_multi(), ImageData, imageGetTyped() (+11 more)
 
 ### Community 223 - "Community 223"
-Cohesion: 0.11
-Nodes (11): Ghostty, Inspector, ghostty_inspector_t, MTLCommandBuffer, MTLRenderPassDescriptor, Bool, Double, ghostty_input_scroll_mods_t (+3 more)
+Cohesion: 0.08
+Nodes (16): Ghostty, Inspector, ghostty_inspector_t, MTLCommandBuffer, MTLRenderPassDescriptor, Bool, Double, ghostty_input_action_e (+8 more)
 
 ### Community 224 - "Community 224"
 Cohesion: 0.07
@@ -2935,8 +2941,8 @@ Cohesion: 0.10
 Nodes (19): getLayoutSet(), glslang(), isImageType(), isSamplerType(), isSrvType(), isSsboType(), isTextureType(), isUavType() (+11 more)
 
 ### Community 235 - "Community 235"
-Cohesion: 0.11
-Nodes (13): CachedValue, DerivedConfig, Ghostty, Color, Decoder, Duration, ghostty_app_t, Never (+5 more)
+Cohesion: 0.08
+Nodes (16): CodingKeys, isUserSetTitle, pwd, title, uuid, DerivedConfig, Ghostty, CGSize (+8 more)
 
 ### Community 236 - "Community 236"
 Cohesion: 0.18
@@ -2955,8 +2961,8 @@ Cohesion: 0.16
 Nodes (12): MockView, DummyQuickTerminalRestorableState, DummyTerminalRestorableState, TerminalRestorableTests, TerminalRestorableState, Data, Decoder, Encoder (+4 more)
 
 ### Community 240 - "Community 240"
-Cohesion: 0.12
-Nodes (16): FileManager, SessionStoreTests, PaneLayoutSession, leaf, split, SessionState, SessionStore, TabSession (+8 more)
+Cohesion: 0.07
+Nodes (31): Codable, FileManager, SessionStoreTests, Leaf, PaneLayoutSession, leaf, split, SessionState (+23 more)
 
 ### Community 241 - "Community 241"
 Cohesion: 0.15
@@ -3035,12 +3041,12 @@ Cohesion: 0.11
 Nodes (24): vaba_u32(), vabal_high_u32(), vabal_u32(), vabd_u32(), vabdl_high_u32(), vabdl_u32(), vaddl_u32(), vaddw_u32() (+16 more)
 
 ### Community 260 - "Community 260"
-Cohesion: 0.06
-Nodes (37): ReleaseNotes, SPUUserUpdateChoice, SUUpdatePermissionResponse, Checking, Downloading, Error, Extracting, Installing (+29 more)
+Cohesion: 0.16
+Nodes (17): ReleaseNotes, SPUUserUpdateChoice, SUUpdatePermissionResponse, Checking, Downloading, Error, Extracting, Installing (+9 more)
 
 ### Community 261 - "Community 261"
 Cohesion: 0.09
-Nodes (9): Class, @"has-sequence", @"has-tables", KeyStateOverlay, Private, properties, sequence, tables (+1 more)
+Nodes (8): Class, @"has-sequence", @"has-tables", KeyStateOverlay, Private, properties, tables, @"valign-target"
 
 ### Community 262 - "Community 262"
 Cohesion: 0.09
@@ -3051,8 +3057,8 @@ Cohesion: 0.11
 Nodes (24): vaba_u32(), vabal_high_u32(), vabal_u32(), vabd_u32(), vabdl_high_u32(), vabdl_u32(), vaddl_u32(), vaddw_u32() (+16 more)
 
 ### Community 264 - "Community 264"
-Cohesion: 0.16
-Nodes (23): AllFalse(), AllTrue(), BitsFromMask(), BlendedStore(), CountTrue(), detail(), ExtractLane(), GetLane() (+15 more)
+Cohesion: 0.11
+Nodes (30): ZeroExtendVector(), AllFalse(), AllTrue(), BitsFromMask(), BlendedStore(), CountTrue(), decltype(), detail() (+22 more)
 
 ### Community 265 - "Community 265"
 Cohesion: 0.11
@@ -3079,8 +3085,8 @@ Cohesion: 0.09
 Nodes (4): MouseScrollMultiplier, Palette, Theme, WindowPadding
 
 ### Community 271 - "Community 271"
-Cohesion: 0.17
-Nodes (5): ImageStorage, Location, nextGeneration(), Placement, PlacementKey
+Cohesion: 0.18
+Nodes (13): QuickTerminalPosition, bottom, center, left, right, top, Bool, CGPoint (+5 more)
 
 ### Community 272 - "Community 272"
 Cohesion: 0.12
@@ -3107,8 +3113,8 @@ Cohesion: 0.11
 Nodes (17): int_type, spvutils(), getBits(), getNormalizedSignificand(), HexFloat(), incrementSignificand(), RejectParseDueToLeadingSign(), set_value() (+9 more)
 
 ### Community 279 - "Community 279"
-Cohesion: 0.13
-Nodes (6): Bool, ghostty_input_action_e, String, Task, UNNotification, UUID
+Cohesion: 0.15
+Nodes (6): CommandPaletteSavedTabTests, CommandPaletteView, NSEvent, Selector, String, UInt16
 
 ### Community 281 - "Community 281"
 Cohesion: 0.12
@@ -3199,8 +3205,8 @@ Cohesion: 0.18
 Nodes (11): NSApplication, NSNumber, BaseTerminalController, Bool, Ghostty, NSDictionary, NSScriptCommand, ScriptTab (+3 more)
 
 ### Community 304 - "Community 304"
-Cohesion: 0.06
-Nodes (39): CUnsignedInt, AutoUpdate, check, download, off, BellFeatures, Ghostty, Ghostty.Config (+31 more)
+Cohesion: 0.09
+Nodes (21): BackgroundBlur, disabled, macosGlassClear, macosGlassRegular, radius, ResizeOverlayPosition, bottom_center, bottom_left (+13 more)
 
 ### Community 306 - "Community 306"
 Cohesion: 0.14
@@ -3231,20 +3237,20 @@ Cohesion: 0.13
 Nodes (10): chooseDevice(), deinit(), drawFrameEnd(), drawFrameStart(), ImageTextureFormat, init(), initAtlasTexture(), initShaders() (+2 more)
 
 ### Community 314 - "Community 314"
-Cohesion: 0.06
-Nodes (20): Ghostty, ShellTests, SurfaceViewAppKitTests, AppDelegate, MockConfig, MockTerminalViewContainer, TerminalViewContainerTests, testing (+12 more)
+Cohesion: 0.07
+Nodes (16): Options, run(), Ghostty, ShellTests, AppDelegate, MockConfig, MockTerminalViewContainer, TerminalViewContainerTests (+8 more)
 
 ### Community 315 - "Community 315"
 Cohesion: 0.15
 Nodes (14): AppEntity, CommandEntity, CommandEntity.ID, CommandQuery, ID, EntityIdentifierConvertible, EntityQuery, RawRepresentable (+6 more)
 
 ### Community 316 - "Community 316"
-Cohesion: 0.07
-Nodes (35): add(), AddOptions, AnyFace, completeStyles(), deinit(), Entry, EntryOrAlias, getEntry() (+27 more)
+Cohesion: 0.11
+Nodes (22): add(), AddOptions, AnyFace, completeStyles(), deinit(), Entry, EntryOrAlias, getEntry() (+14 more)
 
 ### Community 317 - "Community 317"
 Cohesion: 0.10
-Nodes (13): CommandFilter, CommandParameter, CommandStore, CommandTemplate, PaletteCommand, Identifiable, CommandStoreTests, CommandTemplateTests (+5 more)
+Nodes (12): CommandFilter, CommandParameter, CommandStore, CommandTemplate, PaletteCommand, CommandStoreTests, CommandTemplateTests, Bool (+4 more)
 
 ### Community 318 - "Community 318"
 Cohesion: 0.16
@@ -3291,8 +3297,8 @@ Cohesion: 0.12
 Nodes (6): expectPaletteC(), expectRgb(), generatePalette(), palette_generate(), PaletteMask, X11Entry
 
 ### Community 329 - "Community 329"
-Cohesion: 0.07
-Nodes (29): CaseIterable, Action, press, release, `repeat`, Momentum, began, cancelled (+21 more)
+Cohesion: 0.06
+Nodes (33): CaseIterable, Action, press, release, `repeat`, Momentum, began, cancelled (+25 more)
 
 ### Community 330 - "Community 330"
 Cohesion: 0.11
@@ -3355,8 +3361,8 @@ Cohesion: 0.13
 Nodes (11): PanelController, Bool, CGFloat, Edge, Int, NSResponder, NSRunningApplication, NSScreen (+3 more)
 
 ### Community 346 - "Community 346"
-Cohesion: 0.18
-Nodes (10): GhosttyError, appFailed, configFailed, GhosttyRuntime, GhosttyRuntimeDelegate, Bool, ghostty_action_s, ghostty_app_t (+2 more)
+Cohesion: 0.17
+Nodes (11): GhosttyError, appFailed, configFailed, GhosttyRuntime, GhosttyRuntimeDelegate, Bool, ghostty_action_s, ghostty_app_t (+3 more)
 
 ### Community 347 - "Community 347"
 Cohesion: 0.14
@@ -3403,12 +3409,12 @@ Cohesion: 0.24
 Nodes (10): collection(), count(), deinit(), deref(), DerivedConfig, discover(), init(), Key (+2 more)
 
 ### Community 358 - "Community 358"
-Cohesion: 0.10
-Nodes (19): NSApplication, NSApplication.PresentationOptions.Element, Ghostty, Ghostty.MenuShortcutManager, MenuShortcutKey, MenuShortcutManager, ghostty_input_key_e, Hashable (+11 more)
+Cohesion: 0.20
+Nodes (12): Ghostty, Ghostty.MenuShortcutManager, MenuShortcutKey, MenuShortcutManager, MenuShortcutKey, Bool, KeyboardShortcut, NSEvent (+4 more)
 
 ### Community 359 - "Community 359"
-Cohesion: 0.12
-Nodes (22): axes, AlignedFreer(), AlignedNDArray(), begin(), cbegin(), cend(), data(), detail() (+14 more)
+Cohesion: 0.13
+Nodes (21): axes, AlignedFreer(), AlignedNDArray(), begin(), cbegin(), cend(), data(), detail() (+13 more)
 
 ### Community 360 - "Community 360"
 Cohesion: 0.13
@@ -3507,8 +3513,8 @@ Cohesion: 0.21
 Nodes (17): wuffs_base__empty_slice_u8(), wuffs_base__io_buffer__reader_slice(), wuffs_base__io_buffer__writer_slice(), wuffs_base__make_slice_u8(), wuffs_base__make_status(), wuffs_base__malloc_slice_u8(), wuffs_base__pixel_buffer__palette(), wuffs_base__pixel_buffer__palette_or_else() (+9 more)
 
 ### Community 384 - "Community 384"
-Cohesion: 0.14
-Nodes (8): FT_Int32, FT_UInt32, FT_MSB_i386(), FT_MulFix_arm(), FT_MulFix_i386(), FT_MulFix_x86_64(), cplusplus_typeof(), T
+Cohesion: 0.13
+Nodes (8): HelpView, Bool, CommandPaletteView, Int, NSApplication, NSEvent, NSView, PaneDirection
 
 ### Community 385 - "Community 385"
 Cohesion: 0.12
@@ -3523,8 +3529,8 @@ Cohesion: 0.12
 Nodes (14): check_fontforge_min_version(), check_version_with_git(), main(), make_sure_path_exists(), Replaces all keys with vals from replacement_dict in font_name., Verifies path passed to it exists., Verifies installed FontForge version meets minimum requirement., Upgraded the version to the current git tag version (starting with 'v') (+6 more)
 
 ### Community 389 - "Community 389"
-Cohesion: 0.11
-Nodes (22): NSEdgeInsets, Bool, CGFloat, Int, NSCoder, NSColor, NSEvent, NSImage (+14 more)
+Cohesion: 0.12
+Nodes (19): NSEdgeInsets, Bool, CGFloat, Int, NSCoder, NSEvent, NSLayoutConstraint, NSMenu (+11 more)
 
 ### Community 390 - "Community 390"
 Cohesion: 0.12
@@ -3543,8 +3549,8 @@ Cohesion: 0.12
 Nodes (12): Adjustment, AllocWindows, ContentTag, fieldMask(), Layout, Mask(), RGB, Row (+4 more)
 
 ### Community 394 - "Community 394"
-Cohesion: 0.12
-Nodes (16): AboutView, AboutView_Previews, PropertyRow, VersionConfig, none, other, stable, tip (+8 more)
+Cohesion: 0.15
+Nodes (14): AboutView, AboutView_Previews, PropertyRow, VersionConfig, none, other, stable, tip (+6 more)
 
 ### Community 395 - "Community 395"
 Cohesion: 0.12
@@ -3587,8 +3593,8 @@ Cohesion: 0.12
 Nodes (14): @"active-surface", Class, config, debug, @"headerbar-visible", Private, properties, @"quick-terminal" (+6 more)
 
 ### Community 406 - "Community 406"
-Cohesion: 0.15
-Nodes (6): CommandPaletteSavedTabTests, CommandPaletteView, NSEvent, Selector, String, UInt16
+Cohesion: 0.12
+Nodes (15): AboutViewModel, ObservableObject, TerminalViewModel, ReleaseNotes, commit, compareTip, tagged, UpdateViewModel (+7 more)
 
 ### Community 408 - "Community 408"
 Cohesion: 0.14
@@ -3687,8 +3693,8 @@ Cohesion: 0.13
 Nodes (15): vaddhn_high_u64(), vaddhn_u64(), vcombine_u32(), vmovn_high_u64(), vmovn_u64(), vqmovn_high_u64(), vqmovn_u64(), vqmovun_high_s64() (+7 more)
 
 ### Community 434 - "Community 434"
-Cohesion: 0.16
-Nodes (7): ghostty_input_mods_e, ghostty_input_mouse_button_e, ghostty_input_mouse_state_e, ghostty_input_scroll_mods_t, Int32, NSEvent, URL
+Cohesion: 0.18
+Nodes (5): Any, NSAttributedString, NSRange, NSRangePointer, NSRect
 
 ### Community 435 - "Community 435"
 Cohesion: 0.22
@@ -3711,12 +3717,8 @@ Cohesion: 0.25
 Nodes (8): appendContourPath(), Bitmap, Bounds, midpoint(), Placement, Point, rasterize(), transformPoint()
 
 ### Community 440 - "Community 440"
-Cohesion: 0.13
-Nodes (17): __i8x16, Mask128, AllTrue(), BytesAbove(), decltype(), detail(), hwy(), OnlyActive() (+9 more)
-
-### Community 441 - "Community 441"
-Cohesion: 0.22
-Nodes (12): Algo, AlgoName(), AllDist(), HWY_NAMESPACE(), IsPartialSort(), IsSelect(), IsVQ(), ReferenceAlgoFor() (+4 more)
+Cohesion: 0.10
+Nodes (20): hwy(), __i8x16, Mask128, Not(), AllTrue(), BytesAbove(), decltype(), detail() (+12 more)
 
 ### Community 442 - "Community 442"
 Cohesion: 0.26
@@ -3771,16 +3773,16 @@ Cohesion: 0.12
 Nodes (13): GhosttyIntentError, appUnavailable, permissionDenied, surfaceNotFound, CustomLocalizedStringResourceConvertible, Error, apiFailed, Ghostty (+5 more)
 
 ### Community 457 - "Community 457"
-Cohesion: 0.09
-Nodes (10): KeyEncoderWrapper, Option, setopt(), setoptTyped(), Codepoints, FieldInfo, jsonWriteAll(), StructInfo (+2 more)
+Cohesion: 0.24
+Nodes (6): Codepoints, FieldInfo, jsonWriteAll(), StructInfo, SurfacePosition, typeName()
 
 ### Community 458 - "Community 458"
 Cohesion: 0.15
 Nodes (4): create(), destroy(), Mode, Options
 
 ### Community 459 - "Community 459"
-Cohesion: 0.12
-Nodes (5): AIPaneState, AIActivityStateTests, AIConfigTests, AIProcessNameTests, Bool
+Cohesion: 0.11
+Nodes (6): AIPaneState, AIActivityStateTests, AIConfigTests, AIProcessNameTests, Bool, Int
 
 ### Community 460 - "Community 460"
 Cohesion: 0.20
@@ -3807,8 +3809,8 @@ Cohesion: 0.24
 Nodes (5): NSView, Bool, Image, NSImage, String
 
 ### Community 466 - "Community 466"
-Cohesion: 0.13
-Nodes (8): HelpView, Bool, FileBrowserView, Int, NSApplication, NSEvent, NSView, PaneDirection
+Cohesion: 0.12
+Nodes (6): KeyEncoderWrapper, Option, setopt(), setoptTyped(), BitmapInfo, ImageAlphaInfo
 
 ### Community 468 - "Community 468"
 Cohesion: 0.19
@@ -3890,10 +3892,6 @@ Nodes (9): InternalState, TerminalRestorableState, TerminalRestorableState.Inter
 Cohesion: 0.17
 Nodes (3): free(), ParserWrapper, setParams()
 
-### Community 489 - "Community 489"
-Cohesion: 0.17
-Nodes (14): ghostty_binding_flags_e, BindingFlags, KeyEvent, ScrollMods, Momentum, Action, Bool, ghostty_input_key_s (+6 more)
-
 ### Community 490 - "Community 490"
 Cohesion: 0.26
 Nodes (9): Budget, expectCodecProperties(), expectMutationSafety(), expectValidBlock(), fillPeriodic(), Generator, readExtension(), runSuite() (+1 more)
@@ -3923,16 +3921,16 @@ Cohesion: 0.17
 Nodes (11): ghostty_action_progress_report_state_e, Ghostty.Action.ProgressReport, ProgressReport, State, error, indeterminate, pause, remove (+3 more)
 
 ### Community 497 - "Community 497"
-Cohesion: 0.05
-Nodes (9): CommandFilterTests, CommandPaletteIntegrationTests, PaletteActionCoverageTests, CrashLogTests, ForegroundCommandTests, PanelGeometryTests, SmokeTests, URL (+1 more)
+Cohesion: 0.06
+Nodes (9): CommandFilterTests, CommandPaletteIntegrationTests, PaletteActionCoverageTests, CrashLogTests, HotkeySpecTests, SmokeTests, TabColorMenuTests, URL (+1 more)
 
 ### Community 498 - "Community 498"
 Cohesion: 0.15
 Nodes (12): About, Competitive Performance, Contributing and Developing, Crash Reports, Cross-platform `libghostty` for Embeddable Terminals, Documentation, Download, Ghostty-only Terminal Control Sequences (+4 more)
 
 ### Community 499 - "Community 499"
-Cohesion: 0.18
-Nodes (7): defaultSize(), MouseEncoderWrapper, new(), Option, setopt(), setoptTyped(), Size
+Cohesion: 0.11
+Nodes (17): 1. `PaneContainer` (new) — the pane wrapper, 2. `PaneTitleBar` (new) — the strip, 3. `paneDisplayTitle` (new) — pure title resolution, 4. `TabColorMenu` (new, small refactor) — shared color menu, 5. Focus, visibility, and dimming, 6. Live directory updates, 7. Persistence, Architecture (+9 more)
 
 ### Community 500 - "Community 500"
 Cohesion: 0.15
@@ -4023,8 +4021,8 @@ Cohesion: 0.17
 Nodes (11): AFL++ Fuzzer for Libghostty, Building, Corpus directories, Corpus Management, Corpus minimization (`afl-cmin`), Finding Crashes and Hangs, Fuzz Targets, Prerequisites (+3 more)
 
 ### Community 526 - "Community 526"
-Cohesion: 0.24
-Nodes (8): InspectorView, Ghostty, InspectableSurface, InspectorViewRepresentable, CGFloat, Context, SurfaceView, SwiftUI
+Cohesion: 0.14
+Nodes (9): CachedValue, Duration, Int, Never, NSPoint, T, Task, UUID (+1 more)
 
 ### Community 527 - "Community 527"
 Cohesion: 0.17
@@ -4050,10 +4048,6 @@ Nodes (10): Category, dladdr(), DlInfo, emitEvent(), emitWithName(), Id, init(),
 Cohesion: 0.20
 Nodes (8): Action, Click, ClickEvents, Command, Option, parse(), PromptKind, Redraw
 
-### Community 533 - "Community 533"
-Cohesion: 0.08
-Nodes (26): Codable, Component, left, right, Direction, down, horizontal, left (+18 more)
-
 ### Community 534 - "Community 534"
 Cohesion: 0.11
 Nodes (6): FocusView, TabManagerTests, Bool, NSView, String, TabManager
@@ -4067,8 +4061,8 @@ Cohesion: 0.26
 Nodes (10): detail(), HandleSpecialCases(), hwy(), SortSamples(), UnsortedSampleEqual(), D, namespace, T (+2 more)
 
 ### Community 539 - "Community 539"
-Cohesion: 0.18
-Nodes (10): NotificationPoster, Bool, String, UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter, UUID (+2 more)
+Cohesion: 0.11
+Nodes (16): NotificationPoster, CodableBridge, NSObject, NSSecureCoding, Bool, String, UNNotification, UNNotificationPresentationOptions (+8 more)
 
 ### Community 540 - "Community 540"
 Cohesion: 0.24
@@ -4089,6 +4083,10 @@ Nodes (11): 1. `SSHSession` (new, detection), 2. `RemoteTransfer` (new, transfer
 ### Community 544 - "Community 544"
 Cohesion: 0.21
 Nodes (4): intFromBase(), OffsetBuf, Struct, Widget
+
+### Community 545 - "Community 545"
+Cohesion: 0.18
+Nodes (7): defaultSize(), MouseEncoderWrapper, new(), Option, setopt(), setoptTyped(), Size
 
 ### Community 546 - "Community 546"
 Cohesion: 0.23
@@ -4147,8 +4145,8 @@ Cohesion: 0.16
 Nodes (11): ResponderChainInjector, TerminalCommandPaletteView, CommandOption, Bool, Context, Ghostty, NSResponder, NSView (+3 more)
 
 ### Community 561 - "Community 561"
-Cohesion: 0.06
-Nodes (25): AboutController, AboutViewModel, ClipboardConfirmationController, NSWindowController, NSWindowDelegate, ObservableObject, ConfigurationErrorsController, ConfigurationErrorsView (+17 more)
+Cohesion: 0.08
+Nodes (20): AboutController, ClipboardConfirmationController, NSWindowController, NSWindowDelegate, ConfigurationErrorsController, ConfigurationErrorsView, ConfigurationErrorsViewModel, Any (+12 more)
 
 ### Community 562 - "Community 562"
 Cohesion: 0.29
@@ -4187,8 +4185,8 @@ Cohesion: 0.36
 Nodes (10): ghostty.bash script, _add_spaces(), _compreply(), _dirs(), _files(), _fonts(), _ghostty(), _handle_actions() (+2 more)
 
 ### Community 574 - "Community 574"
-Cohesion: 0.06
-Nodes (30): AutoUpdate, AutoUpdateChannel, BackgroundBlur, BellFeatures, ConfigPath, Config, MacDockDropBehavior, MacHidden (+22 more)
+Cohesion: 0.07
+Nodes (32): AutoUpdate, AutoUpdateChannel, BackgroundBlur, BellFeatures, ConfigPath, Config, MacDockDropBehavior, MacHidden (+24 more)
 
 ### Community 575 - "Community 575"
 Cohesion: 0.18
@@ -4327,8 +4325,8 @@ Cohesion: 0.24
 Nodes (8): Image1, Image2, hwy(), Rect(), SameSize(), WrapRowMirror(), class, namespace
 
 ### Community 609 - "Community 609"
-Cohesion: 0.21
-Nodes (9): char_type, full_result, chartype, block64, b, chunks, compress_decode_base64(), copy_block() (+1 more)
+Cohesion: 0.11
+Nodes (26): __m512i, __mmask32, __mmask64, chartype, Self, utf32_to_utf16(), base64_decode(), base64_decode_block_safe() (+18 more)
 
 ### Community 610 - "Community 610"
 Cohesion: 0.20
@@ -4379,7 +4377,7 @@ Cohesion: 0.19
 Nodes (11): InternalState, QuickTerminalRestorableState, QuickTerminalRestorableState.InternalState, Ghostty, Int, InternalState, QuickTerminalController, QuickTerminalScreenStateCache (+3 more)
 
 ### Community 625 - "Community 625"
-Cohesion: 0.14
+Cohesion: 0.12
 Nodes (9): DerivedConfig, QuickTerminalState, initialized, pendingRestore, uninitialized, ToggleVisibilityState, NSWindow, QuickTerminalPosition (+1 more)
 
 ### Community 626 - "Community 626"
@@ -4435,24 +4433,24 @@ Cohesion: 0.28
 Nodes (5): create(), destroy(), Options, parseAll(), step()
 
 ### Community 639 - "Community 639"
-Cohesion: 0.22
-Nodes (4): AIActivityMonitorTests, AIActivityMonitor, Int, String
+Cohesion: 0.15
+Nodes (3): free(), new(), S
 
 ### Community 641 - "Community 641"
 Cohesion: 0.28
 Nodes (5): Color, ColorTag, ColorValue, default_style(), Style
 
 ### Community 642 - "Community 642"
-Cohesion: 0.29
-Nodes (4): ShortcutTests, AppDelegate, NSEvent, UInt16
+Cohesion: 0.40
+Nodes (5): ClipboardPaste, Item, Data, NSPasteboard, String
 
 ### Community 643 - "Community 643"
 Cohesion: 0.47
 Nodes (8): defaultAppSupportPath(), defaultXdgPath(), legacyDefaultAppSupportPath(), legacyDefaultXdgPath(), open(), preferredAppSupportPath(), preferredDefaultFilePath(), preferredXdgPath()
 
 ### Community 644 - "Community 644"
-Cohesion: 0.40
-Nodes (5): ClipboardPaste, Item, Data, NSPasteboard, String
+Cohesion: 0.24
+Nodes (3): AIActivityMonitorTests, AIActivityMonitor, String
 
 ### Community 645 - "Community 645"
 Cohesion: 0.22
@@ -4477,10 +4475,6 @@ Nodes (7): GhosttyClipboardWrite, GhosttyClipboardWriteResult, on_bell(), on_cli
 ### Community 650 - "Community 650"
 Cohesion: 0.39
 Nodes (7): GhosttyMode, decrpm_example(), modes_example(), main(), ghostty_mode_ansi(), ghostty_mode_new(), ghostty_mode_value()
-
-### Community 651 - "Community 651"
-Cohesion: 0.20
-Nodes (10): ClearBit(), ImBitArrayClearAllBits(), ImBitArrayClearBit(), ImBitArrayGetStorageSizeInBytes(), ImBitArraySetBit(), ImBitArraySetBitRange(), ImBitArrayTestBit(), SetBit() (+2 more)
 
 ### Community 654 - "Community 654"
 Cohesion: 0.25
@@ -4679,8 +4673,8 @@ Cohesion: 0.31
 Nodes (6): DockTilePlugin, NSDockTile, NSDockTilePlugIn, Any, AppIcon, NSImage
 
 ### Community 710 - "Community 710"
-Cohesion: 0.19
-Nodes (13): Op, getOpCode(), getStorageClass(), getTypeStorageClass(), isConstant(), isConstantScalar(), isGlobalStorage(), isGlobalVariable() (+5 more)
+Cohesion: 0.27
+Nodes (8): NSColor, NSImage, NSMenu, NSMenuItem, TabColor, Void, TabColorMenu, Target
 
 ### Community 711 - "Community 711"
 Cohesion: 0.36
@@ -4751,8 +4745,8 @@ Cohesion: 0.48
 Nodes (5): addPaths(), findLatestNDK(), findNDKPath(), hostTag(), ndkTriple()
 
 ### Community 730 - "Community 730"
-Cohesion: 0.15
-Nodes (10): Error, SplitError, viewNotFound, ImageData, bgraToRgba(), bgrToRgba(), gaToRgba(), gToRgba() (+2 more)
+Cohesion: 0.18
+Nodes (8): Error, ImageData, bgraToRgba(), bgrToRgba(), gaToRgba(), gToRgba(), rgbToRgba(), swizzle()
 
 ### Community 731 - "Community 731"
 Cohesion: 0.33
@@ -4799,8 +4793,8 @@ Cohesion: 0.48
 Nodes (6): DetectTargets(), DisableTargets(), hwy_supported_targets(), SetSupportedTargetsForTest(), SupportedTargets(), HWY_DLLEXPORT
 
 ### Community 742 - "Community 742"
-Cohesion: 0.18
-Nodes (12): cursorRight(), horizontalTab(), insertBlanks(), print(), printAttributes(), printCell(), printRepeat(), printSlice() (+4 more)
+Cohesion: 0.17
+Nodes (13): backspace(), cursorLeft(), cursorRight(), horizontalTab(), horizontalTabBack(), insertBlanks(), print(), printAttributes() (+5 more)
 
 ### Community 743 - "Community 743"
 Cohesion: 0.29
@@ -4847,16 +4841,12 @@ Cohesion: 0.29
 Nodes (6): HWY_INLINE_SPIN, SpinResult, SpinType, ToString(), UntilDifferent(), std
 
 ### Community 756 - "Community 756"
-Cohesion: 0.35
-Nodes (9): BitmapInfo, ImageAlphaInfo, delete(), display(), encodeError(), execute(), loadAndAddImage(), query() (+1 more)
+Cohesion: 0.15
+Nodes (11): UpdateState, checking, downloading, error, extracting, idle, installing, notFound (+3 more)
 
 ### Community 757 - "Community 757"
 Cohesion: 0.16
 Nodes (9): ghostty_config_quick_terminal_size_s, ghostty_quick_terminal_size_s, QuickTerminalSize, Size, percentage, pixels, CGFloat, CGSize (+1 more)
-
-### Community 758 - "Community 758"
-Cohesion: 0.22
-Nodes (8): glslang(), message(), prefix(), TInfoSink(), TPrefixType, TSourceLoc, class, namespace
 
 ### Community 759 - "Community 759"
 Cohesion: 0.29
@@ -4899,8 +4889,8 @@ Cohesion: 0.33
 Nodes (5): capture(), get(), google_breakpad(), namespace, T
 
 ### Community 772 - "Community 772"
-Cohesion: 0.15
-Nodes (10): URLHoverBanner, UpdatePill, CGFloat, Never, Task, UpdateViewModel, Void, Bool (+2 more)
+Cohesion: 0.29
+Nodes (6): UpdatePill, CGFloat, Never, Task, UpdateViewModel, Void
 
 ### Community 774 - "Community 774"
 Cohesion: 0.52
@@ -4911,8 +4901,8 @@ Cohesion: 0.24
 Nodes (7): Action, cancel, confirm, ClipboardConfirmationView, ClipboardConfirmationViewDelegate, Ghostty, UInt
 
 ### Community 777 - "Community 777"
-Cohesion: 0.25
-Nodes (9): balancePaddingIfNeeded(), contentScaleCallback(), DerivedConfig, init(), recomputeInitialSize(), resize(), setCellSize(), setFontSize() (+1 more)
+Cohesion: 0.31
+Nodes (7): balancePaddingIfNeeded(), contentScaleCallback(), DerivedConfig, init(), recomputeInitialSize(), resize(), setCellSize()
 
 ### Community 778 - "Community 778"
 Cohesion: 0.54
@@ -5027,8 +5017,8 @@ Cohesion: 0.20
 Nodes (8): CommandPaletteIntent, CommandEntity, Bool, IntentModes, IntentResult, LocalizedStringResource, ReturnsValue, TerminalEntity
 
 ### Community 812 - "Community 812"
-Cohesion: 0.24
-Nodes (6): MetalView, MetalViewRepresentable, NSViewType, Context, NSView, V
+Cohesion: 0.18
+Nodes (10): Global Constraints, Per-Pane Title Strip + Colors Implementation Plan, Self-Review, Task 1: `paneDisplayTitle` pure title resolution, Task 2: Extract shared `TabColorMenu`, Task 3: Persist pane title + color in `PaneLayoutSession`, Task 4: `PaneTitleBar` view, Task 5: `PaneContainer` wrapper (+2 more)
 
 ### Community 814 - "Community 814"
 Cohesion: 0.60
@@ -5053,10 +5043,6 @@ Nodes (6): wuffs_base__frame_config__height(), wuffs_base__frame_config__width()
 ### Community 820 - "Community 820"
 Cohesion: 0.53
 Nodes (3): deinit(), getIndex(), getIndexCodepointOverride()
-
-### Community 823 - "Community 823"
-Cohesion: 0.22
-Nodes (8): SplitFocusDirection, down, left, next, previous, right, up, ghostty_action_goto_split_e
 
 ### Community 824 - "Community 824"
 Cohesion: 0.33
@@ -5167,8 +5153,8 @@ Cohesion: 0.54
 Nodes (7): extractDocComments(), findCommonPrefix(), genActions(), genConfig(), genConfigField(), genKeybindActions(), main()
 
 ### Community 859 - "Community 859"
-Cohesion: 0.33
-Nodes (4): google_breakpad(), google_breakpad(), namespace, namespace
+Cohesion: 0.31
+Nodes (3): PaneTitleTests, String, paneDisplayTitle()
 
 ### Community 860 - "Community 860"
 Cohesion: 0.53
@@ -5203,8 +5189,8 @@ Cohesion: 0.40
 Nodes (4): ImSpan_ImGuiTableColumn_t(), ImVec1_t(), IM_MSVC_RUNTIME_CHECKS_OFF, IM_MSVC_RUNTIME_CHECKS_RESTORE
 
 ### Community 868 - "Community 868"
-Cohesion: 0.07
-Nodes (25): CodingKey, CodingKeys, frame, ghostColor, screenColors, version, CodingKeys, root (+17 more)
+Cohesion: 0.08
+Nodes (23): CodingKey, CodingKeys, frame, ghostColor, screenColors, version, Key, leaf (+15 more)
 
 ### Community 869 - "Community 869"
 Cohesion: 0.40
@@ -5339,8 +5325,8 @@ Cohesion: 0.40
 Nodes (4): ImSpan_ImGuiTableColumn_t(), ImVec1_t(), IM_MSVC_RUNTIME_CHECKS_OFF, IM_MSVC_RUNTIME_CHECKS_RESTORE
 
 ### Community 903 - "Community 903"
-Cohesion: 0.33
-Nodes (7): DockBuilderGetCentralNode(), DockNodeGetDepth(), DockNodeGetRootNode(), DockNodeGetWindowMenuButtonId(), DockNodeIsInHierarchyOf(), GetWindowDockNode(), ImGuiDockNode()
+Cohesion: 0.18
+Nodes (7): NSApplication, NSApplication.PresentationOptions.Element, ghostty_input_key_e, Hashable, Bool, Hasher, UInt
 
 ### Community 904 - "Community 904"
 Cohesion: 0.40
@@ -5530,13 +5516,17 @@ Nodes (5): __DARWIN_OSSwapConstInt64(), __DARWIN_OSSwapInt64(), htonll(), ntohll
 Cohesion: 0.43
 Nodes (3): Options, run(), runInner()
 
+### Community 952 - "Community 952"
+Cohesion: 0.22
+Nodes (8): glslang(), message(), prefix(), TInfoSink(), TPrefixType, TSourceLoc, class, namespace
+
 ### Community 953 - "Community 953"
 Cohesion: 0.29
 Nodes (4): create(), destroy(), Mode, Options
 
 ### Community 954 - "Community 954"
-Cohesion: 0.15
-Nodes (11): SetFloatWIndow, off, on, toggle, SetSecureInput, off, on, toggle (+3 more)
+Cohesion: 0.09
+Nodes (19): SetFloatWIndow, off, on, toggle, SetSecureInput, off, on, toggle (+11 more)
 
 ### Community 955 - "Community 955"
 Cohesion: 0.40
@@ -5655,16 +5645,16 @@ Cohesion: 0.60
 Nodes (3): deinit(), init(), initPager()
 
 ### Community 986 - "Community 986"
-Cohesion: 0.22
-Nodes (5): CyclingIconView, AboutViewModel, View, Ghostty, Image
+Cohesion: 0.29
+Nodes (4): ShortcutTests, AppDelegate, NSEvent, UInt16
 
 ### Community 988 - "Community 988"
 Cohesion: 0.50
 Nodes (3): create(), destroy(), Options
 
 ### Community 989 - "Community 989"
-Cohesion: 0.40
-Nodes (5): Mode, edit, list, params, saveTab
+Cohesion: 0.20
+Nodes (10): ClearBit(), ImBitArrayClearAllBits(), ImBitArrayClearBit(), ImBitArrayGetStorageSizeInBytes(), ImBitArraySetBit(), ImBitArraySetBitRange(), ImBitArrayTestBit(), SetBit() (+2 more)
 
 ### Community 991 - "Community 991"
 Cohesion: 0.40
@@ -5774,10 +5764,6 @@ Nodes (4): PromptTitle, surface, tab, ghostty_action_prompt_title_e
 Cohesion: 0.60
 Nodes (4): get(), getAlloc(), getImpl(), Key
 
-### Community 1022 - "Community 1022"
-Cohesion: 0.25
-Nodes (7): ghostty_command_s, Command, Ghostty, ghostty_surface_t, Sendable, Bool, String
-
 ### Community 1023 - "Community 1023"
 Cohesion: 0.40
 Nodes (4): hwy(), Stats(), class, namespace
@@ -5819,8 +5805,8 @@ Cohesion: 0.40
 Nodes (4): Backend, Config, Kind, ThreadData
 
 ### Community 1042 - "Community 1042"
-Cohesion: 0.32
-Nodes (5): CodableBridge, NSSecureCoding, Bool, NSCoder, Wrapped
+Cohesion: 0.24
+Nodes (6): MetalView, MetalViewRepresentable, NSViewType, Context, NSView, V
 
 ### Community 1044 - "Community 1044"
 Cohesion: 0.40
@@ -5903,8 +5889,8 @@ Cohesion: 0.50
 Nodes (4): wuffs_base__empty_table_u8(), wuffs_base__null_image_config(), wuffs_base__null_pixel_buffer(), wuffs_base__null_pixel_config()
 
 ### Community 1068 - "Community 1068"
-Cohesion: 0.28
-Nodes (7): CursorMode, Entry, KeypadMode, kpDefault(), kpKeys(), ModifyKeys, pcStyle()
+Cohesion: 0.24
+Nodes (4): Location, nextGeneration(), Placement, PlacementKey
 
 ### Community 1072 - "Community 1072"
 Cohesion: 0.83
@@ -5974,6 +5960,10 @@ Nodes (3): Options, run(), runInner()
 Cohesion: 0.67
 Nodes (3): createScope(), fmtScope(), Options
 
+### Community 1097 - "Community 1097"
+Cohesion: 0.25
+Nodes (7): ghostty_command_s, Command, Ghostty, ghostty_surface_t, Sendable, Bool, String
+
 ### Community 1099 - "Community 1099"
 Cohesion: 0.83
 Nodes (3): wcscasecmp(), wcstolower(), wchar_t
@@ -5985,6 +5975,10 @@ Nodes (4): get_glyph_dimensions(), get_multiglyph_boundingBox(), Returns dict of
 ### Community 1106 - "Community 1106"
 Cohesion: 0.53
 Nodes (3): Options, run(), runArgs()
+
+### Community 1107 - "Community 1107"
+Cohesion: 0.28
+Nodes (7): CursorMode, Entry, KeypadMode, kpDefault(), kpKeys(), ModifyKeys, pcStyle()
 
 ### Community 1110 - "Community 1110"
 Cohesion: 0.50
@@ -6023,8 +6017,8 @@ Cohesion: 0.83
 Nodes (3): advanced_example(), basic_example(), main()
 
 ### Community 1122 - "Community 1122"
-Cohesion: 0.40
-Nodes (5): simdutf_byteflip(), vuint16m1_t, vuint16m2_t, vuint16m4_t, vuint16m8_t
+Cohesion: 0.57
+Nodes (7): delete(), display(), encodeError(), execute(), loadAndAddImage(), query(), transmit()
 
 ### Community 1123 - "Community 1123"
 Cohesion: 0.09
@@ -6459,8 +6453,8 @@ Cohesion: 0.67
 Nodes (3): fropen(), funopen(), fwopen()
 
 ### Community 1272 - "Community 1272"
-Cohesion: 0.50
-Nodes (4): GetSpan(), GetSpanPtrBegin(), GetSpanPtrEnd(), ImSpan
+Cohesion: 0.33
+Nodes (3): SurfaceViewAppKitTests, Bool, String
 
 ### Community 1279 - "Community 1279"
 Cohesion: 0.40
@@ -6481,6 +6475,10 @@ Nodes (3): ONIGENC_IS_SINGLEBYTE(), ONIGENC_MBC_MAXLEN(), ONIGENC_MBC_MAXLEN_DIS
 ### Community 1305 - "Community 1305"
 Cohesion: 0.29
 Nodes (6): @"src.apprt.runtime.Runtime", @"src.build.Config.ExeEntrypoint", @"src.build.Config.ReleaseChannel", @"src.font.backend.Backend", @"src.os.wasm.target.Target", @"src.renderer.backend.Backend"
+
+### Community 1307 - "Community 1307"
+Cohesion: 0.46
+Nodes (4): TabBarDragTests, NSEvent, NSPoint, NSWindow
 
 ### Community 1317 - "Community 1317"
 Cohesion: 0.67
@@ -6519,36 +6517,28 @@ Cohesion: 0.67
 Nodes (3): wuffs_base__make_pixel_format(), wuffs_base__pixel_buffer__pixel_format(), wuffs_base__pixel_config__pixel_format()
 
 ### Community 1332 - "Community 1332"
-Cohesion: 0.29
-Nodes (7): BouncingProgressBar, SurfaceProgressBar, CGFloat, Color, Ghostty, String, UInt8
+Cohesion: 0.33
+Nodes (7): DockBuilderGetCentralNode(), DockNodeGetDepth(), DockNodeGetRootNode(), DockNodeGetWindowMenuButtonId(), DockNodeIsInHierarchyOf(), GetWindowDockNode(), ImGuiDockNode()
 
 ### Community 1353 - "Community 1353"
 Cohesion: 0.29
 Nodes (8): cursorUp(), deleteLines(), insertLines(), invalidateFullWidthRowRange(), reverseIndex(), rowWillBeShifted(), scrollDown(), scrollUp()
 
 ### Community 1356 - "Community 1356"
-Cohesion: 0.43
-Nodes (3): Edge, NSMenu, NSMenuItem
+Cohesion: 0.29
+Nodes (5): Class, Private, properties, signals, virtual_methods
 
 ### Community 1359 - "Community 1359"
 Cohesion: 0.40
-Nodes (4): ExceptionHandler(), class, google_breakpad(), namespace
+Nodes (5): AccessChain, accessChainPush(), accessChainPushComponent(), getAccessChain(), setAccessChain()
 
 ### Community 1361 - "Community 1361"
 Cohesion: 0.33
 Nodes (4): FontAttribute, FontSymbolicTraits, FontTraitKey, FontVariationAxisKey
 
-### Community 1364 - "Community 1364"
-Cohesion: 0.46
-Nodes (4): TabBarDragTests, NSEvent, NSPoint, NSWindow
-
 ### Community 1365 - "Community 1365"
 Cohesion: 0.20
 Nodes (9): ForegroundCommand, pid_t, Set, String, UInt64, pid_t, Set, String (+1 more)
-
-### Community 1375 - "Community 1375"
-Cohesion: 0.29
-Nodes (5): CloseTerminalIntent, IntentModes, IntentResult, LocalizedStringResource, TerminalEntity
 
 ### Community 1384 - "Community 1384"
 Cohesion: 0.33
@@ -6556,7 +6546,11 @@ Nodes (7): AutoContext(), AutoHashMapUnmanaged(), AutoOffsetHashMap(), Context, 
 
 ### Community 1388 - "Community 1388"
 Cohesion: 0.02
-Nodes (18): C, FontSortResult, Matrix, Type, Value, ValueBinding, AffineTransform, TextDrawingMode (+10 more)
+Nodes (16): C, FontSortResult, Matrix, AffineTransform, TextDrawingMode, createFont(), hb_coretext_font_create(), Face (+8 more)
+
+### Community 1393 - "Community 1393"
+Cohesion: 0.40
+Nodes (3): BenchmarkTests, Tag, Self
 
 ### Community 1416 - "Community 1416"
 Cohesion: 0.29
@@ -6565,6 +6559,10 @@ Nodes (5): ClipboardConfirmationController, Notification.Name, SavedFrame, NSRec
 ### Community 1417 - "Community 1417"
 Cohesion: 0.29
 Nodes (6): @"src.apprt.runtime.Runtime", @"src.build.Config.ExeEntrypoint", @"src.build.Config.ReleaseChannel", @"src.font.backend.Backend", @"src.os.wasm.target.Target", @"src.renderer.backend.Backend"
+
+### Community 1419 - "Community 1419"
+Cohesion: 0.47
+Nodes (4): entryFormatter(), Enum, formatEntry(), Value
 
 ### Community 1442 - "Community 1442"
 Cohesion: 0.43
@@ -6575,12 +6573,8 @@ Cohesion: 0.48
 Nodes (4): lookup(), Options, run(), runArgs()
 
 ### Community 1478 - "Community 1478"
-Cohesion: 0.29
-Nodes (5): ghostty_input_action_e, ghostty_input_key_e, ghostty_input_mods_e, ghostty_input_mouse_button_e, ghostty_input_mouse_state_e
-
-### Community 1491 - "Community 1491"
-Cohesion: 0.29
-Nodes (5): ClipboardRequest, osc_52_read, osc_52_write, paste, ghostty_clipboard_request_e
+Cohesion: 0.40
+Nodes (4): ComparableKeyEvent, Ghostty, NSEvent, UInt16
 
 ### Community 1504 - "Community 1504"
 Cohesion: 0.38
@@ -6597,10 +6591,6 @@ Nodes (3): GhosttyTrackedGridRef, codepoint_at_tracked_ref(), main()
 ### Community 1511 - "Community 1511"
 Cohesion: 0.53
 Nodes (3): Options, prettyPrint(), run()
-
-### Community 1514 - "Community 1514"
-Cohesion: 0.40
-Nodes (5): GetCurrentTabBar(), ImGuiTabBar(), index_from_ptr(), TabBarGetTabOrder(), ImGuiTabItem
 
 ### Community 1517 - "Community 1517"
 Cohesion: 0.53
@@ -6619,16 +6609,16 @@ Cohesion: 0.29
 Nodes (6): @"src.apprt.runtime.Runtime", @"src.build.Config.ExeEntrypoint", @"src.build.Config.ReleaseChannel", @"src.font.backend.Backend", @"src.os.wasm.target.Target", @"src.renderer.backend.Backend"
 
 ### Community 2081 - "Community 2081"
-Cohesion: 0.47
-Nodes (4): entryFormatter(), Enum, formatEntry(), Value
+Cohesion: 0.40
+Nodes (5): slow_base64_to_binary_safe_impl(), base64_options, chartype, last_chunk_handling_options, simdutf_constexpr23
+
+### Community 2509 - "Community 2509"
+Cohesion: 0.40
+Nodes (5): MacOSTitlebarStyle, hidden, native, tabs, transparent
 
 ### Community 2512 - "Community 2512"
 Cohesion: 0.40
-Nodes (4): ComparableKeyEvent, Ghostty, NSEvent, UInt16
-
-### Community 2514 - "Community 2514"
-Cohesion: 0.33
-Nodes (6): backspace(), cursorLeft(), horizontalTabBack(), setCursorPos(), setLeftAndRightMargin(), setTopAndBottomMargin()
+Nodes (4): ExceptionHandler(), class, google_breakpad(), namespace
 
 ### Community 2515 - "Community 2515"
 Cohesion: 0.33
@@ -6639,47 +6629,75 @@ Cohesion: 0.33
 Nodes (6): fullReset(), gpa(), setPwd(), setTitle(), vtHandler(), vtStream()
 
 ### Community 2517 - "Community 2517"
-Cohesion: 0.40
-Nodes (5): ProgressRingView, UpdateBadge, CGFloat, Double, UpdateViewModel
+Cohesion: 0.04
+Nodes (54): CyclingIconView, AboutViewModel, Angle, View, ColorizedGhosttyIconView, DismissAction, URLHoverBanner, PreviewProvider (+46 more)
 
 ### Community 2519 - "Community 2519"
 Cohesion: 0.40
 Nodes (4): ExceptionRecord(), google_breakpad(), class, namespace
 
 ### Community 2520 - "Community 2520"
-Cohesion: 0.60
-Nodes (4): MicrodumpContext(), MicrodumpMemoryRegion(), MicrodumpModules(), class
+Cohesion: 0.40
+Nodes (5): printSlice(), printSliceCheckExpected(), printSliceEligible(), printSliceFast(), printSliceFill()
 
 ### Community 2521 - "Community 2521"
 Cohesion: 0.67
 Nodes (3): compression_idle_step(), GhosttyTerminal, main()
 
+### Community 2522 - "Community 2522"
+Cohesion: 0.40
+Nodes (5): base64_options, chartype, last_chunk_handling_options, simdutf_constexpr23, slow_base64_to_binary_safe_impl()
+
 ### Community 2524 - "Community 2524"
 Cohesion: 0.40
 Nodes (4): Ghostty (libghostty), Third-party licenses, toml++ (tomlplusplus), TOMLKit
+
+### Community 2526 - "Community 2526"
+Cohesion: 0.50
+Nodes (4): GetSpan(), GetSpanPtrBegin(), GetSpanPtrEnd(), ImSpan
 
 ### Community 2527 - "Community 2527"
 Cohesion: 0.50
 Nodes (3): Action, Config, KeybindAction
 
-### Community 2534 - "Community 2534"
-Cohesion: 0.83
-Nodes (3): encode_example(), safety_example(), main()
+### Community 2528 - "Community 2528"
+Cohesion: 0.50
+Nodes (3): Type, Value, ValueBinding
+
+### Community 2529 - "Community 2529"
+Cohesion: 0.50
+Nodes (4): AutoUpdate, check, download, off
+
+### Community 2530 - "Community 2530"
+Cohesion: 0.50
+Nodes (4): MacShortcuts, allow, ask, deny
+
+### Community 2532 - "Community 2532"
+Cohesion: 0.50
+Nodes (4): FocusDirection, next, previous, spatial
+
+### Community 2533 - "Community 2533"
+Cohesion: 0.67
+Nodes (3): constexpr_write_ptr(), explicit, TargetType
+
+### Community 2536 - "Community 2536"
+Cohesion: 0.67
+Nodes (3): explicit, TargetType, constexpr_write_ptr()
 
 ## Knowledge Gaps
-- **10773 isolated node(s):** `idle`, `busy`, `waiting`, `mach_timebase_info_data_t`, `Void` (+10768 more)
+- **10802 isolated node(s):** `idle`, `busy`, `waiting`, `mach_timebase_info_data_t`, `Void` (+10797 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **826 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **834 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Input` connect `Community 210` to `Community 405`, `Community 661`, `Community 409`, `Community 546`, `Community 420`, `Community 421`, `Community 294`, `Community 296`, `Community 555`, `Community 306`, `Community 55`, `Community 832`, `Community 706`, `Community 68`, `Community 209`, `Community 218`, `Community 106`, `Community 108`, `Community 254`, `Community 125`, `Community 126`?**
-  _High betweenness centrality (0.092) - this node is a cross-community bridge._
+- **Why does `Input` connect `Community 210` to `Community 405`, `Community 661`, `Community 409`, `Community 546`, `Community 420`, `Community 421`, `Community 294`, `Community 296`, `Community 555`, `Community 306`, `Community 55`, `Community 832`, `Community 706`, `Community 68`, `Community 1356`, `Community 209`, `Community 218`, `Community 106`, `Community 254`, `Community 125`, `Community 126`?**
+  _High betweenness centrality (0.102) - this node is a cross-community bridge._
 - **Why does `COREVIDEO_GL_DEPRECATED()` connect `Community 296` to `Community 0`?**
-  _High betweenness centrality (0.069) - this node is a cross-community bridge._
+  _High betweenness centrality (0.074) - this node is a cross-community bridge._
 - **What connects `idle`, `busy`, `waiting` to the rest of the system?**
-  _10826 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _10855 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Community 0` be split into smaller, more focused modules?**
   _Cohesion score 0.00020593080724876442 - nodes in this community are weakly interconnected._
 - **Should `Community 1` be split into smaller, more focused modules?**
