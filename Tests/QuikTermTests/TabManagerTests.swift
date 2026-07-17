@@ -231,10 +231,13 @@ final class TabManagerTests: XCTestCase {
         let m = makeManager()
         let layout = PaneLayoutSession.split(
             sideBySide: true, ratio: 0.25,
-            first: .leaf(cwd: "/tmp", command: nil, zoom: nil),
+            first: .leaf(cwd: "/tmp", command: nil, zoom: nil,
+                        title: nil, color: nil),
             second: .split(sideBySide: false, ratio: 0.5,
-                           first: .leaf(cwd: "/usr", command: nil, zoom: nil),
-                           second: .leaf(cwd: "/", command: nil, zoom: nil)))
+                           first: .leaf(cwd: "/usr", command: nil, zoom: nil,
+                                       title: nil, color: nil),
+                           second: .leaf(cwd: "/", command: nil, zoom: nil,
+                                        title: nil, color: nil)))
         let tab = m.newTab(layout: layout)
         XCTAssertEqual(tab.panes.count, 3)
         XCTAssertIdentical(tab.activePane, tab.panes[0])
@@ -248,10 +251,10 @@ final class TabManagerTests: XCTestCase {
             return cwds[leafIndex]
         })
         guard case .split(true, let ratio,
-                          .leaf(cwd: "/tmp", command: _, zoom: _),
+                          .leaf(cwd: "/tmp", command: _, zoom: _, title: _, color: _),
                           .split(false, _,
-                                 .leaf(cwd: "/usr", command: _, zoom: _),
-                                 .leaf(cwd: "/", command: _, zoom: _)))
+                                 .leaf(cwd: "/usr", command: _, zoom: _, title: _, color: _),
+                                 .leaf(cwd: "/", command: _, zoom: _, title: _, color: _)))
             = snapshot else {
             return XCTFail("structure lost: \(snapshot)")
         }

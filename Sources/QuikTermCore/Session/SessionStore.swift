@@ -2,14 +2,14 @@ import Foundation
 
 /// Recursive snapshot of a tab's pane tree. `ratio` is the leading
 /// pane's share of the split (0-1).
-public indirect enum PaneLayoutSession: Codable, Equatable {
-    case leaf(cwd: String, command: String?, zoom: Int?)
+public indirect enum PaneLayoutSession: Equatable {
+    case leaf(cwd: String, command: String?, zoom: Int?, title: String?, color: String?)
     case split(sideBySide: Bool, ratio: Double,
                first: PaneLayoutSession, second: PaneLayoutSession)
 
     public var firstCwd: String? {
         switch self {
-        case .leaf(let cwd, _, _): return cwd
+        case .leaf(let cwd, _, _, _, _): return cwd
         case .split(_, _, let first, _): return first.firstCwd
         }
     }
@@ -18,7 +18,7 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
     /// produced when the layout is rebuilt.
     public var leafCommands: [String?] {
         switch self {
-        case .leaf(_, let command, _): return [command]
+        case .leaf(_, let command, _, _, _): return [command]
         case .split(_, _, let first, let second):
             return first.leafCommands + second.leafCommands
         }
@@ -27,7 +27,7 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
     /// Leaf working directories in depth-first order.
     public var leafCwds: [String] {
         switch self {
-        case .leaf(let cwd, _, _): return [cwd]
+        case .leaf(let cwd, _, _, _, _): return [cwd]
         case .split(_, _, let first, let second):
             return first.leafCwds + second.leafCwds
         }
@@ -36,9 +36,27 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
     /// Font-zoom steps per leaf, depth-first (0 = default size).
     public var leafZooms: [Int] {
         switch self {
-        case .leaf(_, _, let zoom): return [zoom ?? 0]
+        case .leaf(_, _, let zoom, _, _): return [zoom ?? 0]
         case .split(_, _, let first, let second):
             return first.leafZooms + second.leafZooms
+        }
+    }
+
+    /// Custom leaf titles in depth-first order.
+    public var leafTitles: [String?] {
+        switch self {
+        case .leaf(_, _, _, let title, _): return [title]
+        case .split(_, _, let first, let second):
+            return first.leafTitles + second.leafTitles
+        }
+    }
+
+    /// Custom leaf colors in depth-first order.
+    public var leafColors: [String?] {
+        switch self {
+        case .leaf(_, _, _, _, let color): return [color]
+        case .split(_, _, let first, let second):
+            return first.leafColors + second.leafColors
         }
     }
 
@@ -52,12 +70,49 @@ public indirect enum PaneLayoutSession: Codable, Equatable {
 
     public func mapCwd(_ transform: (String) -> String) -> PaneLayoutSession {
         switch self {
-        case .leaf(let cwd, let command, let zoom):
-            return .leaf(cwd: transform(cwd), command: command, zoom: zoom)
+        case .leaf(let cwd, let command, let zoom, let title, let color):
+            return .leaf(cwd: transform(cwd), command: command, zoom: zoom,
+                        title: title, color: color)
         case .split(let sideBySide, let ratio, let first, let second):
             return .split(sideBySide: sideBySide, ratio: ratio,
                           first: first.mapCwd(transform),
                           second: second.mapCwd(transform))
+        }
+    }
+}
+
+extension PaneLayoutSession: Codable {
+    private enum Key: String, CodingKey { case leaf, split }
+    private struct Leaf: Codable {
+        var cwd: String; var command: String?; var zoom: Int?
+        var title: String?; var color: String?
+    }
+    private struct Split: Codable {
+        var sideBySide: Bool; var ratio: Double
+        var first: PaneLayoutSession; var second: PaneLayoutSession
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        if let leaf = try c.decodeIfPresent(Leaf.self, forKey: .leaf) {
+            self = .leaf(cwd: leaf.cwd, command: leaf.command, zoom: leaf.zoom,
+                         title: leaf.title, color: leaf.color)
+        } else {
+            let s = try c.decode(Split.self, forKey: .split)
+            self = .split(sideBySide: s.sideBySide, ratio: s.ratio,
+                          first: s.first, second: s.second)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        switch self {
+        case .leaf(let cwd, let command, let zoom, let title, let color):
+            try c.encode(Leaf(cwd: cwd, command: command, zoom: zoom,
+                              title: title, color: color), forKey: .leaf)
+        case .split(let sideBySide, let ratio, let first, let second):
+            try c.encode(Split(sideBySide: sideBySide, ratio: ratio,
+                              first: first, second: second), forKey: .split)
         }
     }
 }

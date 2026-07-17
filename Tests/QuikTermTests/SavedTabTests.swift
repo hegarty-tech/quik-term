@@ -17,8 +17,10 @@ final class SavedTabStoreTests: XCTestCase {
         let tabs = [SavedTab(
             name: "work",
             layout: .split(sideBySide: true, ratio: 0.5,
-                           first: .leaf(cwd: "/tmp", command: "vim", zoom: 1),
-                           second: .leaf(cwd: "/", command: nil, zoom: nil)),
+                           first: .leaf(cwd: "/tmp", command: "vim", zoom: 1,
+                                       title: nil, color: nil),
+                           second: .leaf(cwd: "/", command: nil, zoom: nil,
+                                        title: nil, color: nil)),
             color: "red")]
         store.save(tabs)
         XCTAssertEqual(store.load(), tabs)
@@ -65,8 +67,10 @@ final class CommandPaletteSavedTabTests: XCTestCase {
     private let work = SavedTab(
         name: "work",
         layout: .split(sideBySide: true, ratio: 0.5,
-                       first: .leaf(cwd: "/tmp/api", command: nil, zoom: nil),
-                       second: .leaf(cwd: "/tmp/web", command: nil, zoom: nil)))
+                       first: .leaf(cwd: "/tmp/api", command: nil, zoom: nil,
+                                   title: nil, color: nil),
+                       second: .leaf(cwd: "/tmp/web", command: nil, zoom: nil,
+                                    title: nil, color: nil)))
 
     override func setUp() {
         super.setUp()
@@ -268,7 +272,8 @@ final class SavedTabIntegrationTests: XCTestCase {
         let delegate = makeDelegate()
         let saved = SavedTab(
             name: "dev",
-            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil))
+            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                         title: nil, color: nil))
         delegate.openSavedTab(saved)
         XCTAssertEqual(delegate.tabManager.tabs.count, 1)
 
@@ -294,8 +299,10 @@ final class SavedTabIntegrationTests: XCTestCase {
         let delegate = makeDelegate()
         let layout = PaneLayoutSession.split(
             sideBySide: true, ratio: 0.5,
-            first: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil),
-            second: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil))
+            first: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                        title: nil, color: nil),
+            second: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                         title: nil, color: nil))
         delegate.openSavedTab(SavedTab(name: "dev", layout: layout, color: "red"))
         let tab = delegate.tabManager.activeTab
         XCTAssertEqual(tab?.customName, "dev")
