@@ -5,12 +5,12 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1784212365.0663295,
+    "mtime": 1784296672.595164,
     "ast_hash": "a9f39ea46073733e2528f4c4191eb2e8",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
-    "mtime": 1784212463.7017772,
+    "mtime": 1784296672.5956168,
     "ast_hash": "e797e4f6d454bf4fe5d52f119c5a5896",
     "semantic_hash": ""
   },
@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1784058926.8608792,
-    "ast_hash": "f29b2da1d5f29135502329c3ebbcb6a6",
+    "mtime": 1784296673.0896113,
+    "ast_hash": "8c8e37d4a2ea7585eba253be3462a26d",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
@@ -60,8 +60,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/SlidePanel.swift": {
-    "mtime": 1783817106.0422068,
-    "ast_hash": "d1d43dc15fe57ed145450d0bbd07a095",
+    "mtime": 1784296673.0897758,
+    "ast_hash": "99a6668606201af9a3d28160590d2b61",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Session/SessionStore.swift": {
@@ -18045,7 +18045,7 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/CrashLogTests.swift": {
-    "mtime": 1784212439.5346582,
+    "mtime": 1784296672.5960274,
     "ast_hash": "817a0d0ceb979e199dbd45b2e2dd238c",
     "semantic_hash": ""
   }

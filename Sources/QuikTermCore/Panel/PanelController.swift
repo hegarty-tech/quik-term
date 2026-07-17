@@ -9,6 +9,13 @@ public final class PanelController: NSObject, NSWindowDelegate {
     private var verticalThickness: CGFloat
     private var animating = false
 
+    /// The application that was frontmost when we last took focus. Now that
+    /// the panel is an activating panel, summoning it deactivates whatever the
+    /// user was in; we remember that app so `hide()` can hand focus back to
+    /// it, the way a quake terminal should. Nil when we were summoned from our
+    /// own app or nothing else was frontmost.
+    private var previousApp: NSRunningApplication?
+
     public weak var preferredFirstResponder: NSResponder?
     public var onThicknessChanged: ((Edge, CGFloat) -> Void)?
     public var onVisibilityChanged: ((Bool) -> Void)?
@@ -85,6 +92,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// Raises the already-shown panel and takes keyboard focus.
     public func focus() {
         guard !animating, isShown else { return }
+        capturePreviousApp()
         panel.level = restLevel
         grabFocus()
     }
@@ -96,15 +104,34 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// variable number of ticks — which left the panel looking focused
     /// while keystrokes and dictation went to the app behind it. Mirrors
     /// Ghostty's `QuickTerminalController.makeWindowKey`.
+    /// Remembers the current frontmost app (unless it's us) so `hide()` can
+    /// restore it. Call before taking focus, while another app is still front.
+    private func capturePreviousApp() {
+        guard !NSApp.isActive,
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != NSRunningApplication.current.processIdentifier
+        else { return }
+        previousApp = front
+    }
+
+    /// Hands focus back to whatever was frontmost before we were summoned.
+    private func restorePreviousApp() {
+        guard let app = previousApp else { return }
+        previousApp = nil
+        guard !app.isTerminated else { return }
+        app.activate()
+    }
+
     private func grabFocus(retries: Int = 10) {
         guard isShown else { return }
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        // Activate so QuikTerm becomes the OS frontmost application, not just
+        // a key window. This only takes effect because the panel is an
+        // activating panel (see SlidePanel): a nonactivating panel would let
+        // us be key while some other app stayed frontmost, so external
+        // "paste into the frontmost app" tools (Raycast dictation, clipboard
+        // managers) would paste into that other app instead of our panel.
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        // makeKeyAndOrderFront makes a nonactivating panel *key* (so it gets
-        // keyboard input) but, while the accessory app is inactive, does NOT
-        // raise it above other apps' windows — the panel stayed behind even
-        // though typing worked. orderFrontRegardless raises it regardless of
-        // app-active state, bringing it to the forefront.
         panel.orderFrontRegardless()
         if let responder = preferredFirstResponder {
             panel.makeFirstResponder(responder)
@@ -117,6 +144,7 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     public func show() {
         guard !animating else { return }
+        capturePreviousApp()
         animating = true
         isShown = true
         onVisibilityChanged?(true)
@@ -159,6 +187,11 @@ public final class PanelController: NSObject, NSWindowDelegate {
         guard !animating, isShown else { return }
         animating = true
         isShown = false
+
+        // Hand focus back to whoever we took it from, BEFORE animating out:
+        // once the slide-out completes macOS would otherwise pick some other
+        // window to bring forward.
+        restorePreviousApp()
 
         let vf = (panel.screen ?? targetScreen).visibleFrame
         let offscreen = PanelGeometry.offscreenFrame(
