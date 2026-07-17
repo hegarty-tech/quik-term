@@ -18090,8 +18090,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/PaneTitleBar.swift": {
-    "mtime": 1784313959.9895349,
-    "ast_hash": "d80bd128d199a9a6d3bb74cea3680508",
+    "mtime": 1784316519.8631623,
+    "ast_hash": "482e600afbf7ec32c6577d719b468276",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PaneTitleBarTests.swift": {
