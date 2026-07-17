@@ -68,6 +68,20 @@ public indirect enum PaneLayoutSession: Equatable {
         leafZooms.contains { $0 != 0 }
     }
 
+    public var hasTitle: Bool {
+        switch self {
+        case .leaf(_, _, _, let title, _): return title != nil
+        case .split(_, _, let first, let second): return first.hasTitle || second.hasTitle
+        }
+    }
+
+    public var hasColor: Bool {
+        switch self {
+        case .leaf(_, _, _, _, let color): return color != nil
+        case .split(_, _, let first, let second): return first.hasColor || second.hasColor
+        }
+    }
+
     public func mapCwd(_ transform: (String) -> String) -> PaneLayoutSession {
         switch self {
         case .leaf(let cwd, let command, let zoom, let title, let color):

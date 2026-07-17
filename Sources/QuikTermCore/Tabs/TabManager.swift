@@ -366,7 +366,8 @@ public final class TabManager {
     public func closePane(_ pane: NSView) {
         guard let tab = tab(for: pane),
               let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-        if tab.closePane(pane) {
+        let container = tab.panes.first { $0 === pane || $0.paneSurface === pane } ?? pane
+        if tab.closePane(container) {
             onChange?()
         } else {
             closeTab(at: index)
@@ -434,6 +435,6 @@ public final class TabManager {
     }
 
     public func tab(for pane: NSView) -> Tab? {
-        tabs.first { $0.panes.contains { $0 === pane } }
+        tabs.first { $0.panes.contains { $0 === pane || $0.paneSurface === pane } }
     }
 }

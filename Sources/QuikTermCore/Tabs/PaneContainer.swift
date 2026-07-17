@@ -45,6 +45,11 @@ public final class PaneContainer: NSView {
 
     public override var isFlipped: Bool { true }
 
+    public override var acceptsFirstResponder: Bool { true }
+    public override func becomeFirstResponder() -> Bool {
+        window?.makeFirstResponder(surface) ?? false
+    }
+
     public override func layout() {
         super.layout()
         let stripH = showsTitleBar ? PaneTitleBar.height : 0

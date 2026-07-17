@@ -125,4 +125,17 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(state.tabs.first?.layout?.leafTitles, [nil])
         XCTAssertEqual(state.tabs.first?.layout?.leafColors, [nil])
     }
+
+    func testHasTitleAndHasColor() {
+        let plain = PaneLayoutSession.leaf(cwd: "/tmp", command: nil, zoom: nil,
+                                           title: nil, color: nil)
+        XCTAssertFalse(plain.hasTitle); XCTAssertFalse(plain.hasColor)
+        let titled = PaneLayoutSession.leaf(cwd: "/tmp", command: nil, zoom: nil,
+                                            title: "X", color: nil)
+        XCTAssertTrue(titled.hasTitle); XCTAssertFalse(titled.hasColor)
+        let split = PaneLayoutSession.split(sideBySide: true, ratio: 0.5,
+            first: plain,
+            second: .leaf(cwd: "/x", command: nil, zoom: nil, title: nil, color: "blue"))
+        XCTAssertFalse(split.hasTitle); XCTAssertTrue(split.hasColor)
+    }
 }

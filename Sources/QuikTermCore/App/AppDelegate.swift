@@ -273,7 +273,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 zoomFor: { $0.paneSurface?.zoomSteps ?? 0 },
                 titleFor: { ($0 as? PaneContainer)?.customTitle },
                 colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
-            let keepLayout = tab.panes.count > 1 || layout.hasCommand || layout.hasZoom
+            let keepLayout = tab.panes.count > 1 || layout.hasCommand || layout.hasZoom || layout.hasTitle || layout.hasColor
             return TabSession(
                 cwd: tab.lastCwd ?? NSHomeDirectory(),
                 color: tab.color?.rawValue,
@@ -715,7 +715,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     func paneDidFocus(_ view: GhosttySurfaceView) {
         guard let tab = tabManager.tab(for: view) else { return }
-        tab.activePane = view
+        let pane = tab.panes.first { $0.paneSurface === view } ?? view
+        tab.activePane = pane
         panelController.preferredFirstResponder = view
         aiMonitor?.clearAttention(for: view)
         if tab === tabManager.activeTab, let pwd = view.currentPwd, pwd != tab.lastCwd {
@@ -1005,13 +1006,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
 extension AppDelegate: GhosttyRuntimeDelegate {
     public func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String) {
-        guard let tab = tabManager.tab(for: view), tab.activePane === view else { return }
+        guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
         tab.title = title
         refreshTabBar()
     }
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
-        guard let tab = tabManager.tab(for: view), tab.activePane === view else { return }
+        guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
         tab.lastCwd = pwd
         refreshTabBar()
         persistSession()
@@ -1032,7 +1033,7 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         guard let tab = tabManager.tab(for: view) else { return }
         let watching = panelController.isShown
             && panelController.panel.isKeyWindow
-            && tab === tabManager.activeTab && tab.activePane === view
+            && tab === tabManager.activeTab && tab.activePane?.paneSurface === view
         guard !watching else { return }
         notificationPoster.post(
             title: title.isEmpty ? "Terminal" : title,
