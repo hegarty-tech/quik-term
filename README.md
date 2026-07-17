@@ -64,6 +64,11 @@ Each tab can be split into panes, Ghostty-style:
 - `cmd+ctrl+arrows` move the divider; drag it with the mouse; `cmd+ctrl+=` equalize
 - `cmd+w` closes the active pane (closes the tab when it's the last one)
 
+When a tab is split, each pane gets a small title strip across its top.
+Right-click the strip to rename the pane or tag it with a color; both persist
+across restarts. Without a custom name the strip shows the pane's working
+directory. A single, unsplit pane shows no strip.
+
 Splits (orientation, sizes, and each pane's directory) are restored across
 restarts. If a pane had a foreground app running when QuikTerm quit (vim,
 htop, ssh…), the same command is re-run in the restored pane; idle shells
