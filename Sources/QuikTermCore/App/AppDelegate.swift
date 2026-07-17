@@ -147,7 +147,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             // Showing the panel means the user is now looking at the
             // active pane — its attention badge is served.
             if visible, let pane = tab.activePane {
-                self.aiMonitor?.clearAttention(for: pane)
+                self.aiMonitor?.clearAttention(for: pane.paneSurface ?? pane)
             }
             for pane in tab.panes {
                 guard let surfaceView = pane.paneSurface else { continue }
@@ -194,7 +194,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             guard let self else { return true }
             return self.panelController.isShown
                 && self.panelController.panel.isKeyWindow
-                && self.tabManager.activeTab?.activePane === pane
+                && self.tabManager.activeTab?.activePane?.paneSurface === pane
         }
         monitor.onNotify = { [weak self] pane, name in
             guard let self, self.config.aiNotify else { return }
@@ -210,7 +210,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         aiTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) {
             [weak self] _ in
             guard let self, let monitor = self.aiMonitor else { return }
-            monitor.tick(panes: self.tabManager.tabs.flatMap { $0.panes })
+            monitor.tick(panes: self.tabManager.tabs.flatMap { tab in
+                tab.panes.compactMap { $0.paneSurface }
+            })
         }
     }
 
@@ -219,7 +221,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         guard let monitor = aiMonitor else { return }
         var changed = false
         for tab in tabManager.tabs {
-            let flag = monitor.hasAttention(anyOf: tab.panes)
+            let flag = monitor.hasAttention(anyOf: tab.panes.compactMap { $0.paneSurface })
             if tab.needsAttention != flag {
                 tab.needsAttention = flag
                 changed = true
