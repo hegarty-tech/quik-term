@@ -55,6 +55,12 @@ public final class PaneTitleBar: NSView {
         makeContextMenu()
     }
 
+    // Popped explicitly: in a borderless non-activating panel the default
+    // menu(for:) path doesn't fire when the app is inactive.
+    public override func rightMouseDown(with event: NSEvent) {
+        NSMenu.popUpContextMenu(makeContextMenu(), with: event, for: self)
+    }
+
     /// Builds the right-click menu: Rename… + the shared color picker. Kept as
     /// its own method so a test can exercise it without a live right-click.
     func makeContextMenu() -> NSMenu {
