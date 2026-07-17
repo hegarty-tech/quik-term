@@ -52,19 +52,20 @@ public final class PaneTitleBar: NSView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        let rename = NSMenuItem(title: "Rename…", action: nil, keyEquivalent: "")
-        rename.target = self
-        rename.action = #selector(renameClicked)
-        menu.addItem(rename)
-        menu.addItem(.separator())
-        let colorMenu = TabColorMenu.menu(current: color) { [weak self] picked in
+        makeContextMenu()
+    }
+
+    /// Builds the right-click menu: Rename… + the shared color picker. Kept as
+    /// its own method so a test can exercise it without a live right-click.
+    func makeContextMenu() -> NSMenu {
+        let menu = TabColorMenu.menu(current: color) { [weak self] picked in
             self?.onColor?(picked)
         }
-        for item in colorMenu.items {
-            colorMenu.removeItem(item)   // reparent into our menu
-            menu.addItem(item)
-        }
+        let rename = NSMenuItem(title: "Rename…",
+                                action: #selector(renameClicked), keyEquivalent: "")
+        rename.target = self
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(rename, at: 0)
         return menu
     }
 
