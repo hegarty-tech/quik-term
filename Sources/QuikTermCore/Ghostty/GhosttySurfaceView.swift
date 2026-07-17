@@ -8,6 +8,8 @@ public final class GhosttySurfaceView: NSView {
     public var currentPwd: String?
     /// Fired when this surface becomes first responder — pane focus tracking.
     public var onFocus: (() -> Void)?
+    /// Fired after `currentPwd` changes — lets a pane refresh its title strip.
+    public var onPwdChanged: (() -> Void)?
 
     public init(runtime: GhosttyRuntime, workingDirectory: String?) {
         self.runtime = runtime

@@ -132,12 +132,17 @@ public final class Tab {
     func updateFocusDimming() {
         for pane in panes {
             let focused = appearsFocused && (panes.count == 1 || pane === activePane)
-            let dim = pane.subviews.compactMap { $0 as? PaneDimOverlay }.first
-                ?? PaneDimOverlay.install(on: pane)
+            let host = pane.paneSurface ?? pane
+            let dim = host.subviews.compactMap { $0 as? PaneDimOverlay }.first
+                ?? PaneDimOverlay.install(on: host)
             dim.isHidden = focused
-            let ring = pane.subviews.compactMap { $0 as? PaneFocusRing }.first
-                ?? PaneFocusRing.install(on: pane)
+            let ring = host.subviews.compactMap { $0 as? PaneFocusRing }.first
+                ?? PaneFocusRing.install(on: host)
             ring.isHidden = !(focused && panes.count > 1)
+            if let container = pane as? PaneContainer {
+                container.showsTitleBar = panes.count > 1
+                container.setActive(focused)
+            }
         }
     }
 

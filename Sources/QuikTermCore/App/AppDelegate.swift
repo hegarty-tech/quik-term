@@ -58,6 +58,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         tabManager = TabManager(viewFactory: { [weak self] cwd in
             guard let self else { return NSView() }
             let surfaceView = GhosttySurfaceView(runtime: self.ghostty, workingDirectory: cwd)
+            let container = PaneContainer(surface: surfaceView)
             surfaceView.onFocus = { [weak self, weak surfaceView] in
                 guard let self, let surfaceView else { return }
                 self.paneDidFocus(surfaceView)
@@ -65,7 +66,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             surfaceView.onOpenFile = { [weak self] url in
                 self?.openExternally(url)
             }
-            return surfaceView
+            surfaceView.onPwdChanged = { [weak container] in container?.refreshTitle() }
+            container.onFocusRequested = { [weak self] c in self?.paneDidFocus(c.surface) }
+            container.onColorChanged = { [weak self] _ in
+                self?.refreshTabBar(); self?.persistSession()
+            }
+            container.onRenameRequested = { [weak self] c in self?.renamePane(c) }
+            return container
         })
 
         let tabBar = TabBarView()
@@ -143,7 +150,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 self.aiMonitor?.clearAttention(for: pane)
             }
             for pane in tab.panes {
-                guard let surfaceView = pane as? GhosttySurfaceView else { continue }
+                guard let surfaceView = pane.paneSurface else { continue }
                 surfaceView.setOccluded(!visible)
                 if let surface = surfaceView.surface {
                     ghostty_surface_set_focus(surface, visible && pane === tab.activePane)
@@ -238,7 +245,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         for tab in tabManager.tabs {
             let isActive = tab === tabManager.activeTab
             for pane in tab.panes {
-                (pane as? GhosttySurfaceView)?
+                pane.paneSurface?
                     .setOccluded(isActive ? !panelController.isShown : true)
             }
         }
@@ -257,13 +264,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         var state = SessionState.default
         state.tabs = tabManager.tabs.map { tab in
             let layout = tab.layoutSnapshot(
-                cwdFor: { ($0 as? GhosttySurfaceView)?.currentPwd ?? tab.lastCwd },
+                cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
                 commandFor: { pane in
                     captureCommands
-                        ? (pane as? GhosttySurfaceView)?.foregroundCommand
+                        ? pane.paneSurface?.foregroundCommand
                         : nil
                 },
-                zoomFor: { ($0 as? GhosttySurfaceView)?.zoomSteps ?? 0 })
+                zoomFor: { $0.paneSurface?.zoomSteps ?? 0 },
+                titleFor: { ($0 as? PaneContainer)?.customTitle },
+                colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
             let keepLayout = tab.panes.count > 1 || layout.hasCommand || layout.hasZoom
             return TabSession(
                 cwd: tab.lastCwd ?? NSHomeDirectory(),
@@ -398,7 +407,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// Zoom the focused pane's font; 0 steps means reset. Tracked here (not
     /// left to ghostty's own bindings) so the zoom persists in the session.
     func zoomActivePane(steps: Int) {
-        guard let pane = tabManager.activeTab?.activePane as? GhosttySurfaceView
+        guard let pane = tabManager.activeTab?.activePane?.paneSurface
         else { return }
         if steps == 0 {
             pane.resetFontSize()
@@ -492,8 +501,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panelController.contentContainer.addSubview(
             palette, positioned: .above, relativeTo: nil)
         palette.onRun = { [weak self] resolvedCommand in
-            guard let pane = self?.tabManager.activeTab?.activePane
-                    as? GhosttySurfaceView else { return }
+            guard let pane = self?.tabManager.activeTab?.activePane?.paneSurface
+            else { return }
             pane.run(command: resolvedCommand)
         }
         palette.onDismiss = { [weak self] in
@@ -532,8 +541,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             layout: layout.mapCwd { SessionStore.validatedCwd($0) })
         let commands = layout.leafCommands
         let zooms = layout.leafZooms
+        let titles = layout.leafTitles
+        let colors = layout.leafColors
         for (i, pane) in tab.panes.enumerated() {
-            guard let surfaceView = pane as? GhosttySurfaceView else { continue }
+            if let container = pane as? PaneContainer {
+                if i < titles.count { container.customTitle = titles[i] }
+                if i < colors.count { container.color = colors[i].flatMap(TabColor.init(rawValue:)) }
+            }
+            guard let surfaceView = pane.paneSurface else { continue }
             if i < commands.count, let command = commands[i] {
                 surfaceView.runWhenReady(command)
             }
@@ -550,9 +565,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func saveActiveTab(named name: String) {
         guard let tab = tabManager.activeTab else { return }
         let layout = tab.layoutSnapshot(
-            cwdFor: { ($0 as? GhosttySurfaceView)?.currentPwd ?? tab.lastCwd },
-            commandFor: { ($0 as? GhosttySurfaceView)?.foregroundCommand },
-            zoomFor: { ($0 as? GhosttySurfaceView)?.zoomSteps ?? 0 })
+            cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
+            commandFor: { $0.paneSurface?.foregroundCommand },
+            zoomFor: { $0.paneSurface?.zoomSteps ?? 0 },
+            titleFor: { ($0 as? PaneContainer)?.customTitle },
+            colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
         let saved = SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
         if let i = savedTabs.firstIndex(where: { $0.name == name }) {
             savedTabs[i] = saved
@@ -562,6 +579,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         savedTabStore.save(savedTabs)
         tab.customName = name
         refreshTabBar()
+        persistSession()
+    }
+
+    /// Prompts for a pane's custom title; blank clears it back to the
+    /// working-directory default.
+    func renamePane(_ container: PaneContainer) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Pane"
+        alert.informativeText = "Leave blank to use the working directory."
+        alert.addButton(withTitle: "Set")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = container.customTitle ?? ""
+        alert.accessoryView = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        container.customTitle = name.isEmpty ? nil : name
         persistSession()
     }
 
@@ -595,7 +630,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return
         }
         guard let tab = tabManager.activeTab else { return }
-        let cwd = (tab.activePane as? GhosttySurfaceView)?.currentPwd
+        let cwd = tab.activePane?.paneSurface?.currentPwd
             ?? tab.lastCwd
         ensureFileBrowser().present(
             root: URL(fileURLWithPath: SessionStore.validatedCwd(cwd)))
@@ -613,8 +648,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         browser.onChangeDirectory = { [weak self] url in
             guard let self,
-                  let pane = self.tabManager.activeTab?.activePane
-                    as? GhosttySurfaceView else { return }
+                  let pane = self.tabManager.activeTab?.activePane?.paneSurface
+            else { return }
             // cd only works at a prompt; don't type into vim/htop.
             guard pane.foregroundCommand == nil else {
                 NSSound.beep()
@@ -672,7 +707,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         // first responder, skipping becomeFirstResponder — re-assert the
         // ghostty-level focus so keyboard input actually lands there.
         for other in tabManager.activeTab?.panes ?? [] {
-            guard let surfaceView = other as? GhosttySurfaceView,
+            guard let surfaceView = other.paneSurface,
                   let surface = surfaceView.surface else { continue }
             ghostty_surface_set_focus(surface, other === pane)
         }

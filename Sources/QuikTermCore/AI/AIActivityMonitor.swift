@@ -252,7 +252,7 @@ public final class AIActivityMonitor {
 
     private func doInspect(_ pane: NSView) -> (name: String, pid: pid_t)? {
         if let inspect { return inspect(pane) }
-        guard let surfaceView = pane as? GhosttySurfaceView,
+        guard let surfaceView = pane.paneSurface,
               let pid = surfaceView.foregroundProcessID else { return nil }
         return AIProcess.aiCLI(startingAt: pid, matching: aiNames)
     }
