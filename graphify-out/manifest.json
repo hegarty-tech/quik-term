@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1784293609.1873798,
-    "ast_hash": "0356aa853aa6d133dbb4a8e115123ee6",
+    "mtime": 1784294103.603466,
+    "ast_hash": "8c8e37d4a2ea7585eba253be3462a26d",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
