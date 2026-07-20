@@ -23,7 +23,10 @@ public final class GhosttyRuntime {
 
     public init() throws {
         guard let config = ghostty_config_new() else { throw GhosttyError.configFailed }
-        // Reuse the user's regular Ghostty config for fonts/theme/shell-integration.
+        // QuikTerm's own defaults go in first so the user's regular Ghostty
+        // config (fonts/theme/shell-integration), loaded next, wins any
+        // conflict.
+        Self.loadQuikTermDefaults(into: config)
         ghostty_config_load_default_files(config)
         ghostty_config_finalize(config)
         self.config = config
@@ -99,6 +102,24 @@ public final class GhosttyRuntime {
             throw GhosttyError.appFailed
         }
         self.app = app
+    }
+
+    /// Ghostty-config lines QuikTerm layers under the user's own config.
+    /// cmd+x acts as copy: a terminal has nothing to cut, and an unbound
+    /// cmd+x reads as a broken copy to macOS muscle memory.
+    static let quikTermDefaults = """
+        keybind = super+x=copy_to_clipboard
+        """
+
+    /// Parses `quikTermDefaults` into `config`. libghostty's C API only
+    /// loads config from files, so the snippet goes through a temp file.
+    static func loadQuikTermDefaults(into config: ghostty_config_t) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-ghostty-defaults-\(getpid())")
+        guard (try? quikTermDefaults.write(to: url, atomically: true, encoding: .utf8)) != nil
+        else { return }
+        defer { try? FileManager.default.removeItem(at: url) }
+        url.path.withCString { ghostty_config_load_file(config, $0) }
     }
 
     func tick() {

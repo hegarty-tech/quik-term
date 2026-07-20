@@ -11,6 +11,9 @@ A fast quake-style slide-in terminal for macOS, built on
   close, `cmd+1..9` jump, `ctrl+tab` cycle. Option-click a tab to close it.
 - Each tab's working directory is restored across relaunches.
 - Auto-hides on focus loss; pin button keeps it open.
+- Selecting text copies it (Ghostty's copy-on-select); `cmd+c` and
+  `cmd+x` both copy the selection explicitly — a terminal has nothing
+  to cut, so `cmd+x` is a copy alias.
 - Fonts/themes come from your regular [Ghostty config](https://ghostty.org/docs/config).
 - `cmd+h` (or the menu bar's "QuikTerm Help") shows every shortcut and
   feature in an in-panel overlay.

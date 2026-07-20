@@ -36,6 +36,7 @@ public final class HelpView: NSView {
                     ? "on — QuikTerm appears in the Dock and cmd+tab"
                     : "off — menu-bar only"),
                 ("drag inner edge", "resize the panel; size is remembered"),
+                ("cmd+c / cmd+x", "copy the selection (selecting with the mouse already copies)"),
                 ("cmd+q", config.confirmQuit
                     ? "quit (asks to confirm)"
                     : "quit immediately (confirm_quit = false)"),
