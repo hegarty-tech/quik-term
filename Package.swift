@@ -10,9 +10,19 @@ let package = Package(
     targets: [
         .binaryTarget(name: "GhosttyKit", path: "Frameworks/GhosttyKit.xcframework"),
         .target(
+            name: "QuikTermControl",
+            path: "Sources/QuikTermControl"
+        ),
+        .testTarget(
+            name: "QuikTermControlTests",
+            dependencies: ["QuikTermControl"],
+            path: "Tests/QuikTermControlTests"
+        ),
+        .target(
             name: "QuikTermCore",
             dependencies: [
                 "GhosttyKit",
+                "QuikTermControl",
                 .product(name: "TOMLKit", package: "TOMLKit"),
             ],
             path: "Sources/QuikTermCore",

@@ -1,0 +1,120 @@
+import Foundation
+
+/// Wire protocol for the control socket: one JSON request line in, one
+/// JSON response line out. AppKit-free so the CLI links only this target.
+public enum ControlErrorCode: String, Codable {
+    case badRequest = "bad_request"
+    case notFound = "not_found"
+    case paneBusy = "pane_busy"
+    case waitTimeout = "wait_timeout"
+}
+
+public struct ControlArgs: Codable, Equatable {
+    public var pane: String?
+    public var tab: String?
+    public var target: String?
+    public var text: String?
+    public var title: String?
+    public var cwd: String?
+    public var direction: String?
+    public var name: String?
+    public var wait: Bool?
+    public var timeout: Double?
+    public var history: Int?
+
+    public init(pane: String? = nil, tab: String? = nil, target: String? = nil,
+                text: String? = nil, title: String? = nil, cwd: String? = nil,
+                direction: String? = nil, name: String? = nil, wait: Bool? = nil,
+                timeout: Double? = nil, history: Int? = nil) {
+        self.pane = pane; self.tab = tab; self.target = target
+        self.text = text; self.title = title; self.cwd = cwd
+        self.direction = direction; self.name = name; self.wait = wait
+        self.timeout = timeout; self.history = history
+    }
+}
+
+public struct ControlRequest: Codable, Equatable {
+    public var v: Int
+    public var cmd: String
+    public var args: ControlArgs?
+
+    public init(v: Int = 1, cmd: String, args: ControlArgs? = nil) {
+        self.v = v; self.cmd = cmd; self.args = args
+    }
+}
+
+public struct PaneInfo: Codable, Equatable {
+    public var id: String
+    public var name: String?
+    public var pwd: String?
+    public var busy: Bool
+    public var focused: Bool
+    public var width: Int
+    public var height: Int
+
+    public init(id: String, name: String?, pwd: String?, busy: Bool,
+                focused: Bool, width: Int, height: Int) {
+        self.id = id; self.name = name; self.pwd = pwd; self.busy = busy
+        self.focused = focused; self.width = width; self.height = height
+    }
+}
+
+public struct TabInfo: Codable, Equatable {
+    public var id: String
+    public var position: Int
+    public var title: String
+    public var active: Bool
+    public var panes: [PaneInfo]
+
+    public init(id: String, position: Int, title: String, active: Bool, panes: [PaneInfo]) {
+        self.id = id; self.position = position; self.title = title
+        self.active = active; self.panes = panes
+    }
+}
+
+public struct ControlData: Codable, Equatable {
+    public var version: String?
+    public var tabs: [TabInfo]?
+    public var tab: String?
+    public var pane: String?
+    public var text: String?
+
+    public init(version: String? = nil, tabs: [TabInfo]? = nil,
+                tab: String? = nil, pane: String? = nil, text: String? = nil) {
+        self.version = version; self.tabs = tabs; self.tab = tab
+        self.pane = pane; self.text = text
+    }
+}
+
+public struct ControlResponse: Codable, Equatable {
+    public var ok: Bool
+    public var code: String?
+    public var error: String?
+    public var data: ControlData?
+
+    public init(ok: Bool, code: String? = nil, error: String? = nil, data: ControlData? = nil) {
+        self.ok = ok; self.code = code; self.error = error; self.data = data
+    }
+
+    public static func failure(_ code: ControlErrorCode, _ message: String) -> ControlResponse {
+        ControlResponse(ok: false, code: code.rawValue, error: message)
+    }
+}
+
+public enum ControlCodec {
+    /// nil on malformed JSON or a missing/invalid `v` — callers answer
+    /// with bad_request.
+    public static func decodeRequest(_ line: String) -> ControlRequest? {
+        try? JSONDecoder().decode(ControlRequest.self, from: Data(line.utf8))
+    }
+
+    /// Sorted keys so tests (and agents diffing output) see stable lines.
+    public static func encode(_ response: ControlResponse) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(response) else {
+            return #"{"error":"encoding failed","ok":false}"#
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+}

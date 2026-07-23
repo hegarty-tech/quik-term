@@ -1,0 +1,43 @@
+import XCTest
+
+@testable import QuikTermControl
+
+final class ControlProtocolTests: XCTestCase {
+    func testRequestDecodesFromWireLine() throws {
+        let line = #"{"v":1,"cmd":"run","args":{"pane":"%2","text":"make test","wait":true,"timeout":30}}"#
+        let req = try XCTUnwrap(ControlCodec.decodeRequest(line))
+        XCTAssertEqual(req.v, 1)
+        XCTAssertEqual(req.cmd, "run")
+        XCTAssertEqual(req.args?.pane, "%2")
+        XCTAssertEqual(req.args?.text, "make test")
+        XCTAssertEqual(req.args?.wait, true)
+        XCTAssertEqual(req.args?.timeout, 30)
+    }
+
+    func testMalformedLineDecodesToNil() {
+        XCTAssertNil(ControlCodec.decodeRequest("not json"))
+        XCTAssertNil(ControlCodec.decodeRequest(#"{"cmd":"list"}"#)) // missing v
+    }
+
+    func testResponseEncodesToSingleSortedLine() throws {
+        let resp = ControlResponse(
+            ok: false, code: ControlErrorCode.notFound.rawValue,
+            error: "no pane %9", data: nil)
+        let line = ControlCodec.encode(resp)
+        XCTAssertFalse(line.contains("\n"))
+        XCTAssertEqual(line, #"{"code":"not_found","error":"no pane %9","ok":false}"#)
+    }
+
+    func testResponseRoundTripsData() throws {
+        let data = ControlData(
+            version: nil,
+            tabs: [TabInfo(id: "@1", position: 1, title: "work", active: true,
+                           panes: [PaneInfo(id: "%1", name: nil, pwd: "/tmp",
+                                            busy: false, focused: true,
+                                            width: 800, height: 600)])],
+            tab: nil, pane: nil, text: nil)
+        let line = ControlCodec.encode(ControlResponse(ok: true, code: nil, error: nil, data: data))
+        let decoded = try JSONDecoder().decode(ControlResponse.self, from: Data(line.utf8))
+        XCTAssertEqual(decoded.data?.tabs?.first?.panes.first?.id, "%1")
+    }
+}
