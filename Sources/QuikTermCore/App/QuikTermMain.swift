@@ -50,8 +50,22 @@ public enum QuikTermMain {
         }
     }
 
+    /// AppKit tunables registered (not set) so a user-persisted value
+    /// still wins. NSAutoFillHeuristicControllerEnabled=false keeps
+    /// macOS 26's AutoFill heuristic from attaching its completion-list
+    /// remote view to the terminal — the view whose ViewBridge assertion
+    /// ("notified of NSStatusBarWindow but expected (null)") crashed the
+    /// app, and the source of email/SMS autofill popups over shell input.
+    /// Ghostty's own macOS app registers the same default.
+    static func registerSystemDefaults(into defaults: UserDefaults = .standard) {
+        defaults.register(defaults: [
+            "NSAutoFillHeuristicControllerEnabled": false,
+        ])
+    }
+
     public static func run() {
         installExceptionLogger()
+        registerSystemDefaults()
 
         // Must be the first libghostty call in the process.
         if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
