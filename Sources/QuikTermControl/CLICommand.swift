@@ -1,6 +1,10 @@
 import Foundation
 
-extension String: Error {}
+/// Parse failure: the message is the full usage/error text to print.
+public struct CLIParseError: Error, Equatable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+}
 
 public struct CLIInvocation: Equatable {
     public var request: ControlRequest
@@ -25,15 +29,15 @@ public enum CLICommand {
       ping
     """
 
-    public static func parse(_ argv: [String]) -> Result<CLIInvocation, String> {
+    public static func parse(_ argv: [String]) -> Result<CLIInvocation, CLIParseError> {
         var words = argv
         let json = words.removeAll(flag: "--json")
-        guard !words.isEmpty else { return .failure(usage) }
+        guard !words.isEmpty else { return .failure(CLIParseError(usage)) }
         let cmd = words.removeFirst()
         var args = ControlArgs()
 
-        func fail(_ msg: String) -> Result<CLIInvocation, String> {
-            .failure("\(msg)\n\n\(usage)")
+        func fail(_ msg: String) -> Result<CLIInvocation, CLIParseError> {
+            .failure(CLIParseError("\(msg)\n\n\(usage)"))
         }
         func takeOption(_ flag: String) -> String? { words.removeValue(after: flag) }
         func takePane() -> String? {
