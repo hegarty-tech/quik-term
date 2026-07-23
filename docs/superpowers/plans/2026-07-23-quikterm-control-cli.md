@@ -256,7 +256,7 @@ swift test && git add Package.swift Sources/QuikTermControl Tests/QuikTermContro
 
 **Interfaces:**
 - Consumes: `ControlRequest`, `ControlArgs` from Task 1.
-- Produces: `CLICommand.parse(_ argv: [String]) -> Result<CLIInvocation, String>` where `CLIInvocation` has `request: ControlRequest` and `json: Bool`. Failure String is the usage/error text. `CLICommand.usage: String`.
+- Produces: `CLICommand.parse(_ argv: [String]) -> Result<CLIInvocation, CLIParseError>` where `CLIInvocation` has `request: ControlRequest` and `json: Bool`, and `CLIParseError` is a small struct wrapping the usage/error text in `.message` (reviewer-flagged: a `String` failure type would force a retroactive `String: Error` conformance). `CLICommand.usage: String`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -377,15 +377,15 @@ public enum CLICommand {
       ping
     """
 
-    public static func parse(_ argv: [String]) -> Result<CLIInvocation, String> {
+    public static func parse(_ argv: [String]) -> Result<CLIInvocation, CLIParseError> {
         var words = argv
         let json = words.removeAll(flag: "--json")
         guard !words.isEmpty else { return .failure(usage) }
         let cmd = words.removeFirst()
         var args = ControlArgs()
 
-        func fail(_ msg: String) -> Result<CLIInvocation, String> {
-            .failure("\(msg)\n\n\(usage)")
+        func fail(_ msg: String) -> Result<CLIInvocation, CLIParseError> {
+            .failure(CLIParseError("\(msg)\n\n\(usage)"))
         }
         func takeOption(_ flag: String) -> String? { words.removeValue(after: flag) }
         func takePane() -> String? {
@@ -1947,7 +1947,7 @@ func fail(_ message: String) -> Never {
 
 let invocation: CLIInvocation
 switch CLICommand.parse(Array(CommandLine.arguments.dropFirst())) {
-case .failure(let usage): fail(usage)
+case .failure(let error): fail(error.message)
 case .success(let inv): invocation = inv
 }
 
