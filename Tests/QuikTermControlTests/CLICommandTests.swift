@@ -1,0 +1,77 @@
+import XCTest
+
+@testable import QuikTermControl
+
+final class CLICommandTests: XCTestCase {
+    private func parsed(_ argv: [String]) throws -> CLIInvocation {
+        try XCTUnwrap(try? CLICommand.parse(argv).get())
+    }
+
+    func testList() throws {
+        let inv = try parsed(["list", "--json"])
+        XCTAssertEqual(inv.request.cmd, "list")
+        XCTAssertTrue(inv.json)
+    }
+
+    func testRunWithWaitAndTimeout() throws {
+        let inv = try parsed(["run", "%2", "make test", "--wait", "--timeout", "60"])
+        XCTAssertEqual(inv.request.cmd, "run")
+        XCTAssertEqual(inv.request.args?.pane, "%2")
+        XCTAssertEqual(inv.request.args?.text, "make test")
+        XCTAssertEqual(inv.request.args?.wait, true)
+        XCTAssertEqual(inv.request.args?.timeout, 60)
+    }
+
+    func testRunDefaultsToFocusedPane() throws {
+        let inv = try parsed(["run", "echo hi"])
+        XCTAssertNil(inv.request.args?.pane)
+        XCTAssertEqual(inv.request.args?.text, "echo hi")
+    }
+
+    func testSplitDirectionAndName() throws {
+        let inv = try parsed(["split", "%1", "down", "--name", "logs"])
+        XCTAssertEqual(inv.request.args?.pane, "%1")
+        XCTAssertEqual(inv.request.args?.direction, "down")
+        XCTAssertEqual(inv.request.args?.name, "logs")
+    }
+
+    func testNewTabTitleAndCwd() throws {
+        let inv = try parsed(["new-tab", "--title", "build", "--cwd", "/tmp"])
+        XCTAssertEqual(inv.request.args?.title, "build")
+        XCTAssertEqual(inv.request.args?.cwd, "/tmp")
+    }
+
+    func testReadHistory() throws {
+        let inv = try parsed(["read", "%3", "--history", "200"])
+        XCTAssertEqual(inv.request.args?.pane, "%3")
+        XCTAssertEqual(inv.request.args?.history, 200)
+    }
+
+    func testFocusCloseNameTitlePing() throws {
+        XCTAssertEqual(try parsed(["focus", "@2"]).request.args?.target, "@2")
+        XCTAssertEqual(try parsed(["close", "%4"]).request.args?.target, "%4")
+        let name = try parsed(["name", "%1", "api server"])
+        XCTAssertEqual(name.request.args?.pane, "%1")
+        XCTAssertEqual(name.request.args?.text, "api server")
+        let nameFocused = try parsed(["name", "api server"])
+        XCTAssertNil(nameFocused.request.args?.pane)
+        XCTAssertEqual(nameFocused.request.args?.text, "api server")
+        let title = try parsed(["title", "@1", "frontend"])
+        XCTAssertEqual(title.request.args?.tab, "@1")
+        XCTAssertEqual(title.request.args?.text, "frontend")
+        XCTAssertEqual(try parsed(["ping"]).request.cmd, "ping")
+    }
+
+    func testErrors() {
+        // Unknown command, bad direction, focus without target, title
+        // without @tab, non-numeric timeout: all Result.failure with a
+        // message mentioning usage.
+        for argv in [[String]](arrayLiteral:
+            ["bogus"], ["split", "%1", "sideways"], ["focus"],
+            ["title", "frontend"], ["run", "ls", "--timeout", "soon"], []) {
+            if case .success = CLICommand.parse(argv) {
+                XCTFail("expected failure for \(argv)")
+            }
+        }
+    }
+}
