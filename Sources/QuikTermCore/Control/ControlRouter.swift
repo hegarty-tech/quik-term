@@ -115,8 +115,10 @@ final class ControlRouter {
         pane: String?, remaining: Double,
         completion: @escaping (ControlResponse) -> Void
     ) {
-        scheduler.after(Self.waitPollInterval) { [weak self] in
-            guard let self else { return }
+        // Strong capture on purpose: the poll chain must outlive external
+        // references to the router so completion fires exactly once. It
+        // self-terminates within the wait deadline, so nothing leaks.
+        scheduler.after(Self.waitPollInterval) { [self] in
             switch self.facade.paneBusy(pane) {
             case .failure(let failure): // pane died mid-wait
                 completion(.failure(failure.code, failure.message))

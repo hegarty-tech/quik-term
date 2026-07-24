@@ -154,4 +154,13 @@ final class ControlRouterTests: XCTestCase {
         let read = response(for: request("read"))
         XCTAssertEqual(read.data?.text, "screen")
     }
+
+    func testWaitCompletesEvenIfRouterReferenceDropped() {
+        var localRouter: ControlRouter? = ControlRouter(facade: facade, scheduler: scheduler)
+        var result: ControlResponse?
+        localRouter?.handle(line: request("run", ControlArgs(text: "ls", wait: true))) { result = $0 }
+        localRouter = nil
+        scheduler.advance(by: 0.5)
+        XCTAssertNotNil(result, "completion must fire even when the caller drops the router")
+    }
 }
