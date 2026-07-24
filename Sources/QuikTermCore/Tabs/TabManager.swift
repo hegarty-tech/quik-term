@@ -351,14 +351,23 @@ public final class TabManager {
         }
     }
 
+    /// Splits a specific pane (control CLI); pane may be the container or
+    /// its surface. Returns the new pane, focused.
+    @discardableResult
+    public func split(pane: NSView, cwd: String?, sideBySide: Bool) -> NSView? {
+        guard let tab = tab(for: pane) else { return nil }
+        let container = tab.panes.first { $0 === pane || $0.paneSurface === pane } ?? pane
+        let newPane = viewFactory(cwd)
+        tab.split(pane: container, newPane: newPane, sideBySide: sideBySide)
+        onChange?()
+        return newPane
+    }
+
     /// Splits the active pane of the active tab, focusing the new pane.
     @discardableResult
     public func splitActivePane(cwd: String?, sideBySide: Bool) -> NSView? {
         guard let tab = activeTab, let pane = tab.activePane else { return nil }
-        let newPane = viewFactory(cwd)
-        tab.split(pane: pane, newPane: newPane, sideBySide: sideBySide)
-        onChange?()
-        return newPane
+        return split(pane: pane, cwd: cwd, sideBySide: sideBySide)
     }
 
     /// Closes the pane wherever it lives; closes its tab when it was the

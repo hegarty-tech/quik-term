@@ -321,4 +321,22 @@ final class TabManagerTests: XCTestCase {
         tab.title = "user@machine: vim"
         XCTAssertEqual(tab.displayTitle, "Terminal")
     }
+
+    func testSplitSpecificPaneSplitsThatPaneNotTheActiveOne() {
+        let manager = TabManager(viewFactory: { _ in NSView() })
+        let tab = manager.newTab(cwd: nil)
+        let first = tab.panes[0]
+        manager.splitActivePane(cwd: nil, sideBySide: true) // active is now pane 2
+        let newPane = manager.split(pane: first, cwd: nil, sideBySide: false)
+        XCTAssertNotNil(newPane)
+        XCTAssertEqual(tab.panes.count, 3)
+        // The new pane sits right after `first` in pane order.
+        XCTAssertTrue(tab.panes[1] === newPane)
+    }
+
+    func testSplitUnknownPaneReturnsNil() {
+        let manager = TabManager(viewFactory: { _ in NSView() })
+        manager.newTab(cwd: nil)
+        XCTAssertNil(manager.split(pane: NSView(), cwd: nil, sideBySide: true))
+    }
 }
