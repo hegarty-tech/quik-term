@@ -82,6 +82,14 @@ final class ControlNameResolverTests: XCTestCase {
         XCTAssertEqual(resolve("logs", .either, tabs), .success(.pane("%1")))
     }
 
+    func testEitherKindPaneWinsEvenOverTwoTabMatches() {
+        let tabs = [
+            tab("@1", "logs", [pane("%1", "logs")]),
+            tab("@2", "logs", [pane("%2", nil)]),
+        ]
+        XCTAssertEqual(resolve("logs", .either, tabs), .success(.pane("%1")))
+    }
+
     func testEitherKindTwoPanesStillAmbiguousDespiteTab() {
         guard case .failure(.ambiguous(_, let candidates)) =
             resolve("logs", .either, world) else {

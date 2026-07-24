@@ -280,4 +280,18 @@ final class ControlRouterTests: XCTestCase {
         XCTAssertTrue(response(for: request("run", ControlArgs(pane: "%7", text: "ls"))).ok)
         XCTAssertEqual(facade.ranCommands.first?.pane, "%7")
     }
+
+    func testRunWithTabSigilIsBadRequest() {
+        let resp = response(for: request("run", ControlArgs(pane: "@2", text: "ls")))
+        XCTAssertEqual(resp.code, "bad_request")
+        XCTAssertEqual(resp.error, "@2 is a tab id, but this command targets a pane")
+        XCTAssertTrue(facade.ranCommands.isEmpty)
+    }
+
+    func testTitleWithPaneSigilIsBadRequest() {
+        let resp = response(for: request("title", ControlArgs(tab: "%3", text: "x")))
+        XCTAssertEqual(resp.code, "bad_request")
+        XCTAssertEqual(resp.error, "%3 is a pane id, but this command targets a tab")
+        XCTAssertTrue(facade.titled.isEmpty)
+    }
 }

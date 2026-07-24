@@ -22,9 +22,10 @@ name. Resolution order for a target string:
 3. Otherwise — a bare name, matched against the command's target kind:
    - pane commands (`run`, `read`, `name`, `split`): pane names
    - tab commands (`title`): tab titles
-   - dual commands (`focus`, `close`): both; if exactly one pane and one tab
-     match, **pane wins** (user decision). Two matches of the same kind are
-     still ambiguous.
+   - dual commands (`focus`, `close`): both; if exactly one pane matches,
+     the **pane wins** over any number of matching tabs (user decision).
+     Otherwise pane and tab matches are combined: zero total is
+     `not_found`, two or more are ambiguous.
 
 ## Matching rules
 

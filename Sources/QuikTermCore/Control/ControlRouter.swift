@@ -119,6 +119,12 @@ final class ControlRouter {
             switch ControlNameResolver.resolve(target: raw, kind: kind,
                                                tabs: facade.listTabs()) {
             case .success(let target):
+                if kind == .pane, case .tab = target {
+                    return .failure(.badRequest, "\(raw) is a tab id, but this command targets a pane")
+                }
+                if kind == .tab, case .pane = target {
+                    return .failure(.badRequest, "\(raw) is a pane id, but this command targets a tab")
+                }
                 field = target.id
                 return nil
             case .failure(let failure):

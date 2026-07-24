@@ -141,8 +141,10 @@ Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't
 type into vim by mistake. Exit codes: 0 ok, 1 error, 2 wait timeout.
 
-Targets can be names, not just ids: a bare name matches a pane name or
-tab title (case-insensitive), and `tab/pane` qualifies by tab when names
+Targets can be names, not just ids (case-insensitive): for pane commands
+(`run`, `read`, `name`, `split`) a bare name matches pane names, for
+`title` it matches tab titles, and for `focus`/`close` it matches both
+with the pane winning a tie. `tab/pane` qualifies by tab when names
 collide. An ambiguous name fails listing each match with its id —
 structured as `data.candidates` under `--json`, so an agent can retry by
 id in one step. For `run` and `name`, a bare-name target needs both
