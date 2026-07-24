@@ -7,6 +7,7 @@ final class FakeFacade: AppFacade {
     var tabs: [TabInfo] = []
     var busy = false
     var busyError: ControlFailure?
+    var busyAnswers: [Bool] = []
     var ranCommands: [(pane: String?, command: String)] = []
     var named: [(pane: String?, name: String)] = []
     var titled: [(tab: String, title: String)] = []
@@ -36,6 +37,7 @@ final class FakeFacade: AppFacade {
     }
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> {
         if let e = busyError { return .failure(e) }
+        if !busyAnswers.isEmpty { return .success(busyAnswers.removeFirst()) }
         return .success(busy)
     }
     func run(pane: String?, command: String) -> ControlFailure? {
@@ -57,11 +59,13 @@ final class ManualScheduler: ControlScheduling {
     }
 
     func advance(by seconds: Double) {
-        now += seconds
-        while let i = queue.firstIndex(where: { $0.0 <= now }) {
-            let (_, work) = queue.remove(at: i)
+        let target = now + seconds
+        while let i = queue.firstIndex(where: { $0.0 <= target }) {
+            let (time, work) = queue.remove(at: i)
+            now = time
             work()
         }
+        now = target
     }
 }
 
@@ -162,5 +166,45 @@ final class ControlRouterTests: XCTestCase {
         localRouter = nil
         scheduler.advance(by: 0.5)
         XCTAssertNotNil(result, "completion must fire even when the caller drops the router")
+    }
+
+    func testWaitReturnsScreenWhenPaneGoesIdle() {
+        facade.busyAnswers = [false, true, true, false] // submit, poll, poll, poll
+        var result: ControlResponse?
+        router.handle(line: request("run", ControlArgs(text: "make", wait: true))) {
+            result = $0
+        }
+        XCTAssertNil(result)
+        scheduler.advance(by: 0.5) // poll 1: busy
+        scheduler.advance(by: 0.5) // poll 2: busy
+        XCTAssertNil(result)
+        scheduler.advance(by: 0.5) // poll 3: idle → read screen
+        let resp = try! XCTUnwrap(result)
+        XCTAssertTrue(resp.ok)
+        XCTAssertEqual(resp.data?.text, "screen")
+    }
+
+    func testWaitTimesOutWithScreenIncluded() {
+        facade.busy = true
+        facade.busyAnswers = [false] // idle at submit; busy forever after
+        var result: ControlResponse?
+        router.handle(line: request("run", ControlArgs(text: "sleep 999", wait: true,
+                                                       timeout: 2))) {
+            result = $0
+        }
+        scheduler.advance(by: 2.5)
+        let resp = try! XCTUnwrap(result)
+        XCTAssertEqual(resp.code, "wait_timeout")
+        XCTAssertEqual(resp.data?.text, "screen")
+    }
+
+    func testWaitBusyCheckBeforeTypingStillApplies() {
+        // busy at request time refuses immediately even with --wait
+        facade.busy = true
+        facade.busyError = nil
+        // note: same as testRunRefusesBusyPane — but --wait must not
+        // change the refusal into a wait-for-my-turn.
+        let resp = response(for: request("run", ControlArgs(text: "ls", wait: true)))
+        XCTAssertEqual(resp.code, "pane_busy")
     }
 }
