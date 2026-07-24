@@ -1,0 +1,157 @@
+import QuikTermControl
+import XCTest
+
+@testable import QuikTermCore
+
+final class FakeFacade: AppFacade {
+    var tabs: [TabInfo] = []
+    var busy = false
+    var busyError: ControlFailure?
+    var ranCommands: [(pane: String?, command: String)] = []
+    var named: [(pane: String?, name: String)] = []
+    var titled: [(tab: String, title: String)] = []
+    var focused: [String] = []
+    var closed: [String] = []
+    var failEverythingWith: ControlFailure?
+    var screenText = "screen"
+
+    func appVersion() -> String { "test-1.0" }
+    func listTabs() -> [TabInfo] { tabs }
+    func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) { ("@9", "%9") }
+    func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure> {
+        if let f = failEverythingWith { return .failure(f) }
+        return .success("%8")
+    }
+    func focus(target: String) -> ControlFailure? {
+        focused.append(target); return failEverythingWith
+    }
+    func close(target: String) -> ControlFailure? {
+        closed.append(target); return failEverythingWith
+    }
+    func namePane(_ pane: String?, name: String) -> ControlFailure? {
+        named.append((pane, name)); return failEverythingWith
+    }
+    func titleTab(_ tab: String, title: String) -> ControlFailure? {
+        titled.append((tab, title)); return failEverythingWith
+    }
+    func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> {
+        if let e = busyError { return .failure(e) }
+        return .success(busy)
+    }
+    func run(pane: String?, command: String) -> ControlFailure? {
+        ranCommands.append((pane, command)); return failEverythingWith
+    }
+    func readText(pane: String?, history: Int?) -> Result<String, ControlFailure> {
+        if let f = failEverythingWith { return .failure(f) }
+        return .success(screenText)
+    }
+}
+
+/// Test scheduler: work runs only when the test calls advance().
+final class ManualScheduler: ControlScheduling {
+    private var queue: [(Double, () -> Void)] = []
+    private(set) var now: Double = 0
+
+    func after(_ seconds: Double, _ work: @escaping () -> Void) {
+        queue.append((now + seconds, work))
+    }
+
+    func advance(by seconds: Double) {
+        now += seconds
+        while let i = queue.firstIndex(where: { $0.0 <= now }) {
+            let (_, work) = queue.remove(at: i)
+            work()
+        }
+    }
+}
+
+final class ControlRouterTests: XCTestCase {
+    private var facade = FakeFacade()
+    private var scheduler = ManualScheduler()
+    private lazy var router = ControlRouter(facade: facade, scheduler: scheduler)
+
+    private func response(for line: String) -> ControlResponse {
+        var result: ControlResponse?
+        router.handle(line: line) { result = $0 }
+        return result ?? ControlResponse(ok: false, error: "no completion")
+    }
+
+    private func request(_ cmd: String, _ args: ControlArgs? = nil, v: Int = 1) -> String {
+        let encoder = JSONEncoder()
+        let data = try! encoder.encode(ControlRequest(v: v, cmd: cmd, args: args))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func testMalformedLineIsBadRequest() {
+        let resp = response(for: "🥕 not json")
+        XCTAssertEqual(resp.code, "bad_request")
+    }
+
+    func testWrongVersionIsBadRequest() {
+        XCTAssertEqual(response(for: request("ping", v: 2)).code, "bad_request")
+    }
+
+    func testUnknownCommandIsBadRequest() {
+        XCTAssertEqual(response(for: request("teleport")).code, "bad_request")
+    }
+
+    func testPing() {
+        let resp = response(for: request("ping"))
+        XCTAssertTrue(resp.ok)
+        XCTAssertEqual(resp.data?.version, "test-1.0")
+    }
+
+    func testListReturnsFacadeTabs() {
+        facade.tabs = [TabInfo(id: "@1", position: 1, title: "t", active: true, panes: [])]
+        XCTAssertEqual(response(for: request("list")).data?.tabs, facade.tabs)
+    }
+
+    func testNewTabReturnsIDs() {
+        let resp = response(for: request("new-tab"))
+        XCTAssertEqual(resp.data?.tab, "@9")
+        XCTAssertEqual(resp.data?.pane, "%9")
+    }
+
+    func testSplitMapsDirection() {
+        let resp = response(for: request("split", ControlArgs(direction: "right")))
+        XCTAssertEqual(resp.data?.pane, "%8")
+        XCTAssertEqual(response(for: request("split", ControlArgs(direction: "diagonal"))).code,
+                       "bad_request")
+    }
+
+    func testRunRefusesBusyPane() {
+        facade.busy = true
+        let resp = response(for: request("run", ControlArgs(text: "ls")))
+        XCTAssertEqual(resp.code, "pane_busy")
+        XCTAssertTrue(facade.ranCommands.isEmpty)
+    }
+
+    func testRunTypesIntoIdlePane() {
+        let resp = response(for: request("run", ControlArgs(pane: "%2", text: "ls")))
+        XCTAssertTrue(resp.ok)
+        XCTAssertEqual(facade.ranCommands.first?.pane, "%2")
+        XCTAssertEqual(facade.ranCommands.first?.command, "ls")
+    }
+
+    func testRunRequiresText() {
+        XCTAssertEqual(response(for: request("run")).code, "bad_request")
+    }
+
+    func testNotFoundPropagates() {
+        facade.failEverythingWith = ControlFailure(code: .notFound, message: "no pane %7")
+        let resp = response(for: request("focus", ControlArgs(target: "%7")))
+        XCTAssertEqual(resp.code, "not_found")
+        XCTAssertEqual(resp.error, "no pane %7")
+    }
+
+    func testNameTitleFocusCloseReadHappyPaths() {
+        XCTAssertTrue(response(for: request("name", ControlArgs(text: "api"))).ok)
+        XCTAssertEqual(facade.named.first?.name, "api")
+        XCTAssertTrue(response(for: request("title", ControlArgs(tab: "@1", text: "x"))).ok)
+        XCTAssertEqual(facade.titled.first?.tab, "@1")
+        XCTAssertTrue(response(for: request("focus", ControlArgs(target: "@1"))).ok)
+        XCTAssertTrue(response(for: request("close", ControlArgs(target: "%1"))).ok)
+        let read = response(for: request("read"))
+        XCTAssertEqual(read.data?.text, "screen")
+    }
+}

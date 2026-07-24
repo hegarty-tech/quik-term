@@ -1,0 +1,30 @@
+import QuikTermControl
+
+/// A control-command failure with its wire code. Messages are meant for
+/// agents' logs — short, factual, includes the offending handle.
+struct ControlFailure: Error, Equatable {
+    let code: ControlErrorCode
+    let message: String
+}
+
+/// Everything the control router may do to the app, and nothing more.
+/// AppDelegate implements it against TabManager; tests implement fakes.
+/// All calls arrive on the main thread. `pane: nil` means the focused pane.
+protocol AppFacade: AnyObject {
+    func appVersion() -> String
+    func listTabs() -> [TabInfo]
+    func newTab(cwd: String?, title: String?) -> (tab: String, pane: String)
+    func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure>
+    func focus(target: String) -> ControlFailure?
+    func close(target: String) -> ControlFailure?
+    func namePane(_ pane: String?, name: String) -> ControlFailure?
+    func titleTab(_ tab: String, title: String) -> ControlFailure?
+    func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure>
+    func run(pane: String?, command: String) -> ControlFailure?
+    func readText(pane: String?, history: Int?) -> Result<String, ControlFailure>
+}
+
+/// Seam for time so wait-loops test with a manual clock.
+protocol ControlScheduling: AnyObject {
+    func after(_ seconds: Double, _ work: @escaping () -> Void)
+}

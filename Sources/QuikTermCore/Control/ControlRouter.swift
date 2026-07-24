@@ -1,0 +1,156 @@
+import Foundation
+import QuikTermControl
+
+/// Wire line in, response out. Owns request validation and the
+/// run-with-wait polling loop; everything stateful goes through AppFacade.
+final class ControlRouter {
+    static let waitPollInterval = 0.5
+    static let defaultWaitTimeout = 30.0
+
+    private let facade: AppFacade
+    private let scheduler: ControlScheduling
+
+    init(facade: AppFacade, scheduler: ControlScheduling) {
+        self.facade = facade
+        self.scheduler = scheduler
+    }
+
+    func handle(line: String, completion: @escaping (ControlResponse) -> Void) {
+        guard let request = ControlCodec.decodeRequest(line) else {
+            return completion(.failure(.badRequest, "malformed request"))
+        }
+        guard request.v == 1 else {
+            return completion(.failure(.badRequest, "unsupported protocol version \(request.v)"))
+        }
+        let args = request.args ?? ControlArgs()
+
+        switch request.cmd {
+        case "ping":
+            completion(ControlResponse(ok: true, data: ControlData(version: facade.appVersion())))
+
+        case "list":
+            completion(ControlResponse(ok: true, data: ControlData(tabs: facade.listTabs())))
+
+        case "new-tab":
+            let (tab, pane) = facade.newTab(cwd: args.cwd, title: args.title)
+            completion(ControlResponse(ok: true, data: ControlData(tab: tab, pane: pane)))
+
+        case "split":
+            let sideBySide: Bool
+            switch args.direction {
+            case "right": sideBySide = true
+            case "down": sideBySide = false
+            default:
+                return completion(.failure(.badRequest, "split direction must be right or down"))
+            }
+            complete(facade.split(pane: args.pane, sideBySide: sideBySide, name: args.name)
+                .map { ControlData(pane: $0) }, completion)
+
+        case "focus":
+            guard let target = args.target else {
+                return completion(.failure(.badRequest, "focus needs a target"))
+            }
+            complete(facade.focus(target: target), completion)
+
+        case "close":
+            guard let target = args.target else {
+                return completion(.failure(.badRequest, "close needs a target"))
+            }
+            complete(facade.close(target: target), completion)
+
+        case "name":
+            guard let text = args.text else {
+                return completion(.failure(.badRequest, "name needs text"))
+            }
+            complete(facade.namePane(args.pane, name: text), completion)
+
+        case "title":
+            guard let tab = args.tab, let text = args.text else {
+                return completion(.failure(.badRequest, "title needs a tab and text"))
+            }
+            complete(facade.titleTab(tab, title: text), completion)
+
+        case "run":
+            guard let command = args.text else {
+                return completion(.failure(.badRequest, "run needs a command"))
+            }
+            handleRun(command: command, args: args, completion: completion)
+
+        case "read":
+            complete(facade.readText(pane: args.pane, history: args.history)
+                .map { ControlData(text: $0) }, completion)
+
+        default:
+            completion(.failure(.badRequest, "unknown command: \(request.cmd)"))
+        }
+    }
+
+    private func handleRun(
+        command: String, args: ControlArgs,
+        completion: @escaping (ControlResponse) -> Void
+    ) {
+        switch facade.paneBusy(args.pane) {
+        case .failure(let failure):
+            return completion(.failure(failure.code, failure.message))
+        case .success(true):
+            return completion(.failure(.paneBusy, "pane's foreground process is not an idle shell"))
+        case .success(false):
+            break
+        }
+        if let failure = facade.run(pane: args.pane, command: command) {
+            return completion(.failure(failure.code, failure.message))
+        }
+        guard args.wait == true else {
+            return completion(ControlResponse(ok: true))
+        }
+        let deadline = args.timeout ?? Self.defaultWaitTimeout
+        pollUntilIdle(pane: args.pane, remaining: deadline, completion: completion)
+    }
+
+    /// Waits for the shell prompt to come back: the command's process is
+    /// the pane's foreground process while it runs, so busy==false means
+    /// done. The first poll is one interval in — a command needs a moment
+    /// to even start, and an instant busy-check would race it.
+    private func pollUntilIdle(
+        pane: String?, remaining: Double,
+        completion: @escaping (ControlResponse) -> Void
+    ) {
+        scheduler.after(Self.waitPollInterval) { [weak self] in
+            guard let self else { return }
+            switch self.facade.paneBusy(pane) {
+            case .failure(let failure): // pane died mid-wait
+                completion(.failure(failure.code, failure.message))
+            case .success(false):
+                self.complete(self.facade.readText(pane: pane, history: nil)
+                    .map { ControlData(text: $0) }, completion)
+            case .success(true):
+                let left = remaining - Self.waitPollInterval
+                if left <= 0 {
+                    let screen = (try? self.facade.readText(pane: pane, history: nil).get()) ?? ""
+                    var resp = ControlResponse.failure(.waitTimeout, "command still running")
+                    resp.data = ControlData(text: screen)
+                    completion(resp)
+                } else {
+                    self.pollUntilIdle(pane: pane, remaining: left, completion: completion)
+                }
+            }
+        }
+    }
+
+    private func complete(
+        _ result: Result<ControlData, ControlFailure>,
+        _ completion: (ControlResponse) -> Void
+    ) {
+        switch result {
+        case .success(let data): completion(ControlResponse(ok: true, data: data))
+        case .failure(let failure): completion(.failure(failure.code, failure.message))
+        }
+    }
+
+    private func complete(
+        _ failure: ControlFailure?, _ completion: (ControlResponse) -> Void
+    ) {
+        if let failure { completion(.failure(failure.code, failure.message)) }
+        else { completion(ControlResponse(ok: true)) }
+    }
+}
