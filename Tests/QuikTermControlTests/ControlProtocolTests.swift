@@ -50,4 +50,28 @@ final class ControlProtocolTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ControlResponse.self, from: Data(line.utf8))
         XCTAssertEqual(decoded.data?.tabs?.first?.panes.first?.id, "%1")
     }
+
+    func testAmbiguousResponseEncodesCandidates() {
+        var resp = ControlResponse.failure(.ambiguous, "\"logs\" is ambiguous — matches:")
+        resp.data = ControlData(candidates: [
+            CandidateInfo(id: "%3", kind: "pane", tab: "build", name: "logs")
+        ])
+        let line = ControlCodec.encode(resp)
+        XCTAssertTrue(line.contains(#""code":"ambiguous""#), line)
+        XCTAssertTrue(
+            line.contains(#""candidates":[{"id":"%3","kind":"pane","name":"logs","tab":"build"}]"#),
+            line)
+    }
+
+    func testCandidatesRoundTrip() throws {
+        let original = ControlResponse(
+            ok: false, code: "ambiguous", error: "ambiguous",
+            data: ControlData(candidates: [
+                CandidateInfo(id: "%3", kind: "pane", tab: "build", name: "logs"),
+                CandidateInfo(id: "@2", kind: "tab", tab: nil, name: "logs"),
+            ]))
+        let line = ControlCodec.encode(original)
+        let decoded = try JSONDecoder().decode(ControlResponse.self, from: Data(line.utf8))
+        XCTAssertEqual(decoded, original)
+    }
 }

@@ -7,6 +7,7 @@ public enum ControlErrorCode: String, Codable {
     case notFound = "not_found"
     case paneBusy = "pane_busy"
     case waitTimeout = "wait_timeout"
+    case ambiguous = "ambiguous"
 }
 
 public struct ControlArgs: Codable, Equatable {
@@ -72,17 +73,31 @@ public struct TabInfo: Codable, Equatable {
     }
 }
 
+/// One match for an ambiguous name — enough for a caller to retry by id.
+public struct CandidateInfo: Codable, Equatable {
+    public var id: String
+    public var kind: String        // "pane" | "tab"
+    public var tab: String?        // containing tab title; nil for tabs
+    public var name: String
+
+    public init(id: String, kind: String, tab: String?, name: String) {
+        self.id = id; self.kind = kind; self.tab = tab; self.name = name
+    }
+}
+
 public struct ControlData: Codable, Equatable {
     public var version: String?
     public var tabs: [TabInfo]?
     public var tab: String?
     public var pane: String?
     public var text: String?
+    public var candidates: [CandidateInfo]?
 
     public init(version: String? = nil, tabs: [TabInfo]? = nil,
-                tab: String? = nil, pane: String? = nil, text: String? = nil) {
+                tab: String? = nil, pane: String? = nil, text: String? = nil,
+                candidates: [CandidateInfo]? = nil) {
         self.version = version; self.tabs = tabs; self.tab = tab
-        self.pane = pane; self.text = text
+        self.pane = pane; self.text = text; self.candidates = candidates
     }
 }
 
