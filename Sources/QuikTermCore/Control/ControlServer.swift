@@ -48,7 +48,11 @@ final class ControlServer {
             throw ControlServerError.bind(errno)
         }
         // The socket is a command channel into the user's shells — owner only.
-        chmod(socketPath, 0o600)
+        guard chmod(socketPath, 0o600) == 0 else {
+            Darwin.close(fd)
+            unlink(socketPath)
+            throw ControlServerError.chmod(errno)
+        }
         guard Darwin.listen(fd, 16) == 0 else {
             Darwin.close(fd)
             throw ControlServerError.listen(errno)
@@ -57,6 +61,7 @@ final class ControlServer {
         listenFD = fd
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptOne() }
+        source.setCancelHandler { Darwin.close(fd) }
         source.resume()
         acceptSource = source
     }
@@ -64,18 +69,18 @@ final class ControlServer {
     func stop() {
         acceptSource?.cancel()
         acceptSource = nil
-        if listenFD >= 0 {
-            Darwin.close(listenFD)
-            listenFD = -1
-        }
+        listenFD = -1
         unlink(socketPath)
     }
 
     private func acceptOne() {
         let fd = accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
+        // Silent clients must not pin a worker thread; 10s is generous for a one-line request.
+        var tv = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         // Each connection is tiny (one line in, one out); a global-queue
-        // blocking read keeps the code simple and can't wedge the app.
+        // blocking read keeps the code simple and can't wedge the main thread.
         DispatchQueue.global(qos: .userInitiated).async { [handler] in
             guard let line = Self.readLine(fd) else {
                 Darwin.close(fd)
@@ -106,5 +111,5 @@ final class ControlServer {
 }
 
 enum ControlServerError: Error {
-    case socket(Int32), bind(Int32), listen(Int32), pathTooLong
+    case socket(Int32), bind(Int32), listen(Int32), chmod(Int32), pathTooLong
 }
