@@ -74,6 +74,7 @@ public final class HelpView: NSView {
             Section(title: "Control CLI", items: [
                 ("quikterm", "bundled CLI drives QuikTerm (menu bar → Install CLI…)"),
                 ("list / new-tab / split / run / read", "agents can open, name, drive, and inspect panes"),
+                ("names as targets", "run logs …, read build/logs — %N/@N ids always work"),
                 ("--json", "machine-readable output for scripts and AI agents"),
             ]),
             Section(title: "File browser — cmd+shift+f", items: [

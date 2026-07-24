@@ -133,13 +133,21 @@ updates — no reinstall needed.
     quikterm list                       # tabs and panes with stable ids
     quikterm new-tab --title build      # open + name a tab
     quikterm split %1 right --name logs # split a pane
-    quikterm run %2 "make test" --wait  # type a command, wait, get the screen
-    quikterm read %2 --history 200      # dump a pane's screen (+ scrollback)
+    quikterm run logs "make test" --wait # type a command, wait, get the screen
+    quikterm read build/logs --history 200 # dump a pane's screen (+ scrollback)
     quikterm name %2 "api server"       # rename a pane
 
 Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't
 type into vim by mistake. Exit codes: 0 ok, 1 error, 2 wait timeout.
+
+Targets can be names, not just ids: a bare name matches a pane name or
+tab title (case-insensitive), and `tab/pane` qualifies by tab when names
+collide. An ambiguous name fails listing each match with its id —
+structured as `data.candidates` under `--json`, so an agent can retry by
+id in one step. For `run` and `name`, a bare-name target needs both
+positionals: `quikterm run logs` runs the command `logs` in the focused
+pane, `quikterm run logs "make test"` targets the pane named `logs`.
 
 **Using it from an AI agent** (Claude Code, etc.): once the symlink is
 installed, agents can drive your terminal by shelling out to `quikterm`
