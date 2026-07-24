@@ -207,4 +207,77 @@ final class ControlRouterTests: XCTestCase {
         let resp = response(for: request("run", ControlArgs(text: "ls", wait: true)))
         XCTAssertEqual(resp.code, "pane_busy")
     }
+
+    /// build: %1 "logs" (focused) • deploy: %2 "logs"
+    private func namedWorld() {
+        facade.tabs = [
+            TabInfo(id: "@1", position: 1, title: "build", active: true, panes: [
+                PaneInfo(id: "%1", name: "logs", pwd: nil, busy: false,
+                         focused: true, width: 80, height: 24)
+            ]),
+            TabInfo(id: "@2", position: 2, title: "deploy", active: false, panes: [
+                PaneInfo(id: "%2", name: "logs", pwd: nil, busy: false,
+                         focused: false, width: 80, height: 24)
+            ]),
+        ]
+    }
+
+    func testRunResolvesPathTargetToPaneID() {
+        namedWorld()
+        let resp = response(for: request("run", ControlArgs(pane: "deploy/logs", text: "ls")))
+        XCTAssertTrue(resp.ok)
+        XCTAssertEqual(facade.ranCommands.first?.pane, "%2")
+    }
+
+    func testAmbiguousNameReturnsStructuredCandidates() {
+        namedWorld()
+        let resp = response(for: request("read", ControlArgs(pane: "logs")))
+        XCTAssertEqual(resp.code, "ambiguous")
+        XCTAssertEqual(resp.data?.candidates, [
+            CandidateInfo(id: "%1", kind: "pane", tab: "build", name: "logs"),
+            CandidateInfo(id: "%2", kind: "pane", tab: "deploy", name: "logs"),
+        ])
+    }
+
+    func testFocusResolvesUniquePaneNameAndPaneWinsOverTab() {
+        facade.tabs = [
+            TabInfo(id: "@1", position: 1, title: "logs", active: true, panes: [
+                PaneInfo(id: "%1", name: "logs", pwd: nil, busy: false,
+                         focused: true, width: 80, height: 24)
+            ])
+        ]
+        XCTAssertTrue(response(for: request("focus", ControlArgs(target: "logs"))).ok)
+        XCTAssertEqual(facade.focused, ["%1"])
+    }
+
+    func testTitleResolvesTabName() {
+        namedWorld()
+        XCTAssertTrue(response(for: request("title", ControlArgs(tab: "deploy", text: "x"))).ok)
+        XCTAssertEqual(facade.titled.first?.tab, "@2")
+    }
+
+    func testUnknownNameIsNotFound() {
+        namedWorld()
+        XCTAssertEqual(response(for: request("read", ControlArgs(pane: "nope"))).code,
+                       "not_found")
+    }
+
+    func testWaitRunsAgainstResolvedPane() {
+        namedWorld()
+        facade.busyAnswers = [false, false] // idle at submit; idle at first poll
+        var result: ControlResponse?
+        router.handle(line: request("run", ControlArgs(pane: "deploy/logs", text: "ls",
+                                                       wait: true))) {
+            result = $0
+        }
+        XCTAssertEqual(facade.ranCommands.first?.pane, "%2")
+        scheduler.advance(by: 0.5)
+        XCTAssertEqual(try? XCTUnwrap(result).ok, true)
+    }
+
+    func testSigilTargetsBypassNameResolution() {
+        // No tabs set on the facade: a name would fail, an id must not.
+        XCTAssertTrue(response(for: request("run", ControlArgs(pane: "%7", text: "ls"))).ok)
+        XCTAssertEqual(facade.ranCommands.first?.pane, "%7")
+    }
 }

@@ -22,7 +22,10 @@ final class ControlRouter {
         guard request.v == 1 else {
             return completion(.failure(.badRequest, "unsupported protocol version \(request.v)"))
         }
-        let args = request.args ?? ControlArgs()
+        var args = request.args ?? ControlArgs()
+        if let errorResponse = resolveNames(in: &args) {
+            return completion(errorResponse)
+        }
 
         switch request.cmd {
         case "ping":
@@ -105,6 +108,37 @@ final class ControlRouter {
         }
         let deadline = args.timeout ?? Self.defaultWaitTimeout
         pollUntilIdle(pane: args.pane, remaining: deadline, completion: completion)
+    }
+
+    /// Resolves name-form targets to %/@ ids against the live tab
+    /// snapshot before dispatch. Each field has a fixed namespace:
+    /// pane → panes, tab → tabs, target → either (pane wins).
+    private func resolveNames(in args: inout ControlArgs) -> ControlResponse? {
+        func fix(_ field: inout String?, _ kind: TargetKind) -> ControlResponse? {
+            guard let raw = field else { return nil }
+            switch ControlNameResolver.resolve(target: raw, kind: kind,
+                                               tabs: facade.listTabs()) {
+            case .success(let target):
+                field = target.id
+                return nil
+            case .failure(let failure):
+                return Self.response(for: failure)
+            }
+        }
+        return fix(&args.pane, .pane) ?? fix(&args.tab, .tab) ?? fix(&args.target, .either)
+    }
+
+    private static func response(for failure: ResolveFailure) -> ControlResponse {
+        switch failure {
+        case .badRequest(let message):
+            return .failure(.badRequest, message)
+        case .notFound(let message):
+            return .failure(.notFound, message)
+        case .ambiguous(let message, let candidates):
+            var response = ControlResponse.failure(.ambiguous, message)
+            response.data = ControlData(candidates: candidates)
+            return response
+        }
     }
 
     /// Waits for the shell prompt to come back: the command's process is
