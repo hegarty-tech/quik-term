@@ -115,7 +115,8 @@ dedicated `resolve` protocol command (same races, more surface).
 - Resolver unit tests (pure function, bulk of coverage): unique bare name,
   case-insensitive match, path form, ambiguous across tabs, ambiguous
   within one tab, pane-wins for dual kind, tab-only kind, not-found, sigil
-  passthrough, slash-named pane unreachable by path, empty target.
+  passthrough, first-slash split (slash-y pane names addressable), empty
+  target.
 - CLICommand tests: relaxed guards; run/name one-vs-two positional rule.
 - ControlRouter tests (mock facade): end-to-end name → action; `ambiguous`
   error code and structured candidates.
