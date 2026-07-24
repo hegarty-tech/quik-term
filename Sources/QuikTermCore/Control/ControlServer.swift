@@ -64,7 +64,10 @@ final class ControlServer {
 
         listenFD = fd
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in self?.acceptOne() }
+        // Capture fd by value (mirroring the cancel handler below) rather than
+        // reading self.listenFD from the event handler: stop() writes -1 to
+        // that property from the caller's thread, racing this queue's reads.
+        source.setEventHandler { [weak self] in self?.acceptOne(listenFD: fd) }
         source.setCancelHandler { Darwin.close(fd) }
         source.resume()
         acceptSource = source
@@ -77,9 +80,14 @@ final class ControlServer {
         unlink(socketPath)
     }
 
-    private func acceptOne() {
+    private func acceptOne(listenFD: Int32) {
         let fd = accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
+        // A reply to a client that's already gone (e.g. `quikterm run --wait`
+        // interrupted before the reply, up to `readTimeout` later) must fail
+        // with EPIPE, not raise SIGPIPE and kill the app.
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         // SO_RCVTIMEO is per-read; a slow-trickling client is bounded by the 1MB cap, not the timeout.
         let floorTimeout = floor(readTimeout)
         var tv = timeval(tv_sec: Int(floorTimeout), tv_usec: Int32((readTimeout - floorTimeout) * 1_000_000))
@@ -88,6 +96,9 @@ final class ControlServer {
             Darwin.close(fd)
             return
         }
+        // Same bound on the write side: a connected-but-not-reading client
+        // gets dropped rather than stalling the server on a full send buffer.
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         // Each connection is tiny (one line in, one out); a global-queue
         // blocking read keeps the code simple and can't wedge the main thread.
         DispatchQueue.global(qos: .userInitiated).async { [handler] in
@@ -96,9 +107,15 @@ final class ControlServer {
                 return
             }
             handler(line) { response in
-                let payload = response + "\n"
-                payload.withCString { _ = Darwin.write(fd, $0, strlen($0)) }
-                Darwin.close(fd)
+                // The handler may invoke this from any thread it likes (main,
+                // for most commands); hop the write+close off so a stalled or
+                // vanished client can never block the caller.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let payload = response + "\n"
+                    // Best-effort reply; the connection is closed either way.
+                    payload.withCString { _ = Darwin.write(fd, $0, strlen($0)) }
+                    Darwin.close(fd)
+                }
             }
         }
     }

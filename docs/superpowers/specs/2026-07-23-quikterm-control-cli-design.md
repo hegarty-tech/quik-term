@@ -78,7 +78,7 @@ palette commands use, including the existing idle-shell guard: if the
 pane's foreground process is not an idle shell, respond `pane_busy`
 (exit 1) rather than typing into vim/ssh/etc. With `--wait` (default
 timeout 30 s): after sending, watch the pane via the existing
-foreground-process + CPU-quiet detection; when idle, respond with the
+foreground-process detection; when idle, respond with the
 pane's visible screen text. On timeout: `wait_timeout`, exit 2, current
 screen text included, command left running.
 
@@ -95,7 +95,7 @@ Connection-per-request; newline-delimited JSON.
 ```
 → {"v":1,"cmd":"run","args":{"pane":"%2","text":"make test","wait":true,"timeout":30}}
 ← {"ok":true,"data":{…}}
-← {"ok":false,"code":"pane_not_found","error":"no pane %2"}
+← {"ok":false,"code":"not_found","error":"no pane %2"}
 ```
 
 `v` is checked first; unknown versions get a clear `bad_request`.

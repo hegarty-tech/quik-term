@@ -39,6 +39,11 @@ let connected = withUnsafePointer(to: &addr) {
 guard connected == 0 else {
     fail("QuikTerm isn't running (or is an old version without the control socket)")
 }
+// A server reply after we've already given up (or a peer that vanishes
+// mid-write) must fail with EPIPE, not raise SIGPIPE and kill the CLI
+// with signal 141 instead of printing an error.
+var noSigPipe: Int32 = 1
+setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
 let payload = ControlCodec.encodeRequestLine(invocation.request) + "\n"
 let bytes = Array(payload.utf8)

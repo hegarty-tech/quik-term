@@ -91,6 +91,34 @@ final class ControlServerTests: XCTestCase {
         XCTAssertEqual(try roundTrip("hello"), "late:hello")
     }
 
+    func testReplyToClosedPeerDoesNotCrash() throws {
+        // Synchronize on the request actually being read before we vanish:
+        // accept() on a peer that has *already* fully closed before the
+        // server even gets to it is a distinct (and uninteresting) macOS
+        // edge case. The scenario under test is the real one — server has
+        // the request, client is gone by the time the reply is attempted.
+        let received = expectation(description: "handler received line")
+        let replied = expectation(description: "handler replied")
+        let server = ControlServer(socketPath: socketPath) { line, reply in
+            received.fulfill()
+            // Delay so the client is gone before the reply write happens.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                reply("late:" + line)
+                replied.fulfill()
+            }
+        }
+        self.server = server
+        try server.start()
+        let fd = try connectedSocket()
+        _ = "hello\n".withCString { Darwin.write(fd, $0, strlen($0)) }
+        wait(for: [received], timeout: 5)
+        Darwin.close(fd) // vanish before the reply
+        wait(for: [replied], timeout: 5)
+        // Surviving to this line IS the assertion: without SO_NOSIGPIPE the
+        // write raises SIGPIPE and kills the test process.
+        XCTAssertTrue(true)
+    }
+
     func testSilentClientIsDisconnected() throws {
         // Server must not hold a connect-and-say-nothing client forever.
         let server = ControlServer(socketPath: socketPath, readTimeout: 0.3) { line, reply in
