@@ -74,4 +74,42 @@ final class CLICommandTests: XCTestCase {
             }
         }
     }
+
+    func testFocusCloseTitleAcceptBareNames() throws {
+        XCTAssertEqual(try parsed(["focus", "logs"]).request.args?.target, "logs")
+        XCTAssertEqual(try parsed(["close", "build/logs"]).request.args?.target, "build/logs")
+        let title = try parsed(["title", "build", "new title"])
+        XCTAssertEqual(title.request.args?.tab, "build")
+        XCTAssertEqual(title.request.args?.text, "new title")
+    }
+
+    func testRunOnePositionalIsTheCommand() throws {
+        let inv = try parsed(["run", "logs"])
+        XCTAssertNil(inv.request.args?.pane)
+        XCTAssertEqual(inv.request.args?.text, "logs")
+    }
+
+    func testRunTwoPositionalsFirstIsTheTarget() throws {
+        let inv = try parsed(["run", "logs", "make test", "--wait"])
+        XCTAssertEqual(inv.request.args?.pane, "logs")
+        XCTAssertEqual(inv.request.args?.text, "make test")
+        XCTAssertEqual(inv.request.args?.wait, true)
+    }
+
+    func testNameTwoPositionalsFirstIsTheTarget() throws {
+        let inv = try parsed(["name", "logs", "api server"])
+        XCTAssertEqual(inv.request.args?.pane, "logs")
+        XCTAssertEqual(inv.request.args?.text, "api server")
+    }
+
+    func testSplitBareTargetBeforeDirection() throws {
+        let inv = try parsed(["split", "logs", "right"])
+        XCTAssertEqual(inv.request.args?.pane, "logs")
+        XCTAssertEqual(inv.request.args?.direction, "right")
+        XCTAssertNil(try parsed(["split", "down"]).request.args?.pane)
+    }
+
+    func testReadBareTarget() throws {
+        XCTAssertEqual(try parsed(["read", "build/logs"]).request.args?.pane, "build/logs")
+    }
 }

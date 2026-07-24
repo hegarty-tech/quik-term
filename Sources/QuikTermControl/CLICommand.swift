@@ -11,22 +11,28 @@ public struct CLIInvocation: Equatable {
     public var json: Bool
 }
 
-/// argv → ControlRequest. Positional pane/tab arguments are recognized
-/// by their sigil (%/@) so `run "make test"` and `run %2 "make test"`
-/// both parse without ambiguity.
+/// argv → ControlRequest. A positional target is a %/@ id, a bare name,
+/// or a tab/pane path; for commands with a required argument after the
+/// optional target (run/name/split), a bare-name target must be followed
+/// by that argument, so a single positional is never ambiguous.
 public enum CLICommand {
     public static let usage = """
     usage: quikterm <command> [args] [--json]
       list
       new-tab [--title T] [--cwd D]
-      split [%pane] right|down [--name N]
-      focus <@tab|%pane>
-      close <@tab|%pane>
-      name [%pane] <text>
-      title <@tab> <text>
-      run [%pane] <command> [--wait] [--timeout SECS]
-      read [%pane] [--history N]
+      split [pane] right|down [--name N]
+      focus <pane|tab>
+      close <pane|tab>
+      name [pane] <text>
+      title <tab> <text>
+      run [pane] <command> [--wait] [--timeout SECS]
+      read [pane] [--history N]
       ping
+
+    targets: a %N pane id, @N tab id, a name (case-insensitive), or a
+    tab/pane path. With run and name, a bare-name target needs both
+    positionals: `run logs "make test"` targets the pane named logs,
+    `run logs` runs the command `logs` in the focused pane.
     """
 
     public static func parse(_ argv: [String]) -> Result<CLIInvocation, CLIParseError> {
@@ -44,6 +50,11 @@ public enum CLICommand {
             guard let first = words.first, first.hasPrefix("%") else { return nil }
             return words.removeFirst()
         }
+        /// Bare-name target for commands with a required positional after
+        /// the optional target: only unambiguous when another word follows.
+        func takeTargetBeforeRequired() -> String? {
+            takePane() ?? (words.count >= 2 ? words.removeFirst() : nil)
+        }
 
         switch cmd {
         case "list", "ping":
@@ -56,29 +67,28 @@ public enum CLICommand {
 
         case "split":
             args.name = takeOption("--name")
-            args.pane = takePane()
+            args.pane = takeTargetBeforeRequired()
             guard let dir = words.popFirstIfPresent(), ["right", "down"].contains(dir)
             else { return fail("split needs a direction: right or down") }
             args.direction = dir
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         case "focus", "close":
-            guard let target = words.popFirstIfPresent(),
-                  target.hasPrefix("%") || target.hasPrefix("@")
-            else { return fail("\(cmd) needs a %pane or @tab") }
+            guard let target = words.popFirstIfPresent()
+            else { return fail("\(cmd) needs a pane or tab (id, name, or tab/pane)") }
             args.target = target
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         case "name":
-            args.pane = takePane()
+            args.pane = takeTargetBeforeRequired()
             guard let text = words.popFirstIfPresent()
             else { return fail("name needs the new text") }
             args.text = text
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         case "title":
-            guard let tab = words.popFirstIfPresent(), tab.hasPrefix("@")
-            else { return fail("title needs an @tab") }
+            guard let tab = words.popFirstIfPresent()
+            else { return fail("title needs a tab") }
             args.tab = tab
             guard let text = words.popFirstIfPresent()
             else { return fail("title needs the new text") }
@@ -91,7 +101,7 @@ public enum CLICommand {
                 guard let secs = Double(t) else { return fail("--timeout needs a number") }
                 args.timeout = secs
             }
-            args.pane = takePane()
+            args.pane = takeTargetBeforeRequired()
             guard let text = words.popFirstIfPresent()
             else { return fail("run needs a command string") }
             args.text = text
@@ -102,7 +112,7 @@ public enum CLICommand {
                 guard let n = Int(h), n > 0 else { return fail("--history needs a positive number") }
                 args.history = n
             }
-            args.pane = takePane()
+            args.pane = takePane() ?? words.popFirstIfPresent()
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         default:
