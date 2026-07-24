@@ -116,20 +116,39 @@ The palette also manages saved tabs:
 ## Control CLI (for humans and AI agents)
 
 The app listens on a local control socket
-(`~/Library/Application Support/QuikTerm/control.sock`, owner-only). The
-bundled `quikterm` CLI drives it — menu bar → "Install CLI…" symlinks it
-into /usr/local/bin:
+(`~/Library/Application Support/QuikTerm/control.sock`). This is on by
+default and needs no configuration; the socket is owner-only (0600), so
+only your user account can talk to it.
+
+**Setup (one time):** menu bar icon → "Install CLI…" symlinks the
+bundled `quikterm` binary into /usr/local/bin. If that folder isn't
+writable, the dialog shows the command to run yourself:
+
+    sudo ln -sf /Applications/QuikTerm.app/Contents/MacOS/QuikTermCLI \
+      /usr/local/bin/quikterm
+
+The symlink points into the app bundle, so it keeps working across app
+updates — no reinstall needed.
 
     quikterm list                       # tabs and panes with stable ids
     quikterm new-tab --title build      # open + name a tab
     quikterm split %1 right --name logs # split a pane
     quikterm run %2 "make test" --wait  # type a command, wait, get the screen
-    quikterm read %2                    # dump a pane's screen
+    quikterm read %2 --history 200      # dump a pane's screen (+ scrollback)
     quikterm name %2 "api server"       # rename a pane
 
 Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't
 type into vim by mistake. Exit codes: 0 ok, 1 error, 2 wait timeout.
+
+**Using it from an AI agent** (Claude Code, etc.): once the symlink is
+installed, agents can drive your terminal by shelling out to `quikterm`
+— no per-session setup. A line like this in your project's CLAUDE.md is
+enough for the agent to discover the rest:
+
+    Use the `quikterm` CLI to open, name, run commands in, and read
+    QuikTerm panes (`quikterm help` lists commands; add --json for
+    structured output).
 
 ## Links
 
