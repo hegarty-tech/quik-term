@@ -27,10 +27,18 @@ app: build
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp $(BINARY) $(APP)/Contents/MacOS/QuikTerm
+	# Named QuikTermCLI (not lowercase "quikterm") inside the bundle: the
+	# default case-insensitive/case-preserving APFS volume treats
+	# "QuikTerm" and "quikterm" as the SAME directory entry, so a
+	# lowercase copy here would silently clobber the GUI binary above.
+	# installCLI() in AppDelegate symlinks this to the externally-visible
+	# lowercase `quikterm` name in /usr/local/bin, which is unaffected.
+	cp .build/release/QuikTermCLI $(APP)/Contents/MacOS/QuikTermCLI
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	cp -R $(GHOSTTY)/zig-out/share/terminfo $(APP)/Contents/Resources/terminfo
 	cp -R $(GHOSTTY)/zig-out/share/ghostty  $(APP)/Contents/Resources/ghostty
+	codesign --force --sign - $(APP)/Contents/MacOS/QuikTermCLI
 	codesign --force --sign - $(APP)
 
 run: app

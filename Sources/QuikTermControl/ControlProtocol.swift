@@ -117,4 +117,12 @@ public enum ControlCodec {
         }
         return String(decoding: data, as: UTF8.self)
     }
+
+    /// Wire form of a request (CLI side).
+    public static func encodeRequestLine(_ request: ControlRequest) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(request) else { return #"{"cmd":"ping","v":1}"# }
+        return String(decoding: data, as: UTF8.self)
+    }
 }

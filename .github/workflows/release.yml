@@ -109,6 +109,8 @@ jobs:
       - name: Sign (Developer ID, hardened runtime)
         run: |
           codesign --force --options runtime --timestamp \
+            --sign "$SIGN_IDENTITY" build/QuikTerm.app/Contents/MacOS/QuikTermCLI
+          codesign --force --options runtime --timestamp \
             --sign "$SIGN_IDENTITY" build/QuikTerm.app
           codesign --verify --strict --deep --verbose=2 build/QuikTerm.app
 

@@ -810,6 +810,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         editItem.target = self
         menu.addItem(editItem)
 
+        let installCLIItem = NSMenuItem(title: "Install CLI…",
+                                        action: #selector(installCLI), keyEquivalent: "")
+        installCLIItem.target = self
+        menu.addItem(installCLIItem)
+
         let editGhosttyItem = NSMenuItem(title: "Edit Ghostty Config…",
                                          action: #selector(editGhosttyConfig),
                                          keyEquivalent: "")
@@ -892,6 +897,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     @objc func editGhosttyConfig() {
         openInEditor(QuikConfig.ghosttyConfigURL())
+    }
+
+    /// Symlinks the bundled CLI into /usr/local/bin as `quikterm`. Never
+    /// escalates privileges itself — if the directory isn't writable
+    /// (no admin rights), hand the user the sudo command instead.
+    ///
+    /// The bundle stores the binary as "QuikTermCLI", not lowercase
+    /// "quikterm": the default case-insensitive/case-preserving APFS
+    /// volume treats "QuikTerm" and "quikterm" as the same directory
+    /// entry, so a lowercase copy in Contents/MacOS would silently
+    /// clobber the GUI executable (see Makefile).
+    @objc func installCLI() {
+        let source = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/MacOS/QuikTermCLI").path
+        let dest = "/usr/local/bin/quikterm"
+        let fm = FileManager.default
+        try? fm.removeItem(atPath: dest)
+        if (try? fm.createSymbolicLink(atPath: dest, withDestinationPath: source)) != nil {
+            let alert = NSAlert()
+            alert.messageText = "quikterm installed"
+            alert.informativeText = "Symlinked \(dest) → the app bundle."
+            alert.runModal()
+        } else {
+            // /usr/local/bin isn't always user-writable; hand over the command.
+            let alert = NSAlert()
+            alert.messageText = "Couldn't write \(dest)"
+            alert.informativeText = "Run this in a terminal:\n\nsudo ln -sf \"\(source)\" \(dest)"
+            alert.runModal()
+        }
     }
 
     /// Opens a config file in an editor; extensionless files (like

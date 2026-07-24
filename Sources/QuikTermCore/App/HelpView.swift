@@ -71,6 +71,11 @@ public final class HelpView: NSView {
                 ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom)"),
                 ("palette entry", "reopen it — or jump to it if already open"),
             ]),
+            Section(title: "Control CLI", items: [
+                ("quikterm", "bundled CLI drives QuikTerm (menu bar → Install CLI…)"),
+                ("list / new-tab / split / run / read", "agents can open, name, drive, and inspect panes"),
+                ("--json", "machine-readable output for scripts and AI agents"),
+            ]),
             Section(title: "File browser — cmd+shift+f", items: [
                 ("arrows / typing", "move selection / jump to a name"),
                 ("right / left", "expand / collapse a folder inline"),

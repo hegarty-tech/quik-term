@@ -113,6 +113,24 @@ The palette also manages saved tabs:
   renames a saved tab, `cmd+delete` removes it. Stored in
   `~/Library/Application Support/QuikTerm/saved-tabs.json`.
 
+## Control CLI (for humans and AI agents)
+
+The app listens on a local control socket
+(`~/Library/Application Support/QuikTerm/control.sock`, owner-only). The
+bundled `quikterm` CLI drives it — menu bar → "Install CLI…" symlinks it
+into /usr/local/bin:
+
+    quikterm list                       # tabs and panes with stable ids
+    quikterm new-tab --title build      # open + name a tab
+    quikterm split %1 right --name logs # split a pane
+    quikterm run %2 "make test" --wait  # type a command, wait, get the screen
+    quikterm read %2                    # dump a pane's screen
+    quikterm name %2 "api server"       # rename a pane
+
+Add `--json` for machine-readable output. `run` refuses panes whose
+foreground process isn't an idle shell (`pane_busy`), so agents can't
+type into vim by mistake. Exit codes: 0 ok, 1 error, 2 wait timeout.
+
 ## Links
 
 `cmd+click` opens detected URLs (and OSC 8 hyperlinks, e.g. from

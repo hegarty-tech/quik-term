@@ -28,6 +28,16 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertEqual(line, #"{"code":"not_found","error":"no pane %9","ok":false}"#)
     }
 
+    func testEncodeRequestLineRoundTripsThroughDecodeRequest() throws {
+        let request = ControlRequest(
+            v: 1, cmd: "run",
+            args: ControlArgs(pane: "%2", text: "make test", wait: true, timeout: 30))
+        let line = ControlCodec.encodeRequestLine(request)
+        XCTAssertFalse(line.contains("\n"))
+        let decoded = try XCTUnwrap(ControlCodec.decodeRequest(line))
+        XCTAssertEqual(decoded, request)
+    }
+
     func testResponseRoundTripsData() throws {
         let data = ControlData(
             version: nil,

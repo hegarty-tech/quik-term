@@ -44,6 +44,11 @@ let package = Package(
             dependencies: ["QuikTermCore"],
             path: "Sources/QuikTermMain"
         ),
+        .executableTarget(
+            name: "QuikTermCLI",
+            dependencies: ["QuikTermControl"],
+            path: "Sources/QuikTermCLI"
+        ),
         .testTarget(
             name: "QuikTermTests",
             dependencies: ["QuikTermCore"],
