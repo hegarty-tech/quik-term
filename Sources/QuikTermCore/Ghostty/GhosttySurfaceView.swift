@@ -307,6 +307,35 @@ public final class GhosttySurfaceView: NSView {
         sendEnterKey()
     }
 
+    /// Plain-text dump for the control CLI. Default (`historyLines` nil):
+    /// the visible screen. `--history N` returns the last N rows of
+    /// screen+scrollback — i.e. the full SCREEN-space text (scrollback
+    /// plus the visible area), trimmed to its last N lines.
+    func readScreenText(historyLines: Int?) -> String? {
+        guard let surface else { return nil }
+        var selection = ghostty_selection_s()
+        selection.rectangle = false
+        if historyLines != nil {
+            // SCREEN space = scrollback + active area from the very top.
+            selection.top_left = ghostty_point_s(
+                tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0)
+        } else {
+            selection.top_left = ghostty_point_s(
+                tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0)
+        }
+        selection.bottom_right = ghostty_point_s(
+            tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0)
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let ptr = text.text else { return nil }
+        let full = String(decoding: UnsafeRawBufferPointer(start: ptr, count: Int(text.text_len)),
+                          as: UTF8.self)
+        guard let historyLines else { return full }
+        let lines = full.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.suffix(historyLines).joined(separator: "\n")
+    }
+
     func sendEnterKey() {
         guard let surface else { return }
         var key = ghostty_input_key_s()

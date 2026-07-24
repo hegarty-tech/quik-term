@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import QuikTermControl
 import ServiceManagement
 
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -24,6 +25,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var notificationPoster = NotificationPoster()
     var aiTimer: Timer?
     var sessionSaveTimer: Timer?
+    private var controlServer: ControlServer?
+    private var controlRouter: ControlRouter?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -175,6 +178,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if ProcessInfo.processInfo.environment["QUIKTERM_AUTOSHOW"] == "1" {
             togglePanel()
         }
+
+        startControlServer()
     }
 
     /// Watches panes for AI CLIs going quiet (finished / waiting for
@@ -290,6 +295,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     func persistSession() {
         sessionStore.scheduleSave(snapshotSession(captureCommands: true))
+    }
+
+    /// GCD-backed scheduler for run --wait polling.
+    private final class MainQueueScheduler: ControlScheduling {
+        func after(_ seconds: Double, _ work: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+    }
+
+    func startControlServer() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let facade = AppControlFacade(
+            tabManager: tabManager,
+            appVersion: version,
+            focusPane: { [weak self] pane in
+                guard let surface = pane.paneSurface else { return }
+                self?.panelController.panel.makeFirstResponder(surface)
+            },
+            persist: { [weak self] in self?.persistSession() })
+        let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
+        controlRouter = router
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory,
+                                           in: .userDomainMask)[0]
+            .appendingPathComponent("QuikTerm", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let server = ControlServer(socketPath: dir.appendingPathComponent("control.sock").path) {
+            line, reply in
+            // Socket thread → main thread: all facade work touches AppKit.
+            DispatchQueue.main.async {
+                router.handle(line: line) { response in
+                    reply(ControlCodec.encode(response))
+                }
+            }
+        }
+        controlServer = server
+        do { try server.start() } catch {
+            NSLog("QuikTerm control server failed to start: \(error)")
+        }
     }
 
     /// Foreground commands change without any QuikTerm session event —

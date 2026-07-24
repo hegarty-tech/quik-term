@@ -84,10 +84,9 @@ screen text included, command left running.
 
 ### read semantics
 
-Visible screen via `ghostty_surface_read_text`. `--history N` extends
-into scrollback **if** the selection API supports arbitrary ranges —
-confirm during planning; if not, `--history` is dropped from v1 rather
-than blocking it.
+Visible screen via `ghostty_surface_read_text`. `--history N` returns
+the last N rows of screen+scrollback (the full SCREEN-space text —
+scrollback plus the visible area — trimmed to its last N lines).
 
 ## Protocol
 
