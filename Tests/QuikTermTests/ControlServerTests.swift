@@ -21,11 +21,10 @@ final class ControlServerTests: XCTestCase {
 
     private var socketPath: String { dir.appendingPathComponent("control.sock").path }
 
-    /// Minimal blocking test client: connect, send one line, read reply.
-    private func roundTrip(_ line: String) throws -> String {
+    /// Connect to the socket without sending anything; fd must be closed by caller.
+    private func connectedSocket() throws -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(fd, 0)
-        defer { Darwin.close(fd) }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &addr.sun_path) { raw in
@@ -38,6 +37,13 @@ final class ControlServerTests: XCTestCase {
             }
         }
         XCTAssertEqual(connected, 0, "connect failed: \(String(cString: strerror(errno)))")
+        return fd
+    }
+
+    /// Minimal blocking test client: connect, send one line, read reply.
+    private func roundTrip(_ line: String) throws -> String {
+        let fd = try connectedSocket()
+        defer { Darwin.close(fd) }
         let payload = line + "\n"
         _ = payload.withCString { Darwin.write(fd, $0, strlen($0)) }
         var out = Data()
@@ -83,5 +89,23 @@ final class ControlServerTests: XCTestCase {
         self.server = server
         try server.start()
         XCTAssertEqual(try roundTrip("hello"), "late:hello")
+    }
+
+    func testSilentClientIsDisconnected() throws {
+        // Server must not hold a connect-and-say-nothing client forever.
+        let server = ControlServer(socketPath: socketPath, readTimeout: 0.3) { line, reply in
+            reply(line)
+        }
+        self.server = server
+        try server.start()
+        let fd = try connectedSocket()
+        defer { Darwin.close(fd) }
+        // send nothing; the server's read should time out and close its side:
+        // our read() then sees EOF (0) rather than blocking forever.
+        var buf = [UInt8](repeating: 0, count: 16)
+        let start = Date()
+        let n = Darwin.read(fd, &buf, buf.count)
+        XCTAssertLessThanOrEqual(n, 0, "server should close a silent connection")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "must be bounded, not hung")
     }
 }

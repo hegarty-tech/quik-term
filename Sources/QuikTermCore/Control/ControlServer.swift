@@ -5,6 +5,7 @@ import Foundation
 /// socket work stays on private queues — the handler decides threading.
 final class ControlServer {
     private let socketPath: String
+    private let readTimeout: Double
     private let handler: (String, @escaping (String) -> Void) -> Void
     private let queue = DispatchQueue(label: "quikterm.control-server")
     private var listenFD: Int32 = -1
@@ -15,8 +16,10 @@ final class ControlServer {
     private static let maxRequestBytes = 1 << 20
 
     init(socketPath: String,
+         readTimeout: Double = 10,
          handler: @escaping (String, @escaping (String) -> Void) -> Void) {
         self.socketPath = socketPath
+        self.readTimeout = readTimeout
         self.handler = handler
     }
 
@@ -48,6 +51,7 @@ final class ControlServer {
             throw ControlServerError.bind(errno)
         }
         // The socket is a command channel into the user's shells — owner only.
+        // chmod failure is exercised only by inspection (requires /tmp mount RO or similar).
         guard chmod(socketPath, 0o600) == 0 else {
             Darwin.close(fd)
             unlink(socketPath)
@@ -76,9 +80,14 @@ final class ControlServer {
     private func acceptOne() {
         let fd = accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
-        // Silent clients must not pin a worker thread; 10s is generous for a one-line request.
-        var tv = timeval(tv_sec: 10, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        // SO_RCVTIMEO is per-read; a slow-trickling client is bounded by the 1MB cap, not the timeout.
+        let floorTimeout = floor(readTimeout)
+        var tv = timeval(tv_sec: Int(floorTimeout), tv_usec: Int32((readTimeout - floorTimeout) * 1_000_000))
+        guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+            // A connection we can't bound we don't serve.
+            Darwin.close(fd)
+            return
+        }
         // Each connection is tiny (one line in, one out); a global-queue
         // blocking read keeps the code simple and can't wedge the main thread.
         DispatchQueue.global(qos: .userInitiated).async { [handler] in
