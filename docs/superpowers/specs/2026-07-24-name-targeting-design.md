@@ -34,8 +34,11 @@ name. Resolution order for a target string:
   the default title) — what `quikterm list` shows is what resolves.
 - Unnamed panes are never matched by name; they remain reachable via `%id`
   or as the focused-pane default.
-- A pane whose name contains a literal `/` may exist but cannot be addressed
-  via the path form (no escaping mechanism); use its `%id`.
+- The first `/` splits tab from pane, so a pane named `a/b` is addressable
+  as `tab/a/b`. A tab whose title contains `/` cannot appear in the path
+  form, and for pane/dual commands a bare name containing `/` is always
+  read as a path — use `@id`/`%id` in those cases. Tab-only commands
+  (`title`) never path-split, so slash-y tab titles match literally there.
 - Empty target string: `bad_request`.
 
 ## Outcomes
