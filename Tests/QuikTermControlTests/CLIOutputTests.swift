@@ -57,4 +57,21 @@ final class CLIOutputTests: XCTestCase {
         let bare = ControlResponse(ok: true)
         XCTAssertEqual(CLIOutput.render(bare, rawLine: "", json: false).text, "ok")
     }
+
+    func testAmbiguousRendersCandidateListAndExits1() {
+        var resp = ControlResponse.failure(.ambiguous, "\"logs\" is ambiguous — matches:")
+        resp.data = ControlData(candidates: [
+            CandidateInfo(id: "%3", kind: "pane", tab: "build", name: "logs"),
+            CandidateInfo(id: "%7", kind: "pane", tab: "deploy", name: "logs"),
+            CandidateInfo(id: "@2", kind: "tab", tab: nil, name: "logs"),
+        ])
+        let (text, code) = CLIOutput.render(resp, rawLine: "raw", json: false)
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(text, """
+        error (ambiguous): "logs" is ambiguous — matches:
+          %3  build/logs
+          %7  deploy/logs
+          @2  logs
+        """)
+    }
 }

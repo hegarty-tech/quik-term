@@ -10,6 +10,9 @@ public enum CLIOutput {
         if !response.ok {
             let code = response.code ?? "error"
             var text = "error (\(code)): \(response.error ?? "unknown")"
+            if let candidates = response.data?.candidates, !candidates.isEmpty {
+                text += "\n" + candidates.map(candidateLine).joined(separator: "\n")
+            }
             // A timed-out wait still carries the current screen — show it.
             if let screen = response.data?.text, !screen.isEmpty {
                 text += "\n" + screen
@@ -22,6 +25,12 @@ public enum CLIOutput {
     private static func exitCode(for response: ControlResponse) -> Int32 {
         if response.ok { return 0 }
         return response.code == ControlErrorCode.waitTimeout.rawValue ? 2 : 1
+    }
+
+    private static func candidateLine(_ candidate: CandidateInfo) -> String {
+        if candidate.kind == "tab" { return "  \(candidate.id)  \(candidate.name)" }
+        let tabPrefix = candidate.tab.map { "\($0)/" } ?? ""
+        return "  \(candidate.id)  \(tabPrefix)\(candidate.name)"
     }
 
     private static func renderData(_ data: ControlData?) -> String {
