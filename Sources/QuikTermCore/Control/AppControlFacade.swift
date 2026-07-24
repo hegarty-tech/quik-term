@@ -49,6 +49,7 @@ final class AppControlFacade: AppFacade {
         if let title { tab.customName = title }
         persist()
         return (tabIDs.id(for: tab),
+                // Tab.init guarantees >=1 pane; fallback is unreachable.
                 tab.panes.first.map { paneIDs.id(for: $0) } ?? "%0")
     }
 

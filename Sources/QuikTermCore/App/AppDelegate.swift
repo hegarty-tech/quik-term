@@ -309,10 +309,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let facade = AppControlFacade(
             tabManager: tabManager,
             appVersion: version,
-            focusPane: { [weak self] pane in
-                guard let surface = pane.paneSurface else { return }
-                self?.panelController.panel.makeFirstResponder(surface)
-            },
+            focusPane: { [weak self] pane in self?.focusPane(pane) },
             persist: { [weak self] in self?.persistSession() })
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router
