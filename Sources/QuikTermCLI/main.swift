@@ -41,10 +41,20 @@ guard connected == 0 else {
 }
 
 let payload = ControlCodec.encodeRequestLine(invocation.request) + "\n"
-_ = payload.withCString { write(fd, $0, strlen($0)) }
+let bytes = Array(payload.utf8)
+var sent = 0
+while sent < bytes.count {
+    let n = bytes[sent...].withUnsafeBytes { raw in
+        write(fd, raw.baseAddress, raw.count)
+    }
+    guard n > 0 else { fail("could not send request to QuikTerm (write failed)") }
+    sent += n
+}
 
 var response = Data()
 var buf = [UInt8](repeating: 0, count: 65536)
+// The server writes exactly one line per connection, so bytes after
+// the newline can't occur — the first newline always ends the response.
 while true {
     let n = read(fd, &buf, buf.count)
     if n <= 0 { break }
