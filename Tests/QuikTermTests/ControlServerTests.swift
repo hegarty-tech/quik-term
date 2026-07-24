@@ -7,8 +7,10 @@ final class ControlServerTests: XCTestCase {
     private var server: ControlServer?
 
     override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("quikterm-ctl-test-\(UUID().uuidString)")
+        // sun_path caps socket paths at 104 bytes, so the default temporaryDirectory
+        // (/var/folders/…) is too long — tests must use /tmp.
+        let suffix = UUID().uuidString.prefix(8)
+        dir = URL(fileURLWithPath: "/tmp/qt-ctl-\(suffix)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
