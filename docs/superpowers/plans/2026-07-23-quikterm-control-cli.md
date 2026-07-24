@@ -1134,8 +1134,10 @@ final class ControlRouter {
         pane: String?, remaining: Double,
         completion: @escaping (ControlResponse) -> Void
     ) {
-        scheduler.after(Self.waitPollInterval) { [weak self] in
-            guard let self else { return }
+        // Strong capture on purpose: the poll chain must outlive external
+        // references to the router so completion fires exactly once; it
+        // self-terminates within the wait deadline, so nothing leaks.
+        scheduler.after(Self.waitPollInterval) {
             switch self.facade.paneBusy(pane) {
             case .failure(let failure): // pane died mid-wait
                 completion(.failure(failure.code, failure.message))
@@ -1336,8 +1338,10 @@ final class ControlServerTests: XCTestCase {
     private var server: ControlServer?
 
     override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("quikterm-ctl-test-\(UUID().uuidString)")
+        // sun_path caps socket paths at 104 bytes; the default
+        // temporaryDirectory (/var/folders/…) is too long, so use /tmp.
+        dir = URL(fileURLWithPath: "/tmp/qt-ctl-\(UUID().uuidString.prefix(8))",
+                  isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
