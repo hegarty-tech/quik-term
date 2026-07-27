@@ -1,8 +1,10 @@
 import Foundation
 import Darwin
+import QuikTermMuxShared
 
 public enum PtySessionError: Error {
     case forkpty(Int32)
+    case listener(Int32)
 }
 
 /// One live shell on an app-owned PTY. QuikTerm (not libghostty) spawns
@@ -26,6 +28,15 @@ public final class PtySession {
     /// Backing storage for `onExit`, confined to `queue` (via `onQueue`)
     /// so assignment from the main thread never races `finish()`'s read.
     private var _onExit: (() -> Void)?
+
+    // MARK: - Relay listener
+
+    private var listenFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
+    private var relayFD: Int32 = -1
+    private var relaySource: DispatchSourceRead?
+    private var relayDecoder = MuxFrameDecoder()
+    private let relaySinkID = UUID()
 
     /// Called on the main thread once the child has been reaped. If the
     /// child already exited by the time this is set, it fires immediately
@@ -130,6 +141,17 @@ public final class PtySession {
         // every PtySession, so a plain non-nil check would match ANY
         // session's queue, not just this one.
         queue.setSpecific(key: PtySession.queueKey, value: ObjectIdentifier(self))
+
+        // forkpty already succeeded and the child is running by this point,
+        // so a failure to stand up the relay listener must not leak it:
+        // tear the session down (same path as terminate()/deinit) before
+        // rethrowing.
+        do {
+            try startRelayListener()
+        } catch {
+            terminate()
+            throw error
+        }
     }
 
     deinit {
@@ -247,8 +269,119 @@ public final class PtySession {
         waitpid(pid, &status, 0) // SIGKILL can't be ignored/trapped: returns promptly
     }
 
-    /// Extension point for the relay-listener task.
-    func closeRelayListener() {}
+    // MARK: - Relay listener
+
+    /// Binds and listens on `socketPath` for the quikterm-relay helper to
+    /// connect. Mirrors `ControlServer.start()`'s sockaddr_un dance but
+    /// keeps the accepted connection open (bidirectional frame stream)
+    /// instead of one-shot request/response.
+    private func startRelayListener() throws {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw PtySessionError.listener(errno) }
+        unlink(socketPath)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            _ = socketPath.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
+        }
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, size)
+            }
+        }
+        guard bound == 0, chmod(socketPath, 0o600) == 0,
+              Darwin.listen(fd, 2) == 0 else {
+            let err = errno
+            close(fd)
+            unlink(socketPath)
+            throw PtySessionError.listener(err)
+        }
+        listenFD = fd
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.acceptRelay() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        acceptSource = source
+    }
+
+    private func acceptRelay() {
+        let fd = accept(listenFD, nil, nil)
+        guard fd >= 0 else { return }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        // A pane gets one relay; a stale one (ghostty re-spawn) is replaced.
+        detachRelayLocked()
+        relayFD = fd
+        relayDecoder = MuxFrameDecoder()
+        sinks[relaySinkID] = { [weak self] data in
+            self?.writeToRelay(MuxFrameCodec.encode(.data(data)))
+        }
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.drainRelay() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        relaySource = source
+    }
+
+    /// Runs on `queue` (the read source's event handler). Must not call
+    /// `setLocalGrid` — that does a raw `queue.sync` and would deadlock
+    /// against itself here; apply the local-grid effect inline instead.
+    private func drainRelay() {
+        var buf = [UInt8](repeating: 0, count: 1 << 16)
+        let n = read(relayFD, &buf, buf.count)
+        guard n > 0 else {
+            detachRelayLocked()
+            return
+        }
+        for frame in relayDecoder.feed(Data(buf[0..<n])) {
+            switch frame {
+            case .data(let payload):
+                payload.withUnsafeBytes { raw in
+                    var offset = 0
+                    while offset < raw.count {
+                        let w = Darwin.write(masterFD, raw.baseAddress! + offset,
+                                             raw.count - offset)
+                        guard w > 0 else { return }
+                        offset += w
+                    }
+                }
+            case .winsize(let cols, let rows):
+                localGrid = (cols, rows)
+                applyEffectiveGrid()
+            }
+        }
+    }
+
+    private func writeToRelay(_ data: Data) {
+        guard relayFD >= 0 else { return }
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.write(relayFD, raw.baseAddress! + offset,
+                                     raw.count - offset)
+                guard n > 0 else { return }
+                offset += n
+            }
+        }
+    }
+
+    private func detachRelayLocked() {
+        sinks.removeValue(forKey: relaySinkID)
+        relaySource?.cancel() // cancel handler closes the fd
+        relaySource = nil
+        relayFD = -1
+    }
+
+    /// Torn down from `finish()`. Cancels the accept source, detaches any
+    /// live relay connection, and removes the socket file.
+    func closeRelayListener() {
+        detachRelayLocked()
+        acceptSource?.cancel()
+        acceptSource = nil
+        listenFD = -1
+        unlink(socketPath)
+    }
 
     public func write(_ data: Data) {
         queue.async { [self] in
@@ -286,6 +419,9 @@ public final class PtySession {
     private var localGrid: (cols: UInt16, rows: UInt16) = (80, 24)
     private var remoteGrid: (cols: UInt16, rows: UInt16)?
 
+    /// Must not be called from queue-confined contexts (sink callbacks,
+    /// relay handling) — they queue.sync.
+    ///
     /// From relay winsize frames (local terminal resize).
     public func setLocalGrid(cols: UInt16, rows: UInt16) {
         queue.sync {
@@ -294,6 +430,9 @@ public final class PtySession {
         }
     }
 
+    /// Must not be called from queue-confined contexts (sink callbacks,
+    /// relay handling) — they queue.sync.
+    ///
     /// Remote attach/resize.
     public func setRemoteGrid(cols: UInt16, rows: UInt16) {
         queue.sync {
@@ -302,6 +441,9 @@ public final class PtySession {
         }
     }
 
+    /// Must not be called from queue-confined contexts (sink callbacks,
+    /// relay handling) — they queue.sync.
+    ///
     /// Remote detach.
     public func clearRemoteGrid() {
         queue.sync {
