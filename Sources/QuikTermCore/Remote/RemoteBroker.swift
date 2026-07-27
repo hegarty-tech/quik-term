@@ -19,11 +19,19 @@ final class RemoteBroker {
     private var attachments: [ObjectIdentifier: SessionAttachment] = [:]
 
     private final class SessionAttachment {
-        /// The most recent attacher; only its detach reverts the remote
-        /// grid (last-writer-wins), so an earlier attacher disconnecting
-        /// doesn't clobber a still-attached later one's grid.
-        var lastWriter: ObjectIdentifier?
+        /// Attach order, oldest first. The last element is the *current
+        /// writer* — the most recently attached still-attached connection,
+        /// whose grid the pty currently reflects. When the current writer
+        /// detaches, ownership hands to the new last element (not to the
+        /// local grid) as long as someone remains attached — otherwise an
+        /// earlier attacher's still-active session gets clobbered back to
+        /// the local grid the moment the writer that superseded it leaves.
+        var order: [ObjectIdentifier] = []
         var connections: [ObjectIdentifier: Connection] = [:]
+        /// Each attached connection's most recently requested grid (set on
+        /// attach, kept current on resize), so a handoff has something to
+        /// re-apply.
+        var grids: [ObjectIdentifier: (cols: UInt16, rows: UInt16)] = [:]
     }
 
     init(facade: AppFacade, auth: RemoteAuth,
@@ -67,20 +75,29 @@ final class RemoteBroker {
 
     // MARK: - Per-session attach bookkeeping (main thread only)
 
-    /// Records `connection` as attached to `session`, and — on the first
-    /// attach for this session — installs one broker-owned `onExit` handler
-    /// that fans out to every connection currently attached to it.
-    /// `PtySession.onExit` is single-assignment, so without this a second
-    /// connection attaching to an already-attached session would silently
-    /// clobber the first connection's exit notification (Important finding
-    /// #3): the first connection would never learn the shell exited, and
-    /// later detaching would nil out the second connection's handler too.
-    fileprivate func attach(_ connection: Connection, to session: PtySession) {
+    /// Records `connection` as attached to `session` with its requested
+    /// grid, and — on the first attach for this session — installs one
+    /// broker-owned `onExit` handler that fans out to every connection
+    /// currently attached to it. `PtySession.onExit` is single-assignment,
+    /// so without this a second connection attaching to an already-attached
+    /// session would silently clobber the first connection's exit
+    /// notification (Important finding #3): the first connection would
+    /// never learn the shell exited, and later detaching would nil out the
+    /// second connection's handler too.
+    fileprivate func attach(_ connection: Connection, to session: PtySession,
+                            cols: UInt16, rows: UInt16) {
         let key = ObjectIdentifier(session)
         let attachment = attachments[key] ?? SessionAttachment()
         let isFirstAttach = attachment.connections.isEmpty
-        attachment.lastWriter = ObjectIdentifier(connection)
-        attachment.connections[ObjectIdentifier(connection)] = connection
+        let connectionID = ObjectIdentifier(connection)
+        // Defensive: `detach()` always runs before a new `.attach`, so
+        // `connection` shouldn't already be tracked here — but drop any
+        // stale order entry first so a re-attach can never end up listed
+        // twice.
+        attachment.order.removeAll { $0 == connectionID }
+        attachment.order.append(connectionID)
+        attachment.connections[connectionID] = connection
+        attachment.grids[connectionID] = (cols, rows)
         attachments[key] = attachment
         if isFirstAttach {
             // Capture the key, not `session` itself — capturing `session`
@@ -90,22 +107,47 @@ final class RemoteBroker {
         }
     }
 
-    /// Removes `connection` from `session`'s attachment tracking. Returns
-    /// true iff `connection` was the session's most-recent writer, meaning
-    /// its caller (`Connection.detach()`) should revert the remote grid.
-    /// Clears `session.onExit` only once no connection remains attached.
+    /// Keeps a connection's tracked grid current across `.resize`, so a
+    /// later handoff (see `detachTracking`) re-applies its latest request
+    /// rather than the grid it attached with.
+    fileprivate func updateGrid(_ connection: Connection, session: PtySession,
+                                cols: UInt16, rows: UInt16) {
+        guard let attachment = attachments[ObjectIdentifier(session)] else { return }
+        attachment.grids[ObjectIdentifier(connection)] = (cols, rows)
+    }
+
+    /// Removes `connection` from `session`'s attachment tracking.
+    ///
+    /// - If other connections remain attached and `connection` was the
+    ///   current writer (see `SessionAttachment.order`), ownership hands to
+    ///   the new most-recently-attached remaining connection: its tracked
+    ///   grid is re-applied to `session` here, and the caller does nothing
+    ///   further.
+    /// - If `connection` was not the current writer, the writer (and its
+    ///   grid) is unaffected — the caller does nothing further.
+    /// - Only when no connection remains attached does this return `true`,
+    ///   telling the caller (`Connection.detach()`) to revert the local
+    ///   grid itself.
     fileprivate func detachTracking(_ connection: Connection, from session: PtySession) -> Bool {
         let key = ObjectIdentifier(session)
         guard let attachment = attachments[key] else { return true }
         let connectionID = ObjectIdentifier(connection)
+        let wasCurrentWriter = attachment.order.last == connectionID
+        attachment.order.removeAll { $0 == connectionID }
         attachment.connections.removeValue(forKey: connectionID)
-        let wasLastWriter = attachment.lastWriter == connectionID
-        if wasLastWriter { attachment.lastWriter = nil }
-        if attachment.connections.isEmpty {
+        attachment.grids.removeValue(forKey: connectionID)
+
+        guard !attachment.connections.isEmpty else {
             attachments.removeValue(forKey: key)
             session.onExit = nil
+            return true
         }
-        return wasLastWriter
+
+        if wasCurrentWriter, let newWriterID = attachment.order.last,
+           let grid = attachment.grids[newWriterID] {
+            session.setRemoteGrid(cols: grid.cols, rows: grid.rows)
+        }
+        return false
     }
 
     /// `PtySession.onExit` fires on main already, so this runs on main too —
@@ -218,7 +260,7 @@ final class RemoteBroker {
                     send(.error(code: failure.code.rawValue, message: failure.message))
                 case .success(let session):
                     attached = session
-                    broker.attach(self, to: session)
+                    broker.attach(self, to: session, cols: cols, rows: rows)
                     // Replay first, THEN resize: the SIGWINCH-triggered
                     // redraw cleans up replay artifacts (spec). The gate
                     // ensures live output can't overtake the replay blob
@@ -237,7 +279,10 @@ final class RemoteBroker {
             case .detach:
                 detach()
             case .resize(let cols, let rows):
-                attached?.setRemoteGrid(cols: cols, rows: rows)
+                if let session = attached {
+                    session.setRemoteGrid(cols: cols, rows: rows)
+                    broker.updateGrid(self, session: session, cols: cols, rows: rows)
+                }
             case .createTab(let cwd):
                 _ = facade.newTab(cwd: cwd, title: nil)
                 broker.broadcastSessions()
@@ -264,10 +309,11 @@ final class RemoteBroker {
             guard let session = attached else { return }
             session.removeSink(id: sinkID)
             replayGate = nil
-            // Only the most recent attacher's detach reverts the remote
-            // grid — see SessionAttachment.lastWriter.
-            let wasLastWriter = broker.detachTracking(self, from: session)
-            if wasLastWriter {
+            // detachTracking() itself hands grid ownership to any
+            // remaining attacher (see SessionAttachment.order); it only
+            // tells us to revert to the local grid once no one is left.
+            let shouldRestoreLocalGrid = broker.detachTracking(self, from: session)
+            if shouldRestoreLocalGrid {
                 session.clearRemoteGrid()
             }
             attached = nil

@@ -144,6 +144,35 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertNotEqual(session.gridForTesting().cols, 100)
     }
 
+    /// When the *current writer* detaches while another connection remains
+    /// attached, grid ownership must hand off to that remaining connection's
+    /// own grid — not fall back to the local grid, which would corrupt the
+    /// still-attached connection's rendering.
+    func testCurrentWriterDetachHandsOffToRemainingAttacher() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+
+        var texts2: [String] = []
+        let conn2 = broker.open(host: "test2",
+                                sendText: { texts2.append($0) },
+                                sendBinary: { _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 100)
+
+        // conn2 (the current writer) detaches: ownership hands off to conn,
+        // the remaining attacher — the grid must be conn's 90x30, not the
+        // (unset) local default.
+        conn2.closed()
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+        XCTAssertEqual(session.gridForTesting().rows, 30)
+
+        // conn detaches too: now no one is attached, so the grid reverts.
+        conn.closed()
+        XCTAssertNotEqual(session.gridForTesting().cols, 90)
+    }
+
     /// Session exit while multiple connections are attached must notify
     /// every attached connection, not just whichever one's `onExit` closure
     /// happened to be assigned last.
