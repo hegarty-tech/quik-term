@@ -1,0 +1,97 @@
+import Foundation
+import CryptoKit
+
+enum WSOpcode: UInt8 { case text = 1, binary = 2, close = 8, ping = 9, pong = 10 }
+
+enum WebSocketCodec {
+    static func acceptKey(_ clientKey: String) -> String {
+        let guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        let digest = Insecure.SHA1.hash(data: Data((clientKey + guid).utf8))
+        return Data(digest).base64EncodedString()
+    }
+
+    /// Server frames are never masked (RFC 6455 §5.1).
+    static func encodeFrame(_ opcode: WSOpcode, _ payload: Data) -> Data {
+        var out = Data([0x80 | opcode.rawValue])
+        switch payload.count {
+        case ..<126:
+            out.append(UInt8(payload.count))
+        case ..<65536:
+            out.append(126)
+            var be = UInt16(payload.count).bigEndian
+            withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+        default:
+            out.append(127)
+            var be = UInt64(payload.count).bigEndian
+            withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+        }
+        out.append(payload)
+        return out
+    }
+}
+
+final class WebSocketFrameDecoder {
+    struct Frame: Equatable {
+        let opcode: WSOpcode
+        let payload: Data
+    }
+
+    private var buffer = Data()
+    private var fragmentOpcode: WSOpcode?
+    private var fragmentPayload = Data()
+
+    func feed(_ data: Data) -> [Frame] {
+        buffer.append(data)
+        var frames: [Frame] = []
+        while let parsed = nextRaw() {
+            let (fin, rawOpcode, payload) = parsed
+            switch rawOpcode {
+            case 0: // continuation
+                fragmentPayload.append(payload)
+                if fin, let opcode = fragmentOpcode {
+                    frames.append(Frame(opcode: opcode, payload: fragmentPayload))
+                    fragmentOpcode = nil
+                    fragmentPayload = Data()
+                }
+            default:
+                guard let opcode = WSOpcode(rawValue: rawOpcode) else { continue }
+                if fin {
+                    frames.append(Frame(opcode: opcode, payload: payload))
+                } else {
+                    fragmentOpcode = opcode
+                    fragmentPayload = payload
+                }
+            }
+        }
+        return frames
+    }
+
+    private func nextRaw() -> (fin: Bool, opcode: UInt8, payload: Data)? {
+        guard buffer.count >= 2 else { return nil }
+        let b = Array(buffer.prefix(14)) // max header size
+        let fin = b[0] & 0x80 != 0
+        let opcode = b[0] & 0x0F
+        let masked = b[1] & 0x80 != 0
+        var len = Int(b[1] & 0x7F)
+        var offset = 2
+        if len == 126 {
+            guard b.count >= 4 else { return nil }
+            len = Int(b[2]) << 8 | Int(b[3])
+            offset = 4
+        } else if len == 127 {
+            guard b.count >= 10 else { return nil }
+            len = b[2..<10].reduce(0) { $0 << 8 | Int($1) }
+            offset = 10
+        }
+        let maskLen = masked ? 4 : 0
+        guard buffer.count >= offset + maskLen + len else { return nil }
+        let start = buffer.startIndex
+        var payload = Data(buffer[start + offset + maskLen ..< start + offset + maskLen + len])
+        if masked {
+            let key = Array(buffer[start + offset ..< start + offset + 4])
+            for i in payload.indices { payload[i] ^= key[(i - payload.startIndex) % 4] }
+        }
+        buffer.removeFirst(offset + maskLen + len)
+        return (fin, opcode, payload)
+    }
+}
