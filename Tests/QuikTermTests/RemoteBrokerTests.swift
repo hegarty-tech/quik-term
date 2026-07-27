@@ -119,4 +119,55 @@ final class RemoteBrokerTests: XCTestCase {
         // both answered with a sessions push (no error frames)
         XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
     }
+
+    /// Two clients attached to the same pane must not fight over the grid:
+    /// only the most recent attacher's detach should revert it.
+    func testLastWriterWinsOnDetach() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+
+        var texts2: [String] = []
+        let conn2 = broker.open(host: "test2",
+                                sendText: { texts2.append($0) },
+                                sendBinary: { _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 100)
+
+        // conn (the earlier attacher) detaches: must NOT clobber conn2's grid.
+        conn.closed()
+        XCTAssertEqual(session.gridForTesting().cols, 100)
+
+        // conn2 (the current writer) detaches: now the grid reverts.
+        conn2.closed()
+        XCTAssertNotEqual(session.gridForTesting().cols, 100)
+    }
+
+    /// Session exit while multiple connections are attached must notify
+    /// every attached connection, not just whichever one's `onExit` closure
+    /// happened to be assigned last.
+    func testExitedNotifiesAllAttachedConnections() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+
+        var texts2: [String] = []
+        let conn2 = broker.open(host: "test2",
+                                sendText: { texts2.append($0) },
+                                sendBinary: { _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+
+        session.terminate()
+        let deadline = Date().addingTimeInterval(5)
+        func bothExited() -> Bool {
+            texts.contains { $0.contains(#""type":"exited""#) } &&
+            texts2.contains { $0.contains(#""type":"exited""#) }
+        }
+        while !bothExited(), Date() < deadline {
+            usleep(50_000); RunLoop.current.run(until: Date())
+        }
+        XCTAssertTrue(texts.contains { $0.contains(#""type":"exited""#) })
+        XCTAssertTrue(texts2.contains { $0.contains(#""type":"exited""#) })
+    }
 }

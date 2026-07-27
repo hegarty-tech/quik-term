@@ -10,6 +10,22 @@ final class RemoteBroker {
     private let main: (@escaping () -> Void) -> Void
     private var connections: [ObjectIdentifier: Connection] = [:]
 
+    /// Per-session bookkeeping for connections currently attached to that
+    /// session, keyed by `ObjectIdentifier(session)`. Exists because
+    /// `PtySession` itself knows nothing about remote connections (it just
+    /// exposes sinks + a single-assignment `onExit` + a single remote grid),
+    /// so anything involving "more than one connection attached to the same
+    /// pane" has to be tracked here.
+    private var attachments: [ObjectIdentifier: SessionAttachment] = [:]
+
+    private final class SessionAttachment {
+        /// The most recent attacher; only its detach reverts the remote
+        /// grid (last-writer-wins), so an earlier attacher disconnecting
+        /// doesn't clobber a still-attached later one's grid.
+        var lastWriter: ObjectIdentifier?
+        var connections: [ObjectIdentifier: Connection] = [:]
+    }
+
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) }) {
@@ -18,12 +34,21 @@ final class RemoteBroker {
         self.main = main
     }
 
+    /// Main-thread contract: the insert into `connections` is dispatched via
+    /// `main` (not synchronous) so every read/write of that dictionary —
+    /// this insert, `forget` (via `Connection.closed()`), and
+    /// `broadcastSessions`'s iteration — is confined to `main`. Without this,
+    /// a connection opening on an arbitrary networking thread could race
+    /// `broadcastSessions` iterating the same dictionary while the app
+    /// drives a tab change on main.
     func open(host: String,
               sendText: @escaping (String) -> Void,
               sendBinary: @escaping (Data) -> Void) -> Connection {
         let connection = Connection(broker: self, host: host,
                                     sendText: sendText, sendBinary: sendBinary)
-        connections[ObjectIdentifier(connection)] = connection
+        main { [weak self] in
+            self?.connections[ObjectIdentifier(connection)] = connection
+        }
         connection.send(.hello(version: 1))
         return connection
     }
@@ -40,6 +65,96 @@ final class RemoteBroker {
         connections.removeValue(forKey: ObjectIdentifier(connection))
     }
 
+    // MARK: - Per-session attach bookkeeping (main thread only)
+
+    /// Records `connection` as attached to `session`, and — on the first
+    /// attach for this session — installs one broker-owned `onExit` handler
+    /// that fans out to every connection currently attached to it.
+    /// `PtySession.onExit` is single-assignment, so without this a second
+    /// connection attaching to an already-attached session would silently
+    /// clobber the first connection's exit notification (Important finding
+    /// #3): the first connection would never learn the shell exited, and
+    /// later detaching would nil out the second connection's handler too.
+    fileprivate func attach(_ connection: Connection, to session: PtySession) {
+        let key = ObjectIdentifier(session)
+        let attachment = attachments[key] ?? SessionAttachment()
+        let isFirstAttach = attachment.connections.isEmpty
+        attachment.lastWriter = ObjectIdentifier(connection)
+        attachment.connections[ObjectIdentifier(connection)] = connection
+        attachments[key] = attachment
+        if isFirstAttach {
+            // Capture the key, not `session` itself — capturing `session`
+            // here would create session -> onExit closure -> session, a
+            // reference cycle that never deallocates.
+            session.onExit = { [weak self] in self?.sessionExited(key) }
+        }
+    }
+
+    /// Removes `connection` from `session`'s attachment tracking. Returns
+    /// true iff `connection` was the session's most-recent writer, meaning
+    /// its caller (`Connection.detach()`) should revert the remote grid.
+    /// Clears `session.onExit` only once no connection remains attached.
+    fileprivate func detachTracking(_ connection: Connection, from session: PtySession) -> Bool {
+        let key = ObjectIdentifier(session)
+        guard let attachment = attachments[key] else { return true }
+        let connectionID = ObjectIdentifier(connection)
+        attachment.connections.removeValue(forKey: connectionID)
+        let wasLastWriter = attachment.lastWriter == connectionID
+        if wasLastWriter { attachment.lastWriter = nil }
+        if attachment.connections.isEmpty {
+            attachments.removeValue(forKey: key)
+            session.onExit = nil
+        }
+        return wasLastWriter
+    }
+
+    /// `PtySession.onExit` fires on main already, so this runs on main too —
+    /// no extra `main` hop needed.
+    private func sessionExited(_ key: ObjectIdentifier) {
+        guard let attachment = attachments.removeValue(forKey: key) else { return }
+        for connection in attachment.connections.values {
+            connection.notifyExited()
+        }
+    }
+
+    /// Buffers sink output that arrives between `PtySession.addSink`
+    /// returning its ring snapshot and the connection actually sending that
+    /// snapshot to the client. Without this gate, output produced in that
+    /// window (delivered on the session's private queue, concurrently with
+    /// the connection sending the snapshot on main) can reach the client
+    /// before the replay blob and garble the initial screen (Important
+    /// finding #4).
+    fileprivate final class ReplayGate {
+        private let lock = NSLock()
+        private var pending = Data()
+        private var replaySent = false
+
+        /// Called from the session's private queue (the sink callback).
+        func handle(_ data: Data, send: (Data) -> Void) {
+            lock.lock()
+            if replaySent {
+                lock.unlock()
+                send(data)
+            } else {
+                pending.append(data)
+                lock.unlock()
+            }
+        }
+
+        /// Called once, right after the initial replay blob has been sent:
+        /// flips the gate open and flushes anything buffered during the
+        /// gap, in arrival order, before any further live data is sent
+        /// directly.
+        func markReplaySent(send: (Data) -> Void) {
+            lock.lock()
+            replaySent = true
+            let buffered = pending
+            pending = Data()
+            lock.unlock()
+            if !buffered.isEmpty { send(buffered) }
+        }
+    }
+
     final class Connection {
         private unowned let broker: RemoteBroker
         private let host: String
@@ -47,6 +162,7 @@ final class RemoteBroker {
         private let sendBinary: (Data) -> Void
         private(set) var authed = false
         private var attached: PtySession?
+        private var replayGate: ReplayGate?
         private let sinkID = UUID()
 
         fileprivate init(broker: RemoteBroker, host: String,
@@ -102,16 +218,19 @@ final class RemoteBroker {
                     send(.error(code: failure.code.rawValue, message: failure.message))
                 case .success(let session):
                     attached = session
+                    broker.attach(self, to: session)
                     // Replay first, THEN resize: the SIGWINCH-triggered
-                    // redraw cleans up replay artifacts (spec).
-                    let replay = session.addSink(id: sinkID) { [weak self] data in
-                        self?.sendBinary(data)
-                    }
-                    session.onExit = { [weak self] in
-                        self?.send(.exited)
-                        self?.attached = nil
+                    // redraw cleans up replay artifacts (spec). The gate
+                    // ensures live output can't overtake the replay blob
+                    // (see ReplayGate).
+                    let gate = ReplayGate()
+                    replayGate = gate
+                    let replay = session.addSink(id: sinkID) { [weak self, weak gate] data in
+                        guard let self, let gate else { return }
+                        gate.handle(data) { self.sendBinary($0) }
                     }
                     if !replay.isEmpty { sendBinary(replay) }
+                    gate.markReplaySent { [weak self] in self?.sendBinary($0) }
                     session.setRemoteGrid(cols: cols, rows: rows)
                     send(.attached(target: target ?? "focused"))
                 }
@@ -132,20 +251,54 @@ final class RemoteBroker {
         }
 
         func handleBinary(_ data: Data) {
+            // Defense in depth: `attached` should already imply `authed`
+            // (it's only ever set from the authed-only `.attach` case), but
+            // an explicit check here means a future change that sets
+            // `attached` from elsewhere can't accidentally open a shell to
+            // an unauthenticated socket.
+            guard authed else { return }
             attached?.write(data)
         }
 
         private func detach() {
             guard let session = attached else { return }
             session.removeSink(id: sinkID)
-            session.clearRemoteGrid()
-            session.onExit = nil
+            replayGate = nil
+            // Only the most recent attacher's detach reverts the remote
+            // grid — see SessionAttachment.lastWriter.
+            let wasLastWriter = broker.detachTracking(self, from: session)
+            if wasLastWriter {
+                session.clearRemoteGrid()
+            }
             attached = nil
         }
 
+        /// Called by `RemoteBroker.sessionExited` (already on main) for
+        /// every connection still attached when the session's shell exits.
+        fileprivate func notifyExited() {
+            attached?.removeSink(id: sinkID)
+            replayGate = nil
+            send(.exited)
+            attached = nil
+        }
+
+        /// Main-thread contract: routed through `broker.main` because a
+        /// real `sendBinary`/`sendText` implementation (Task 14) may call
+        /// `closed()` synchronously from inside a `PtySession` sink
+        /// callback — e.g. on detecting a dead socket while relaying output
+        /// — which runs ON that session's private serial queue. `detach()`
+        /// ultimately calls `PtySession.clearRemoteGrid()`/`setRemoteGrid()`,
+        /// which do a raw `queue.sync` (not the reentrancy-safe `onQueue`
+        /// that `onExit` uses): running that inline on the session's own
+        /// queue would deadlock the pty (Important finding #1). Hopping to
+        /// `main` first guarantees `detach()` never runs on a `PtySession`'s
+        /// queue.
         func closed() {
-            detach()
-            broker.forget(self)
+            broker.main { [weak self] in
+                guard let self else { return }
+                self.detach()
+                self.broker.forget(self)
+            }
         }
     }
 }
