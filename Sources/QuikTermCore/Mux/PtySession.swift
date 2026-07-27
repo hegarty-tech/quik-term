@@ -232,7 +232,7 @@ public final class PtySession {
         exitSource = nil
         readSource?.cancel()
         readSource = nil
-        closeRelayListener() // no-op until the relay task adds it
+        closeRelayListener()
         if let callback = _onExit {
             DispatchQueue.main.async { callback() }
         }
