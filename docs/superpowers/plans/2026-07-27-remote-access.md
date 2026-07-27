@@ -2779,7 +2779,9 @@ git commit -m "feat: static xterm.js remote client"
 graphify update .
 ```
 
----### Task 14: RemoteServer — NWListener, HTTP static, WS bridge
+---
+
+### Task 14: RemoteServer — NWListener, HTTP static, WS bridge
 
 **Files:**
 - Create: `Sources/QuikTermCore/Remote/RemoteServer.swift`
