@@ -120,4 +120,77 @@ final class RemoteAuthTests: XCTestCase {
         // Correct token: succeeds
         XCTAssertTrue(auth.verify(token, from: "h1"))
     }
+
+    func testKnownGoodExemptFromGlobalLimit() throws {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let auth = RemoteAuth(tokenURL: url, now: { clock })
+        let token = try auth.token()
+
+        // Host "established" authenticates successfully (enters knownGood)
+        XCTAssertTrue(auth.verify(token, from: "established"))
+
+        // 5 OTHER hosts × 3 failures each = 15 total (fills global limit)
+        for i in 1...5 {
+            let host = "attacker\(i)"
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+        }
+
+        // Global limit is full, but "established" (known-good) still succeeds with correct token
+        XCTAssertTrue(auth.verify(token, from: "established"))
+
+        // A never-before-seen host with CORRECT token is rejected (not in knownGood)
+        XCTAssertFalse(auth.verify(token, from: "stranger"))
+    }
+
+    func testNeverSeenHostRejectedByGlobalLimit() throws {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let auth = RemoteAuth(tokenURL: url, now: { clock })
+        let token = try auth.token()
+
+        // 5 hosts × 3 failures = 15 (global limit full)
+        for i in 1...5 {
+            let host = "host\(i)"
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+        }
+
+        // A new host with the CORRECT token is rejected while window full
+        XCTAssertFalse(auth.verify(token, from: "newhost"))
+
+        // After cooldown, it succeeds
+        clock = clock.addingTimeInterval(301)
+        XCTAssertTrue(auth.verify(token, from: "newhost"))
+    }
+
+    func testKnownGoodStillSubjectToPerHostCooldown() throws {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let auth = RemoteAuth(tokenURL: url, now: { clock })
+        let token = try auth.token()
+
+        // Host "trusted" authenticates successfully (enters knownGood)
+        XCTAssertTrue(auth.verify(token, from: "trusted"))
+
+        // Fill the global limit with other hosts
+        for i in 1...5 {
+            let host = "host\(i)"
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+            XCTAssertFalse(auth.verify("wrong", from: host))
+        }
+
+        // "trusted" gets 3 failures (per-host cooldown triggered)
+        XCTAssertFalse(auth.verify("wrong", from: "trusted"))
+        XCTAssertFalse(auth.verify("wrong", from: "trusted"))
+        XCTAssertFalse(auth.verify("wrong", from: "trusted"))
+
+        // Even though known-good, per-host cooldown blocks correct token
+        XCTAssertFalse(auth.verify(token, from: "trusted"))
+
+        // After cooldown expires
+        clock = clock.addingTimeInterval(301)
+        XCTAssertTrue(auth.verify(token, from: "trusted"))
+    }
 }

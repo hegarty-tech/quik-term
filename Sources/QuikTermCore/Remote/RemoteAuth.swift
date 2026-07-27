@@ -4,15 +4,28 @@ import Security
 /// Bearer token + per-host brute-force cooldown for the remote server.
 /// Transport security is the tailnet's job (spec); this keeps a random
 /// LAN process or mistyped URL from driving someone's shells.
+///
+/// **Rate Limiting Tradeoff:** Per-host cooldown (3 failures → 300s rejection) protects
+/// against brute-force on each host. A process-wide global limiter (15 failures in 300s)
+/// backstops distributed attacks across many forged hosts. However, an unauthenticated
+/// attacker can fill the global window and deny service to legitimate users.
+///
+/// To preserve availability for established clients, the global limiter is BYPASSED
+/// for hosts that have successfully authenticated within the last 7 days (knownGood set).
+/// A known-good host that later fails 3 times still incurs its own per-host cooldown.
+/// This ensures an attacker's failures never lock out a device that authenticated successfully
+/// in the past week, while an attacker with no prior success still faces both limits.
 final class RemoteAuth {
     static let maxFailures = 3
     static let cooldown: TimeInterval = 300
     static let globalFailureLimit = 15
+    static let knownGoodWindow: TimeInterval = 7 * 24 * 3600  // 7 days
 
     private let tokenURL: URL
     private let now: () -> Date
     private var failures: [String: (count: Int, last: Date)] = [:]
     private var globalFailures: [(time: Date, host: String)] = []
+    private var knownGood: [String: Date] = [:]
     private let lock = NSLock()
 
     init(tokenURL: URL, now: @escaping () -> Date = Date.init) {
@@ -66,13 +79,19 @@ final class RemoteAuth {
         defer { lock.unlock() }
         let time = now()
 
+        // Prune expired knownGood entries (older than 7 days)
+        knownGood = knownGood.filter { _, last in
+            time.timeIntervalSince(last) < Self.knownGoodWindow
+        }
+
         // Prune expired global failures
         globalFailures = globalFailures.filter { f in
             time.timeIntervalSince(f.time) < Self.cooldown
         }
 
-        // Check global rate limit (15 failures within 300s → reject all)
-        if globalFailures.count >= Self.globalFailureLimit {
+        // Check global rate limit, but exempt known-good hosts
+        let isKnownGood = knownGood[host] != nil
+        if !isKnownGood && globalFailures.count >= Self.globalFailureLimit {
             return false
         }
 
@@ -81,7 +100,7 @@ final class RemoteAuth {
             time.timeIntervalSince(f.last) < Self.cooldown
         }
 
-        // Check cooldown for this host
+        // Check cooldown for this host (applies to all, known-good or not)
         if let f = failures[host], f.count >= Self.maxFailures {
             if time.timeIntervalSince(f.last) < Self.cooldown { return false }
             failures[host] = nil
@@ -93,6 +112,15 @@ final class RemoteAuth {
 
         if ok {
             failures[host] = nil
+            knownGood[host] = time
+
+            // Cap knownGood at 64 entries; evict oldest if needed
+            if knownGood.count > 64 {
+                let oldest = knownGood.min { $0.value < $1.value }
+                if let (hostKey, _) = oldest {
+                    knownGood.removeValue(forKey: hostKey)
+                }
+            }
         } else {
             let count = (failures[host]?.count ?? 0) + 1
             failures[host] = (count, time)
