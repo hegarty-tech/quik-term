@@ -13,7 +13,7 @@ term.open(document.getElementById("term"));
 term.attachCustomKeyEventHandler(() => true);
 
 let ws = null;
-let authed = false;
+let authFailed = false;     // true after an auth/unauthorized error; blocks retry
 let currentTarget = null;   // pane id we are attached to
 let desiredTarget = null;   // survives reconnects
 let tabs = [];
@@ -74,6 +74,7 @@ function connect() {
   ws.onopen = () => {
     document.getElementById("status").style.display = "none";
     retryDelay = 500;
+    authFailed = false;
     send({ type: "auth", token });
   };
   ws.onmessage = (event) => {
@@ -83,7 +84,6 @@ function connect() {
     }
     const msg = JSON.parse(event.data);
     if (msg.type === "authed") {
-      authed = true;
       if (desiredTarget !== undefined) attach(desiredTarget ?? null);
     } else if (msg.type === "sessions") {
       tabs = msg.tabs || [];
@@ -101,6 +101,7 @@ function connect() {
       term.write("\r\n[session ended]\r\n");
     } else if (msg.type === "error") {
       if (msg.code === "auth" || msg.code === "unauthorized") {
+        authFailed = true;
         document.getElementById("status").textContent = "auth failed — check the URL token";
         document.getElementById("status").style.display = "block";
         ws.close();
@@ -110,10 +111,9 @@ function connect() {
     }
   };
   ws.onclose = () => {
-    authed = false;
     currentTarget = null;
     const status = document.getElementById("status");
-    if (status.textContent.startsWith("auth")) return; // no retry loop on bad token
+    if (authFailed) return; // no retry loop on bad token
     status.textContent = "reconnecting…";
     status.style.display = "block";
     setTimeout(connect, retryDelay);
