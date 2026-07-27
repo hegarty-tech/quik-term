@@ -25,6 +25,50 @@ A fast quake-style slide-in terminal for macOS, built on
   `ControlMaster auto` in `~/.ssh/config` lets QuikTerm reuse your own
   session's connection, making even the first paste prompt-free.
 
+## Remote access
+
+QuikTerm can serve its tabs to a browser — attach from your phone or
+another machine, type, scroll, create/close tabs, all live-synced with the
+Mac's own panel.
+
+`~/.config/quik-term/config.toml`:
+
+    [remote]
+    enabled = false     # true: serve the browser client + WebSocket API
+    bind = "127.0.0.1"  # interface to listen on
+    port = 7677         # TCP port (one port serves both HTTP and /ws)
+
+Toggling `enabled` and using "Reload Config" takes effect immediately, no
+relaunch needed.
+
+**Transport security is your responsibility, not this server's** — it
+speaks plain HTTP/WS with a bearer token, no TLS. Two supported setups:
+
+- Bind to a [Tailscale](https://tailscale.com) tailnet IP (`bind =
+  "100.x.y.z"`) and rely on the tailnet's own encryption — the simplest
+  option, no separate proxy.
+- Keep `bind = "127.0.0.1"` and run `tailscale serve 7677` in front of it,
+  which gets you HTTPS (and the clipboard/other browser APIs that require
+  a secure context) at the cost of an extra hop.
+
+Don't bind to `0.0.0.0` or a public interface — the auth token is the only
+thing standing between anyone who can reach the port and your shells.
+
+The menu bar's "Copy Remote URL" item (shown whenever `remote.enabled` is
+true) copies a `http://bind:port/#token` link — paste it straight into a
+browser. The token rides in the URL fragment, so it's never sent in a
+request line, log, or Referer header.
+
+What works from the browser: the tab strip mirrors the panel's tabs;
+clicking one attaches with full scrollback replay; typing, scrolling, and
+the "+"/"×" tab controls all work and stay in sync with the desktop app;
+an on-screen accessory row on iOS gives you Esc/Ctrl/arrow keys that a
+software keyboard doesn't have. Resize is tmux-style "remote wins": the
+pane's real grid follows whichever attached client (desktop panel or a
+browser tab) last reported its size, and the others reflow to match while
+attached, recovering their own size once nothing remote is looking at
+that pane.
+
 ## Build
 
 Requirements: macOS 14+, Xcode (recent), zig 0.15.x.

@@ -27,6 +27,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var sessionSaveTimer: Timer?
     private var controlServer: ControlServer?
     private var controlRouter: ControlRouter?
+    /// Shared with `remoteServer` so pane/tab ids stay identical between
+    /// the local control CLI and remote browser clients (`AppControlFacade`
+    /// hands out ids from its own registries — two separate instances would
+    /// each mint their own, diverging ids for the same panes).
+    private var controlFacade: AppControlFacade?
+    private var remoteServer: RemoteServer?
 
     /// QuikTermRelay sits next to the main executable both in the bundle
     /// (Contents/MacOS) and in a bare `swift build` (.build/release).
@@ -225,6 +231,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
 
         startControlServer()
+        startRemoteServerIfEnabled()
     }
 
     /// Watches panes for AI CLIs going quiet (finished / waiting for
@@ -292,6 +299,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             if panelController.isShown { panelController.hide() }
             refreshTabBar()
             persistSession()
+            remoteServer?.tabsChanged()
             return
         }
         for tab in tabManager.tabs {
@@ -306,6 +314,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panelController.preferredFirstResponder = tabManager.activeTab?.activePane
         refreshTabBar()
         persistSession()
+        remoteServer?.tabsChanged()
     }
 
     /// `captureCommands` records each pane's foreground process for
@@ -356,6 +365,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             appVersion: version,
             focusPane: { [weak self] pane in self?.focusPane(pane) },
             persist: { [weak self] in self?.persistSession() })
+        controlFacade = facade
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router
         let dir = FileManager.default.urls(for: .applicationSupportDirectory,
@@ -374,6 +384,52 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         controlServer = server
         do { try server.start() } catch {
             NSLog("QuikTerm control server failed to start: \(error)")
+        }
+    }
+
+    /// Starts (or restarts) the remote HTTP/WebSocket server per
+    /// `config.remote`. Called at launch (after `startControlServer()` has
+    /// populated `controlFacade`) and again from `reloadConfig()` so
+    /// toggling `[remote]` in the config file takes effect without a
+    /// relaunch. Always stops any previous instance first — both to apply
+    /// a changed bind/port and to cleanly turn the feature off when
+    /// `enabled` flips to false.
+    func startRemoteServerIfEnabled() {
+        remoteServer?.stop()
+        remoteServer = nil
+        guard config.remote.enabled else { return }
+        guard let facade = controlFacade else {
+            NSLog("QuikTerm remote: control facade not ready yet, skipping start")
+            return
+        }
+        let auth = RemoteAuth(tokenURL: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/quik-term/remote-token"))
+        let staticDir = Bundle.main.resourceURL?.appendingPathComponent("remote")
+        let server = RemoteServer(bind: config.remote.bind, port: config.remote.port,
+                                  staticDir: staticDir, facade: facade, auth: auth)
+        // Must be set before start(): a taken port does NOT throw
+        // synchronously from start() — NWListener reports it asynchronously
+        // via .failed, which only reaches the app through this callback.
+        server.onStartFailure = { [weak self] error in
+            guard let self else { return }
+            self.notificationPoster.post(
+                title: "QuikTerm remote",
+                body: "cannot listen on \(self.config.remote.bind):\(self.config.remote.port) — \(error)",
+                tabID: nil)
+        }
+        remoteServer = server
+        do {
+            try server.start()
+        } catch {
+            // Same surface as an async bind failure: the notification
+            // banner. (This branch covers the rarer synchronous throws —
+            // e.g. an unparseable bind address — that start() can still
+            // raise directly.)
+            notificationPoster.post(
+                title: "QuikTerm remote",
+                body: "cannot listen on \(config.remote.bind):\(config.remote.port) — \(error)",
+                tabID: nil)
+            remoteServer = nil
         }
     }
 
@@ -855,6 +911,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         editItem.target = self
         menu.addItem(editItem)
 
+        if config.remote.enabled {
+            let remoteItem = NSMenuItem(title: "Copy Remote URL",
+                                        action: #selector(copyRemoteURL), keyEquivalent: "")
+            remoteItem.target = self
+            menu.addItem(remoteItem)
+        }
+
         let installCLIItem = NSMenuItem(title: "Install CLI…",
                                         action: #selector(installCLI), keyEquivalent: "")
         installCLIItem.target = self
@@ -928,6 +991,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         config = loaded.config
         configError = loaded.error
         applyConfig()
+        startRemoteServerIfEnabled()
     }
 
     /// Opens QuikTerm's config in the user's default editor, seeding it
@@ -942,6 +1006,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     @objc func editGhosttyConfig() {
         openInEditor(QuikConfig.ghosttyConfigURL())
+    }
+
+    /// Copies a ready-to-paste `http://bind:port/#token` URL to the
+    /// clipboard — the `#token` fragment never leaves the browser (it's
+    /// not sent over the wire in a request line or Referer), so pasting
+    /// this URL into a browser address bar authenticates without the user
+    /// having to type or see the raw token.
+    @objc func copyRemoteURL() {
+        let auth = RemoteAuth(tokenURL: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/quik-term/remote-token"))
+        guard let token = try? auth.token() else { return }
+        let url = "http://\(config.remote.bind):\(config.remote.port)/#\(token)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
     }
 
     /// Symlinks the bundled CLI into /usr/local/bin as `quikterm`. Never
@@ -1038,6 +1116,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSLog("QuikTerm: could not parse hotkey \"\(config.hotkey)\"")
         }
         updateStatusIcon()
+        // Rebuilds the whole menu (cheap — a dozen NSMenuItems) so
+        // "Copy Remote URL" appears/disappears the moment `remote.enabled`
+        // changes via "Reload Config", with no relaunch needed. Checkmark
+        // state (edge/always-on-top/etc.) isn't baked into the built items
+        // anyway — `validateMenuItem` re-derives it from `config` every
+        // time the menu opens — so rebuilding here loses nothing.
+        statusItem.menu = buildMenu()
     }
 
     /// Rewrites the config file from current state. Comments are not
@@ -1137,6 +1222,7 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         tab.lastCwd = pwd
         refreshTabBar()
         persistSession()
+        remoteServer?.tabsChanged()
     }
 
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
