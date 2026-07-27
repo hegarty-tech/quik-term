@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>QuikTerm</title>
+<link rel="stylesheet" href="xterm.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1a1a1a;
+    font: 13px -apple-system, sans-serif; overscroll-behavior: none; }
+  #app { display: flex; flex-direction: column; height: 100%;
+    height: 100dvh; }
+  #tabs { display: flex; gap: 4px; padding: 6px 8px; background: #111;
+    overflow-x: auto; flex: none; align-items: center; }
+  .tab { padding: 4px 10px; border-radius: 6px; background: #2a2a2a;
+    color: #bbb; white-space: nowrap; cursor: pointer; border: none;
+    font: inherit; }
+  .tab.active { background: #444; color: #fff; }
+  .tab .close { margin-left: 6px; opacity: 0.5; }
+  #term { flex: 1; min-height: 0; padding: 2px; }
+  #keys { display: none; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: #111; flex: none; }
+  @media (pointer: coarse) { #keys { display: flex; } }
+  #keys button { flex: 1; padding: 8px 0; border-radius: 6px; border: none;
+    background: #2a2a2a; color: #ddd; font: inherit; }
+  #keys button.latched { background: #666; }
+  #status { position: fixed; top: 8px; right: 8px; padding: 4px 10px;
+    border-radius: 6px; background: #a33; color: #fff; display: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tabs"></div>
+  <div id="term"></div>
+  <div id="keys">
+    <button data-key="esc">esc</button>
+    <button data-key="tab">tab</button>
+    <button data-key="ctrl" id="ctrlKey">ctrl</button>
+    <button data-key="up">&uarr;</button>
+    <button data-key="down">&darr;</button>
+    <button data-key="left">&larr;</button>
+    <button data-key="right">&rarr;</button>
+  </div>
+</div>
+<div id="status">reconnecting…</div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

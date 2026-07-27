@@ -39,6 +39,7 @@ app: build
 	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	cp -R $(GHOSTTY)/zig-out/share/terminfo $(APP)/Contents/Resources/terminfo
 	cp -R $(GHOSTTY)/zig-out/share/ghostty  $(APP)/Contents/Resources/ghostty
+	cp -R Resources/remote $(APP)/Contents/Resources/remote
 	codesign --force --sign - $(APP)/Contents/MacOS/QuikTermCLI
 	codesign --force --sign - $(APP)/Contents/MacOS/QuikTermRelay
 	codesign --force --sign - $(APP)
