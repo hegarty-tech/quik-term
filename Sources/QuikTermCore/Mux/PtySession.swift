@@ -280,4 +280,52 @@ public final class PtySession {
         let pgid = tcgetpgrp(masterFD)
         return pgid > 0 ? pgid : nil
     }
+
+    // MARK: - Winsize policy (remote wins while attached)
+
+    private var localGrid: (cols: UInt16, rows: UInt16) = (80, 24)
+    private var remoteGrid: (cols: UInt16, rows: UInt16)?
+
+    /// From relay winsize frames (local terminal resize).
+    public func setLocalGrid(cols: UInt16, rows: UInt16) {
+        queue.sync {
+            localGrid = (cols, rows)
+            applyEffectiveGrid()
+        }
+    }
+
+    /// Remote attach/resize.
+    public func setRemoteGrid(cols: UInt16, rows: UInt16) {
+        queue.sync {
+            remoteGrid = (cols, rows)
+            applyEffectiveGrid()
+        }
+    }
+
+    /// Remote detach.
+    public func clearRemoteGrid() {
+        queue.sync {
+            remoteGrid = nil
+            applyEffectiveGrid()
+        }
+    }
+
+    /// Remote wins while attached (spec: tmux-style). TIOCSWINSZ makes the
+    /// kernel deliver SIGWINCH to the foreground process group. Must run on
+    /// `queue`.
+    private func applyEffectiveGrid() {
+        guard !terminated else { return }
+        let grid = remoteGrid ?? localGrid
+        var ws = winsize(ws_row: grid.rows, ws_col: grid.cols, ws_xpixel: 0, ws_ypixel: 0)
+        _ = ioctl(masterFD, TIOCSWINSZ, &ws)
+    }
+
+    /// Test hook: the grid currently programmed into the pty.
+    func gridForTesting() -> (cols: UInt16, rows: UInt16) {
+        queue.sync {
+            var ws = winsize()
+            _ = ioctl(masterFD, TIOCGWINSZ, &ws)
+            return (ws.ws_col, ws.ws_row)
+        }
+    }
 }
