@@ -188,7 +188,10 @@ public final class PtySession {
     /// and this session's own private `queue` shouldn't stall either. The
     /// detached task captures only the pid (not `self`), so the reap still
     /// happens even if this PtySession has already deallocated by the time
-    /// the child actually exits — no zombie regardless of ordering.
+    /// the child actually exits — no zombie regardless of ordering. The
+    /// task itself is bounded (see `reapAfterHangup`): a child that
+    /// ignores/traps SIGHUP is escalated to SIGKILL rather than parking
+    /// that global-queue worker thread forever.
     /// `sendHangup: false` (childExited()) means the exit source already
     /// told us the child exited and childExited() already reaped it
     /// (non-blocking, since kqueue only delivers that event after the
@@ -200,8 +203,7 @@ public final class PtySession {
             let pidToReap = childPID
             kill(pidToReap, SIGHUP)
             DispatchQueue.global().async {
-                var status: Int32 = 0
-                waitpid(pidToReap, &status, 0)
+                PtySession.reapAfterHangup(pidToReap)
             }
         }
         exitSource?.cancel()
@@ -212,6 +214,37 @@ public final class PtySession {
         if let callback = _onExit {
             DispatchQueue.main.async { callback() }
         }
+    }
+
+    /// Reaps `pid` after it was already sent SIGHUP, escalating to SIGKILL
+    /// if it hasn't exited within ~2s. Self-independent (a `static` func
+    /// taking only the pid) so it never depends on any `PtySession`
+    /// instance surviving until the child actually exits.
+    ///
+    /// A plain blocking `waitpid` here would be unbounded: a child that
+    /// ignores or traps SIGHUP (e.g. one running a SIGHUP-trapping
+    /// foreground job) would never exit, permanently parking whichever
+    /// `DispatchQueue.global()` worker thread ran this task — and with
+    /// enough closed panes against hung children, that can exhaust the
+    /// global concurrent queue's worker pool and stall unrelated
+    /// global-queue work app-wide. Poll non-blocking instead, so the
+    /// worker is only held while actively checking, and escalate to
+    /// SIGKILL (unignorable — the final wait returns promptly) once the
+    /// grace period elapses. This also matches real terminal-emulator
+    /// semantics: closing a pane should actually end the session, not
+    /// leave a permanently-unkillable orphan behind it.
+    private static func reapAfterHangup(_ pid: pid_t) {
+        let pollInterval: useconds_t = 50_000 // 50ms
+        let maxPolls = 40 // ~2s total grace period
+        for _ in 0..<maxPolls {
+            var status: Int32 = 0
+            let result = waitpid(pid, &status, WNOHANG)
+            if result != 0 { return } // exited (or already reaped/no such child)
+            usleep(pollInterval)
+        }
+        kill(pid, SIGKILL)
+        var status: Int32 = 0
+        waitpid(pid, &status, 0) // SIGKILL can't be ignored/trapped: returns promptly
     }
 
     /// Extension point for the relay-listener task.
