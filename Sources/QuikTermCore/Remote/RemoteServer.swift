@@ -30,8 +30,10 @@ final class RemoteServer {
     /// Beyond this many simultaneously open connections, new connections
     /// are cancelled immediately in `accept` — an unauthenticated peer on
     /// the LAN/tailnet shouldn't be able to exhaust file descriptors or
-    /// memory by opening connections without ever authenticating.
-    private static let maxConnections = 32
+    /// memory by opening connections without ever authenticating. Not
+    /// `private`: tests pin the eviction/cap semantics against this exact
+    /// value rather than hardcoding it.
+    static let maxConnections = 32
 
     var boundPort: UInt16? { queue.sync { _boundPort } }
     var startError: Error? { queue.sync { _startError } }
@@ -70,9 +72,17 @@ final class RemoteServer {
             switch state {
             case .ready:
                 self._boundPort = listener.port?.rawValue
+                // A successful (re)start means any previously recorded
+                // failure is stale — don't let a fixed-then-restarted
+                // server keep reporting the old error to Task 15's UI.
+                self._startError = nil
             case .failed(let error):
                 self._boundPort = nil
                 self._startError = error
+                // NWListener does not automatically tear itself down after
+                // reporting `.failed` — cancel it explicitly so its
+                // resources are released and it can't linger half-alive.
+                listener.cancel()
                 let callback = self.onStartFailure
                 DispatchQueue.main.async { callback?(error) }
             case .cancelled:
@@ -100,6 +110,7 @@ final class RemoteServer {
             handlers.values.forEach { $0.cancel() }
             handlers.removeAll()
             _boundPort = nil
+            _startError = nil
         }
     }
 
@@ -112,6 +123,10 @@ final class RemoteServer {
     /// with `queue: queue`).
     private func accept(_ connection: NWConnection) {
         guard handlers.count < Self.maxConnections else {
+            // Silent rejection here would make a connection-cap lockout
+            // (deliberate or not) undiagnosable — log it.
+            NSLog("quikterm remote: rejecting connection, %d handlers already open (cap %d)",
+                  handlers.count, Self.maxConnections)
             connection.cancel()
             return
         }
@@ -204,6 +219,17 @@ private final class ConnectionHandler {
         }
         connection.start(queue: queue)
         receive()
+        // Scheduled from acceptance, not from a successful upgrade: a peer
+        // that completes the TCP handshake and then sends nothing (or
+        // drips a partial header forever, under `maxHeaderBytes`) never
+        // reaches `route()`'s upgrade path at all, so scheduling this only
+        // after upgrading left the pre-upgrade window uncovered — a peer
+        // that never sends a byte could hold its `handlers` slot
+        // indefinitely. With `maxConnections` capping concurrent
+        // connections, that's a full, permanent denial of the feature to
+        // the legitimate user (Important, found in review), not just a
+        // memory cost.
+        scheduleAuthDeadline()
     }
 
     func cancel() { connection.cancel() }
@@ -308,6 +334,18 @@ private final class ConnectionHandler {
     private func route(_ request: HTTPRequest) {
         if request.path == "/ws" {
             guard isValidUpgrade(request), let key = request.headers["sec-websocket-key"] else {
+                // Unlike the success path below (which explicitly clears
+                // `httpBuffer` once it extracts the leftover bytes) and
+                // `serveStatic` (which does via `defer`), this path left
+                // the buffer populated — a peer whose upgrade request was
+                // rejected but who then sent more bytes would have them
+                // appended to the same rejected request and re-parsed,
+                // producing a repeated 400 response per byte instead of
+                // ending cleanly (this connection closes right after
+                // anyway via `thenClose`, but clearing here keeps the
+                // invariant "a rejected request never re-parses" true
+                // regardless of that).
+                httpBuffer = Data()
                 let response = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n"
                     + "Connection: close\r\n\r\n"
                 send(Data(response.utf8), thenClose: true)
@@ -333,7 +371,6 @@ private final class ConnectionHandler {
                 sendBinary: { [weak self] data in
                     self?.enqueue(WebSocketCodec.encodeFrame(.binary, data))
                 })
-            scheduleAuthDeadline()
             if !leftover.isEmpty { consume(Data(leftover)) }
             return
         }
@@ -341,13 +378,22 @@ private final class ConnectionHandler {
     }
 
     /// A connection that never authenticates within `authDeadline` of
-    /// upgrading is cancelled. Runs on `queue` (scheduled via
-    /// `queue.asyncAfter`), so it's safe to touch `connection`/`finish()`
-    /// state directly.
+    /// being accepted is cancelled — whether it never even completes the
+    /// WebSocket upgrade (no `brokerConnection` at all: a bare TCP
+    /// handshake with nothing, or a byte-dripping partial header, sent
+    /// after) or upgrades but never sends a valid `auth` message. Runs on
+    /// `queue` (scheduled via `queue.asyncAfter`), so it's safe to touch
+    /// `connection`/`finish()` state directly.
     private func scheduleAuthDeadline() {
         queue.asyncAfter(deadline: .now() + authDeadline) { [weak self] in
-            guard let self, let brokerConnection = self.brokerConnection,
-                  !brokerConnection.isAuthenticated else { return }
+            guard let self else { return }
+            // No brokerConnection at all (never upgraded) is, by
+            // definition, not authenticated — must be cancelled just like
+            // an upgraded-but-unauthenticated one. Only skip the cancel if
+            // we have a brokerConnection AND it's authenticated.
+            if let brokerConnection = self.brokerConnection, brokerConnection.isAuthenticated {
+                return
+            }
             self.connection.cancel()
         }
     }
@@ -378,7 +424,14 @@ private final class ConnectionHandler {
               let originURL = URL(string: origin),
               let originHost = originURL.host
         else { return false }
-        let originAuthority = originURL.port.map { "\(originHost):\($0)" } ?? originHost
+        // `URL.host` strips the brackets from an IPv6 literal ("[::1]" ->
+        // "::1"), but `Host`/reconstructed-authority strings keep them
+        // (RFC 3986 §3.2.2) — without re-bracketing, an IPv6-literal
+        // Origin can never match its own Host header, and a legitimate
+        // same-origin upgrade over a Tailscale IPv6 address (fd7a::/48)
+        // would always get rejected.
+        let bracketedHost = originHost.contains(":") ? "[\(originHost)]" : originHost
+        let originAuthority = originURL.port.map { "\(bracketedHost):\($0)" } ?? bracketedHost
         return originAuthority.caseInsensitiveCompare(host) == .orderedSame
     }
 

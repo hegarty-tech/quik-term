@@ -157,17 +157,19 @@ private func maskedClientFrame(opcode: UInt8, payload: Data) -> Data {
     return out
 }
 
-private func upgradeRequest(host: String = "127.0.0.1", key: String = "dGhlIHNhbXBsZSBub25jZQ==") -> Data {
-    let lines = [
+private func upgradeRequest(host: String = "127.0.0.1", key: String = "dGhlIHNhbXBsZSBub25jZQ==",
+                            origin: String? = nil) -> Data {
+    var lines = [
         "GET /ws HTTP/1.1",
         "Host: \(host)",
         "Upgrade: websocket",
         "Connection: Upgrade",
         "Sec-WebSocket-Key: \(key)",
         "Sec-WebSocket-Version: 13",
-        "",
-        "",
     ]
+    if let origin { lines.append("Origin: \(origin)") }
+    lines.append("")
+    lines.append("")
     return Data(lines.joined(separator: "\r\n").utf8)
 }
 
@@ -449,5 +451,115 @@ final class RemoteServerTests: XCTestCase {
 
         XCTAssertTrue(client.waitForClose(timeout: 5),
                      "unauthenticated connection was not cancelled after the deadline")
+    }
+
+    /// Before the fix, `scheduleAuthDeadline()` was only called after a
+    /// successful WebSocket upgrade — a peer that completes the TCP
+    /// handshake and then sends nothing at all (`nc host port`, no input)
+    /// never reaches that call, so it could hold its `handlers` slot
+    /// forever. Combined with `maxConnections`, enough such idle
+    /// connections permanently lock out the legitimate user (Important,
+    /// found in review). The deadline is now scheduled from `start()`
+    /// (connection acceptance), so it must cover this pre-upgrade,
+    /// never-sent-a-byte case too.
+    func testIdleConnectionCancelledBeforeUpgrade() throws {
+        server.authDeadlineOverride = 0.5
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        // Deliberately never write anything.
+        XCTAssertTrue(client.waitForClose(timeout: 5),
+                     "an idle pre-upgrade connection was not cancelled after the deadline")
+    }
+
+    // MARK: - (g) Origin checks on the upgrade
+
+    func testMatchingOriginAllowsUpgrade() throws {
+        let port = server.boundPort!
+        guard let client = RawSocketClient(port: port) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        client.writeAll(upgradeRequest(host: "127.0.0.1:\(port)", origin: "http://127.0.0.1:\(port)"))
+        let response = client.readUntil(timeout: 3) { $0.range(of: Data("\r\n\r\n".utf8)) != nil }
+        XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("101 Switching Protocols"))
+    }
+
+    func testMismatchedOriginRejectsUpgrade() throws {
+        let port = server.boundPort!
+        guard let client = RawSocketClient(port: port) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        client.writeAll(upgradeRequest(host: "127.0.0.1:\(port)", origin: "http://evil.com"))
+        let response = client.readUntil(timeout: 3) { $0.range(of: Data("\r\n\r\n".utf8)) != nil }
+        XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("400 Bad Request"))
+    }
+
+    /// `Host`/`Origin` matching in `originAllowed` is a pure header-string
+    /// comparison — the underlying TCP transport (IPv4 loopback here) is
+    /// irrelevant to it — so this exercises the IPv6-bracket-matching fix
+    /// without needing an actual IPv6 socket. Before the fix, `URL.host`
+    /// stripping the brackets from an IPv6 literal meant this exact
+    /// same-origin request would be rejected — concretely, a user browsing
+    /// to their Tailscale IPv6 address (fd7a::/48) could never connect.
+    func testIPv6LiteralOriginAllowsUpgrade() throws {
+        let port = server.boundPort!
+        guard let client = RawSocketClient(port: port) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        client.writeAll(upgradeRequest(host: "[::1]:\(port)", origin: "http://[::1]:\(port)"))
+        let response = client.readUntil(timeout: 3) { $0.range(of: Data("\r\n\r\n".utf8)) != nil }
+        XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("101 Switching Protocols"))
+    }
+
+    // MARK: - (h) Connection cap + eviction
+
+    /// Pins the cap/eviction semantics the pre-upgrade deadline (item 1)
+    /// relies on: fill every slot, confirm the next connection is
+    /// rejected, then confirm freeing one slot admits a new connection —
+    /// the cap is a rolling limit, not a one-time lockout.
+    func testConnectionCapRejectsBeyondLimitThenAdmitsAfterEviction() throws {
+        var clients: [RawSocketClient] = []
+        for _ in 0..<RemoteServer.maxConnections {
+            guard let c = RawSocketClient(port: server.boundPort!) else {
+                XCTFail("could not open raw socket")
+                return
+            }
+            clients.append(c)
+        }
+        defer { clients.forEach { $0.close() } }
+        // Let `accept()` (its own queue) register all of them before
+        // probing the cap with one more.
+        usleep(300_000)
+
+        guard let overflow = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        XCTAssertTrue(overflow.waitForClose(timeout: 3),
+                     "the (maxConnections + 1)th connection should be rejected while the cap is full")
+        overflow.close()
+
+        // Free a slot, then confirm a new connection is admitted.
+        clients[0].close()
+        clients.removeFirst()
+        usleep(300_000)
+
+        guard let admitted = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { admitted.close() }
+        admitted.writeAll(upgradeRequest())
+        let response = admitted.readUntil(timeout: 3) { $0.range(of: Data("\r\n\r\n".utf8)) != nil }
+        XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("101 Switching Protocols"),
+                     "a new connection should be admitted once a slot frees up")
     }
 }
