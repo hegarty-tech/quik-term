@@ -13,10 +13,8 @@ public final class PtySession {
     public let id: String
     public let socketPath: String
     public let childPID: pid_t
-    /// Set on the main thread after the child is reaped.
-    public var onExit: (() -> Void)?
 
-    private static let queueKey = DispatchSpecificKey<Void>()
+    private static let queueKey = DispatchSpecificKey<ObjectIdentifier>()
 
     private let masterFD: Int32
     let queue = DispatchQueue(label: "quikterm.pty-session")
@@ -25,6 +23,24 @@ public final class PtySession {
     private var readSource: DispatchSourceRead?
     private var exitSource: DispatchSourceProcess?
     private var terminated = false
+    /// Backing storage for `onExit`, confined to `queue` (via `onQueue`)
+    /// so assignment from the main thread never races `finish()`'s read.
+    private var _onExit: (() -> Void)?
+
+    /// Called on the main thread once the child has been reaped. If the
+    /// child already exited by the time this is set, it fires immediately
+    /// (on main) instead of being silently dropped.
+    public var onExit: (() -> Void)? {
+        get { onQueue { _onExit } }
+        set {
+            onQueue {
+                _onExit = newValue
+                if terminated, let callback = newValue {
+                    DispatchQueue.main.async { callback() }
+                }
+            }
+        }
+    }
 
     public init(shell: String? = nil, cwd: String?,
                 environment: [String: String],
@@ -33,7 +49,6 @@ public final class PtySession {
         self.id = id
         self.socketPath = NSTemporaryDirectory() + "qtmux-\(id).sock"
         self.ring = RingBuffer(capacity: ringCapacity)
-        queue.setSpecific(key: PtySession.queueKey, value: ())
 
         let shellPath = shell ?? ShellEnvironment.loginShell()
         // Login-shell convention: argv[0] is "-<name>".
@@ -90,6 +105,14 @@ public final class PtySession {
 
         let readSource = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
         readSource.setEventHandler { [weak self] in self?.drainMaster() }
+        // libdispatch requires the fd backing a read source to stay open
+        // until cancellation has actually completed — closing it right
+        // after calling `.cancel()` races kevent unregistration and can
+        // collide with a fd number a later forkpty() reuses. Close only
+        // from the cancel handler, and capture `master` by value (not
+        // `self`/`self.masterFD`) so this closure can't create a
+        // self -> readSource -> closure -> self retain cycle.
+        readSource.setCancelHandler { close(master) }
         readSource.resume()
         self.readSource = readSource
 
@@ -98,30 +121,33 @@ public final class PtySession {
         exitSource.setEventHandler { [weak self] in self?.childExited() }
         exitSource.resume()
         self.exitSource = exitSource
+
+        // All stored properties are set; `self` may now be referenced.
+        // Tag this instance's own queue with its identity so `onQueue`
+        // (used by deinit/terminate/the onExit accessor) can tell "already
+        // running on *my* queue" apart from "running on some other
+        // session's queue" — queueKey is a single static key shared by
+        // every PtySession, so a plain non-nil check would match ANY
+        // session's queue, not just this one.
+        queue.setSpecific(key: PtySession.queueKey, value: ObjectIdentifier(self))
     }
 
     deinit {
-        // Do not call `terminate()` here: it dispatches `queue.async { [self] in ... }`,
-        // an *escaping* closure capturing self. Scheduled from deinit, that retain
-        // outlives dealloc and crashes ("deallocated with non-zero retain count").
-        // A non-escaping `queue.sync` avoids that — it runs to completion before
-        // deinit returns, so no self-reference survives past this call. But if the
-        // last strong reference was released *from inside* a block already running
-        // on `queue` (e.g. terminate()'s own async block finishing), deinit runs
-        // synchronously on that same serial queue; `queue.sync` in that case would
-        // be a reentrant dispatch onto the queue it's already executing on, which
-        // GCD detects as a deadlock and traps. Detect that case and run inline.
-        if DispatchQueue.getSpecific(key: PtySession.queueKey) != nil {
-            guard !terminated else { return }
-            kill(childPID, SIGHUP)
-            closeSession()
-        } else {
-            queue.sync {
-                guard !terminated else { return }
-                kill(childPID, SIGHUP)
-                closeSession()
-            }
+        onQueue { finish(sendHangup: true) }
+    }
+
+    /// Runs `body` synchronously on `queue`. If already executing on this
+    /// instance's own queue, runs inline instead of dispatching — avoiding
+    /// both an escaping-closure-from-deinit ARC hazard (see `deinit`) and a
+    /// reentrant `queue.sync` deadlock (e.g. when the last strong reference
+    /// to self is released from within a block already running on `queue`,
+    /// deinit executes synchronously on that same serial queue).
+    @discardableResult
+    private func onQueue<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: PtySession.queueKey) == ObjectIdentifier(self) {
+            return body()
         }
+        return queue.sync(execute: body)
     }
 
     private func drainMaster() {
@@ -133,31 +159,59 @@ public final class PtySession {
         for sink in sinks.values { sink(data) }
     }
 
+    /// The exit source's event handler: the child exited on its own
+    /// (kqueue only delivers this after it has, so a non-blocking reap here
+    /// is safe and immediate). Reap first, then hand off to `finish` for
+    /// the shared teardown — `sendHangup: false` since there's no need to
+    /// signal or wait for a child that has already exited.
     private func childExited() {
         var status: Int32 = 0
         waitpid(childPID, &status, WNOHANG)
-        closeSession()
-        DispatchQueue.main.async { [onExit] in onExit?() }
+        finish(sendHangup: false)
     }
 
     /// Idempotent; callable from any thread.
     public func terminate() {
-        queue.async { [self] in
-            guard !terminated else { return }
-            kill(childPID, SIGHUP)
-            closeSession()
-        }
+        onQueue { finish(sendHangup: true) }
     }
 
-    private func closeSession() {
+    /// Must run on `queue` (via `onQueue`). Tears down the session exactly
+    /// once: guarantees the child is reaped so it never becomes a zombie,
+    /// cancels both dispatch sources (the read source's cancel handler
+    /// closes the fd), and fires `onExit` exactly once.
+    ///
+    /// `sendHangup: true` (terminate()/deinit) means the child may still be
+    /// alive: send SIGHUP, then reap it on a detached global queue rather
+    /// than blocking here — `onQueue` may be running this synchronously on
+    /// an arbitrary caller thread (including the main thread, from
+    /// terminate() or a deinit triggered by dropping the last reference),
+    /// and this session's own private `queue` shouldn't stall either. The
+    /// detached task captures only the pid (not `self`), so the reap still
+    /// happens even if this PtySession has already deallocated by the time
+    /// the child actually exits — no zombie regardless of ordering.
+    /// `sendHangup: false` (childExited()) means the exit source already
+    /// told us the child exited and childExited() already reaped it
+    /// (non-blocking, since kqueue only delivers that event after the
+    /// child has in fact exited), so no signal/reap is needed here.
+    private func finish(sendHangup: Bool) {
         guard !terminated else { return }
         terminated = true
-        readSource?.cancel()
-        readSource = nil
+        if sendHangup {
+            let pidToReap = childPID
+            kill(pidToReap, SIGHUP)
+            DispatchQueue.global().async {
+                var status: Int32 = 0
+                waitpid(pidToReap, &status, 0)
+            }
+        }
         exitSource?.cancel()
         exitSource = nil
-        close(masterFD)
+        readSource?.cancel()
+        readSource = nil
         closeRelayListener() // no-op until the relay task adds it
+        if let callback = _onExit {
+            DispatchQueue.main.async { callback() }
+        }
     }
 
     /// Extension point for the relay-listener task.
