@@ -37,6 +37,14 @@ public final class PtySession {
     private var relaySource: DispatchSourceRead?
     private var relayDecoder = MuxFrameDecoder()
     private let relaySinkID = UUID()
+    /// Bytes queued for `relayFD` that the kernel hasn't accepted yet
+    /// (short/`EAGAIN` write on the now-non-blocking relay fd). Drained by
+    /// `relayWriteSource` as the fd becomes writable again.
+    private var relayPendingWrite = Data()
+    private var relayWriteSource: DispatchSourceWrite?
+    /// How far a relay may lag before it's dropped rather than buffered
+    /// forever — a relay this far behind means ghostty is gone or wedged.
+    private static let relayPendingCap = 4 << 20 // 4 MB
 
     /// Called on the main thread once the child has been reaped. If the
     /// child already exited by the time this is set, it fires immediately
@@ -310,10 +318,28 @@ public final class PtySession {
         guard fd >= 0 else { return }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        // Non-blocking so a relay that stops reading can never wedge this
+        // session's queue (and transitively `queue.sync` callers, e.g. the
+        // grid setters) inside a blocking write(); see `flushRelayPending`.
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         // A pane gets one relay; a stale one (ghostty re-spawn) is replaced.
         detachRelayLocked()
         relayFD = fd
         relayDecoder = MuxFrameDecoder()
+        // Replay everything emitted before this relay connected — without
+        // this, any relay that attaches after the shell has already
+        // produced output (normally the very first prompt) sees nothing
+        // until the next write, i.e. a flaky blank pane.
+        if !ring.contents.isEmpty {
+            writeToRelay(MuxFrameCodec.encode(.data(ring.contents)))
+        }
+        // The replay above can fail outright (e.g. the relay vanished the
+        // instant it connected → EPIPE, or the cap) and already ran
+        // `detachRelayLocked()` — which closed `fd` (see below) and reset
+        // `relayFD`. Nothing left to wire up in that case; wiring up a
+        // read source on the now-closed `fd` would be a use-after-close.
+        guard relayFD == fd else { return }
         sinks[relaySinkID] = { [weak self] data in
             self?.writeToRelay(MuxFrameCodec.encode(.data(data)))
         }
@@ -330,20 +356,34 @@ public final class PtySession {
     private func drainRelay() {
         var buf = [UInt8](repeating: 0, count: 1 << 16)
         let n = read(relayFD, &buf, buf.count)
-        guard n > 0 else {
-            detachRelayLocked()
+        if n == 0 {
+            detachRelayLocked() // true EOF: the relay closed its end
+            return
+        }
+        if n < 0 {
+            let err = errno
+            if err == EINTR || err == EAGAIN || err == EWOULDBLOCK {
+                return // transient; the next readable event will retry
+            }
+            detachRelayLocked() // unrecoverable read error
             return
         }
         for frame in relayDecoder.feed(Data(buf[0..<n])) {
             switch frame {
             case .data(let payload):
+                // masterFD is a blocking fd, so EAGAIN shouldn't occur in
+                // practice, but retry it alongside EINTR defensively —
+                // this is a length-prefixed frame and MuxFrameDecoder has
+                // no resync, so the write must never abandon a partial
+                // frame on a transient error.
                 payload.withUnsafeBytes { raw in
                     var offset = 0
                     while offset < raw.count {
                         let w = Darwin.write(masterFD, raw.baseAddress! + offset,
                                              raw.count - offset)
-                        guard w > 0 else { return }
-                        offset += w
+                        if w > 0 { offset += w; continue }
+                        if w < 0, errno == EINTR || errno == EAGAIN { continue }
+                        return // unrecoverable; drop the remainder
                     }
                 }
             case .winsize(let cols, let rows):
@@ -355,20 +395,73 @@ public final class PtySession {
 
     private func writeToRelay(_ data: Data) {
         guard relayFD >= 0 else { return }
-        data.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let n = Darwin.write(relayFD, raw.baseAddress! + offset,
-                                     raw.count - offset)
-                guard n > 0 else { return }
-                offset += n
-            }
+        relayPendingWrite.append(data)
+        if relayPendingWrite.count > Self.relayPendingCap {
+            // Buffering further would grow without bound; a relay this far
+            // behind means ghostty is gone or wedged — give up on it.
+            detachRelayLocked()
+            return
         }
+        flushRelayPending()
+    }
+
+    /// Drains as much of `relayPendingWrite` as the kernel currently
+    /// accepts. `relayFD` is non-blocking, so a short write is normal, not
+    /// an error: the unwritten remainder stays at the front of the buffer
+    /// (a length-prefixed frame is never half-abandoned) and a
+    /// `DispatchSourceWrite` is armed to resume once the fd is writable.
+    private func flushRelayPending() {
+        guard relayFD >= 0 else { return }
+        while !relayPendingWrite.isEmpty {
+            let n = relayPendingWrite.withUnsafeBytes { raw in
+                Darwin.write(relayFD, raw.baseAddress, raw.count)
+            }
+            if n > 0 {
+                relayPendingWrite.removeFirst(n)
+                continue
+            }
+            if n < 0 {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    armRelayWriteSource()
+                    return
+                }
+            }
+            // Unrecoverable: drop the relay rather than spin on a broken fd.
+            detachRelayLocked()
+            return
+        }
+        // Fully flushed — an armed write source would otherwise keep
+        // firing (the fd stays writable) and spin the queue for nothing.
+        relayWriteSource?.cancel()
+        relayWriteSource = nil
+    }
+
+    private func armRelayWriteSource() {
+        guard relayWriteSource == nil, relayFD >= 0 else { return }
+        let source = DispatchSource.makeWriteSource(fileDescriptor: relayFD, queue: queue)
+        source.setEventHandler { [weak self] in self?.flushRelayPending() }
+        // No cancel-handler close here: relaySource (the read side) owns
+        // closing relayFD so it's only ever closed once.
+        source.resume()
+        relayWriteSource = source
     }
 
     private func detachRelayLocked() {
         sinks.removeValue(forKey: relaySinkID)
-        relaySource?.cancel() // cancel handler closes the fd
+        relayWriteSource?.cancel()
+        relayWriteSource = nil
+        relayPendingWrite.removeAll()
+        if let relaySource {
+            relaySource.cancel() // cancel handler closes the fd
+        } else if relayFD >= 0 {
+            // No read source yet — e.g. the ring-replay write in
+            // `acceptRelay` failed before one was created. Nothing else
+            // owns closing this fd, so close it directly rather than
+            // leaking it.
+            close(relayFD)
+        }
         relaySource = nil
         relayFD = -1
     }

@@ -20,6 +20,23 @@ final class PtySessionRelayTests: XCTestCase {
         return sock
     }
 
+    /// Reads `.data` frames from `sock` into `seen` until it contains
+    /// `needle` or 5s elapse. `sock` is blocking, so each `read` call
+    /// waits for data rather than busy-polling.
+    private func readUntilContains(_ sock: Int32, _ decoder: MuxFrameDecoder,
+                                    _ seen: inout Data, needle: String) {
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(5)
+        while !String(decoding: seen, as: UTF8.self).contains(needle),
+              Date() < deadline {
+            let n = read(sock, &buf, buf.count)
+            guard n > 0 else { continue }
+            for f in decoder.feed(Data(buf[0..<n])) {
+                if case .data(let d) = f { seen.append(d) }
+            }
+        }
+    }
+
     func testRelayReceivesOutputAndInjectsInput() throws {
         let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
         defer { session.terminate() }
@@ -56,5 +73,48 @@ final class PtySessionRelayTests: XCTestCase {
         }
         XCTAssertEqual(session.gridForTesting().cols, 150)
         XCTAssertEqual(session.gridForTesting().rows, 42)
+    }
+
+    func testSecondRelayReplacesFirstAndReceivesBacklog() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate() }
+
+        let first = connect(session.socketPath)
+        defer { close(first) }
+
+        // Output produced while the first relay is attached becomes part
+        // of the ring's backlog by the time the second relay connects.
+        session.write(Data("backlog\n".utf8))
+        let firstDecoder = MuxFrameDecoder()
+        var firstSeen = Data()
+        readUntilContains(first, firstDecoder, &firstSeen, needle: "backlog")
+        XCTAssertTrue(String(decoding: firstSeen, as: UTF8.self).contains("backlog"),
+                      "first relay must see live output before being replaced")
+
+        // A second relay connects: it replaces the first (which stops
+        // receiving further output) and must see the ring backlog
+        // immediately, without needing fresh shell output.
+        let second = connect(session.socketPath)
+        defer { close(second) }
+        let secondDecoder = MuxFrameDecoder()
+        var secondSeen = Data()
+        readUntilContains(second, secondDecoder, &secondSeen, needle: "backlog")
+        XCTAssertTrue(String(decoding: secondSeen, as: UTF8.self).contains("backlog"),
+                      "second relay must receive the ring backlog on connect")
+
+        // Fresh live output reaches the second (now attached) relay too.
+        session.write(Data("live\n".utf8))
+        readUntilContains(second, secondDecoder, &secondSeen, needle: "live")
+        XCTAssertTrue(String(decoding: secondSeen, as: UTF8.self).contains("live"),
+                      "second relay must receive live output once attached")
+
+        // The first relay's connection must have been closed when it was
+        // replaced: bound the read so a bug (fd left open, no more data)
+        // fails the test instead of hanging it.
+        var tv = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(first, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var probe = [UInt8](repeating: 0, count: 16)
+        let rc = read(first, &probe, probe.count)
+        XCTAssertEqual(rc, 0, "first relay's connection must be closed once replaced")
     }
 }
