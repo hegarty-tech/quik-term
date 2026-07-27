@@ -94,7 +94,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 // still works, it just isn't remotely attachable.
                 if let s = try? PtySession(cwd: cwd, environment: env) {
                     session = s
-                    command = relay.path
+                    // ghostty runs `command` through a shell (observed:
+                    // `bash -c "exec -l <command>"`), so an unquoted path
+                    // containing a space or shell metacharacter would
+                    // silently fail to launch every pane.
+                    command = ForegroundCommand.quoted(relay.path)
                     extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
                 }
             }

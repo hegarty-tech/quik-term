@@ -502,9 +502,19 @@ public final class PtySession {
         queue.async { self.sinks.removeValue(forKey: id) }
     }
 
+    /// Polled frequently from the main thread (busy/foreground-command
+    /// checks), so this must stay cheap — `onQueue` runs inline instead of
+    /// hopping queues when it's not already needed. The `terminated` guard
+    /// matters: after `finish()`, the cancel handler closes `masterFD`
+    /// asynchronously and the fd number can be recycled by a later
+    /// session's `forkpty()`, so reading it post-teardown could silently
+    /// report a *different* pane's foreground pgid as this dead pane's.
     public var foregroundPID: pid_t? {
-        let pgid = tcgetpgrp(masterFD)
-        return pgid > 0 ? pgid : nil
+        onQueue {
+            guard !terminated else { return nil }
+            let pgid = tcgetpgrp(masterFD)
+            return pgid > 0 ? pgid : nil
+        }
     }
 
     // MARK: - Winsize policy (remote wins while attached)
