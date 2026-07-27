@@ -51,4 +51,68 @@ final class WebSocketCodecTests: XCTestCase {
         XCTAssertEqual(decoder.feed(mask(first) + mask(second)),
                        [.init(opcode: .text, payload: Data("hello".utf8))])
     }
+
+    // MARK: - Malformed / hostile frame hardening
+
+    func testAllOnes64BitLengthDoesNotCrashAndMarksFailed() {
+        // Header only: FIN + binary opcode, 64-bit length indicator (127),
+        // 8 length bytes all 0xFF. A naive `reduce(0) { $0 << 8 | Int($1) }`
+        // over these bytes overflows into the sign bit and yields a negative
+        // Int, which used to slip past the buffered-bytes guard and crash on
+        // an invalid Range. This must instead mark the decoder failed.
+        var header = Data([0x82, 0xFF])
+        header.append(Data(repeating: 0xFF, count: 8))
+        let decoder = WebSocketFrameDecoder()
+        let frames = decoder.feed(header)
+        XCTAssertEqual(frames, [])
+        XCTAssertTrue(decoder.failed)
+    }
+
+    func testDeclaredLengthAboveMaxDoesNotBufferAndMarksFailed() {
+        var header = Data([0x82, 0x7F])
+        var be = UInt64(WebSocketFrameDecoder.maxFrameSize + 1).bigEndian
+        withUnsafeBytes(of: &be) { header.append(contentsOf: $0) }
+        let decoder = WebSocketFrameDecoder()
+        let frames = decoder.feed(header)
+        XCTAssertEqual(frames, [])
+        XCTAssertTrue(decoder.failed)
+    }
+
+    func testBareContinuationFrameMarksFailed() {
+        // FIN=1, opcode=0 (continuation), unmasked, zero length: a
+        // continuation with no preceding initiating frame is a protocol
+        // error per RFC 6455 §5.4.
+        let frame = Data([0x80, 0x00])
+        let decoder = WebSocketFrameDecoder()
+        let frames = decoder.feed(frame)
+        XCTAssertEqual(frames, [])
+        XCTAssertTrue(decoder.failed)
+    }
+
+    func testFragmentReassemblyExceedingMaxMarksFailed() {
+        // A first fragment right at the cap, followed by one more byte of
+        // continuation, pushes the reassembled total over maxFrameSize.
+        // Many small non-final fragments are the same memory-exhaustion
+        // attack as one big declared length.
+        let big = Data(repeating: 0x41, count: WebSocketFrameDecoder.maxFrameSize)
+        var first = WebSocketCodec.encodeFrame(.binary, big)
+        first[0] &= 0x7F // clear FIN
+        var second = WebSocketCodec.encodeFrame(.text, Data([0x01]))
+        second[0] = 0x80 // FIN + opcode 0 (continuation)
+        let decoder = WebSocketFrameDecoder()
+        var frames: [WebSocketFrameDecoder.Frame] = []
+        frames += decoder.feed(first)
+        frames += decoder.feed(second)
+        XCTAssertEqual(frames, [])
+        XCTAssertTrue(decoder.failed)
+    }
+
+    func testFreshDecoderStillDecodesNormalFrameAfterHardening() {
+        let payload = Data("still works".utf8)
+        let masked = mask(WebSocketCodec.encodeFrame(.text, payload))
+        let decoder = WebSocketFrameDecoder()
+        XCTAssertFalse(decoder.failed)
+        XCTAssertEqual(decoder.feed(masked), [.init(opcode: .text, payload: payload)])
+        XCTAssertFalse(decoder.failed)
+    }
 }

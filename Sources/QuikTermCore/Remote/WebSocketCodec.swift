@@ -36,18 +36,47 @@ final class WebSocketFrameDecoder {
         let payload: Data
     }
 
+    /// Upper bound on a single frame's declared payload length, and on the
+    /// total size of a reassembled fragmented message. 16 MB is comfortably
+    /// above any terminal input/paste this app expects, and far below the
+    /// point where buffering an attacker-declared length would cause memory
+    /// pressure.
+    static let maxFrameSize = 16 << 20 // 16 MB
+
+    /// Set once the peer sends a malformed, oversized, or otherwise
+    /// protocol-violating frame. A failed decoder does not recover: further
+    /// calls to `feed(_:)` return `[]` without parsing. The caller (the
+    /// WebSocket server) MUST close the underlying connection as soon as it
+    /// observes `failed == true`.
+    private(set) var failed = false
+
     private var buffer = Data()
     private var fragmentOpcode: WSOpcode?
     private var fragmentPayload = Data()
 
     func feed(_ data: Data) -> [Frame] {
+        guard !failed else { return [] }
         buffer.append(data)
         var frames: [Frame] = []
-        while let parsed = nextRaw() {
+        while !failed, let parsed = nextRaw() {
             let (fin, rawOpcode, payload) = parsed
             switch rawOpcode {
             case 0: // continuation
+                guard fragmentOpcode != nil else {
+                    // RFC 6455 §5.4: a continuation frame with no preceding
+                    // initiating (non-continuation) frame is a protocol error.
+                    failed = true
+                    continue
+                }
                 fragmentPayload.append(payload)
+                guard fragmentPayload.count <= Self.maxFrameSize else {
+                    // A stream of small non-final fragments is the same
+                    // memory-exhaustion attack as one big declared length.
+                    failed = true
+                    fragmentOpcode = nil
+                    fragmentPayload = Data()
+                    continue
+                }
                 if fin, let opcode = fragmentOpcode {
                     frames.append(Frame(opcode: opcode, payload: fragmentPayload))
                     fragmentOpcode = nil
@@ -80,8 +109,25 @@ final class WebSocketFrameDecoder {
             offset = 4
         } else if len == 127 {
             guard b.count >= 10 else { return nil }
-            len = b[2..<10].reduce(0) { $0 << 8 | Int($1) }
+            // Build the 64-bit length as a UInt64 first. Reducing directly
+            // into an Int (`reduce(0) { $0 << 8 | Int($1) }`) can overflow
+            // into the sign bit for a length with the top bit set, producing
+            // a negative Int; the buffered-bytes guard below then passes
+            // trivially and the subsequent slice forms an invalid Range
+            // (upperBound < lowerBound), crashing the process on a single
+            // crafted frame. Reject oversized/unrepresentable lengths here,
+            // before any arithmetic that could go negative or overflow Int.
+            let len64 = b[2..<10].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            guard len64 <= UInt64(Self.maxFrameSize) else {
+                failed = true
+                return nil
+            }
+            len = Int(len64)
             offset = 10
+        }
+        guard len <= Self.maxFrameSize else {
+            failed = true
+            return nil
         }
         let maskLen = masked ? 4 : 0
         guard buffer.count >= offset + maskLen + len else { return nil }
