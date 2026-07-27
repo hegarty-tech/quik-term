@@ -47,6 +47,9 @@ final class FakeFacade: AppFacade {
         if let f = failEverythingWith { return .failure(f) }
         return .success(screenText)
     }
+    func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
+        .failure(.init(code: .notFound, message: "no mux"))
+    }
 }
 
 /// Test scheduler: work runs only when the test calls advance().

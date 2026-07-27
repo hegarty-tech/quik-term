@@ -22,6 +22,8 @@ protocol AppFacade: AnyObject {
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure>
     func run(pane: String?, command: String) -> ControlFailure?
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure>
+    /// The app-owned pty behind a pane target (nil = focused pane).
+    func muxSession(target: String?) -> Result<PtySession, ControlFailure>
 }
 
 /// Seam for time so wait-loops test with a manual clock.

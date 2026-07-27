@@ -146,6 +146,16 @@ final class AppControlFacade: AppFacade {
         }
     }
 
+    func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
+        resolvePane(target).flatMap { pane in
+            guard let session = pane.paneSurface?.muxSession else {
+                return .failure(.init(code: .notFound,
+                                      message: "pane has no mux session"))
+            }
+            return .success(session)
+        }
+    }
+
     // MARK: - Helpers
 
     /// nil handle = focused pane of the active tab.
