@@ -20,6 +20,12 @@ public enum ConfigError: Error, CustomStringConvertible {
     }
 }
 
+public struct RemoteConfig: Equatable {
+    public var enabled: Bool = false
+    public var bind: String = "127.0.0.1"
+    public var port: UInt16 = 7677
+}
+
 public struct QuikConfig: Equatable {
     public var edge: Edge = .top
     public var hotkey: String = "ctrl+`"
@@ -41,6 +47,8 @@ public struct QuikConfig: Equatable {
     /// `[open_with]` overrides: URL scheme or file extension → app
     /// (name, bundle id, or .app path) used instead of the OS default.
     public var openWith: [String: String] = [:]
+    /// Remote access configuration.
+    public var remote = RemoteConfig()
 
     public static let defaultAICLIs = [
         "claude", "codex", "gemini", "aider", "goose", "opencode",
@@ -106,6 +114,16 @@ public struct QuikConfig: Equatable {
                 }
             }
         }
+        if let remote = table["remote"]?.table {
+            if let b = remote["enabled"]?.bool { c.remote.enabled = b }
+            if let s = remote["bind"]?.string { c.remote.bind = s }
+            if let i = remote["port"]?.int {
+                guard let p = UInt16(exactly: i), p > 0 else {
+                    throw ConfigError.invalidValue(key: "remote.port", value: "\(i)")
+                }
+                c.remote.port = p
+            }
+        }
         return c
     }
 
@@ -140,6 +158,12 @@ public struct QuikConfig: Equatable {
             for key in openWith.keys.sorted() {
                 out += "\n\(key) = \"\(openWith[key]!)\""
             }
+        }
+        if remote != RemoteConfig() {
+            out += "\n\n[remote]"
+            out += "\nenabled = \(remote.enabled)"
+            out += "\nbind = \"\(remote.bind)\""
+            out += "\nport = \(remote.port)"
         }
         return out
     }

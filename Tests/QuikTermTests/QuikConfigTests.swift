@@ -122,4 +122,40 @@ final class QuikConfigTests: XCTestCase {
             FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".config/ghostty/config").path)
     }
+
+    func testRemoteDefaultsOff() throws {
+        let c = try QuikConfig.parse(toml: "")
+        XCTAssertFalse(c.remote.enabled)
+        XCTAssertEqual(c.remote.bind, "127.0.0.1")
+        XCTAssertEqual(c.remote.port, 7677)
+    }
+
+    func testRemoteTable() throws {
+        let c = try QuikConfig.parse(toml: """
+            [remote]
+            enabled = true
+            bind = "100.64.0.5"
+            port = 9000
+            """)
+        XCTAssertTrue(c.remote.enabled)
+        XCTAssertEqual(c.remote.bind, "100.64.0.5")
+        XCTAssertEqual(c.remote.port, 9000)
+    }
+
+    func testRemoteBadPortRejected() {
+        XCTAssertThrowsError(try QuikConfig.parse(toml: "[remote]\nport = 70000"))
+    }
+
+    func testRemoteDefaultNotInTomlString() {
+        XCTAssertFalse(QuikConfig.default.tomlString().contains("[remote]"))
+    }
+
+    func testRemoteModifiedRoundTrips() throws {
+        var modified = QuikConfig.default
+        modified.remote.enabled = true
+        modified.remote.bind = "192.168.1.1"
+        modified.remote.port = 8888
+        let reparsed = try QuikConfig.parse(toml: modified.tomlString())
+        XCTAssertEqual(reparsed.remote, modified.remote)
+    }
 }
