@@ -11,7 +11,8 @@ public final class GhosttySurfaceView: NSView {
     /// Fired after `currentPwd` changes — lets a pane refresh its title strip.
     public var onPwdChanged: (() -> Void)?
 
-    public init(runtime: GhosttyRuntime, workingDirectory: String?) {
+    public init(runtime: GhosttyRuntime, workingDirectory: String?,
+                command: String? = nil, environment: [String: String] = [:]) {
         self.runtime = runtime
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
@@ -28,9 +29,24 @@ public final class GhosttySurfaceView: NSView {
         cfg.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
         cfg.context = GHOSTTY_SURFACE_CONTEXT_TAB
 
-        if let wd = workingDirectory {
-            wd.withCString { ptr in
-                cfg.working_directory = ptr
+        // C-string lifetimes: everything must outlive ghostty_surface_new, and
+        // the count/content are dynamic — strdup + free beats withCString nesting.
+        var cStrings: [UnsafeMutablePointer<CChar>] = []
+        defer { cStrings.forEach { free($0) } }
+        func keep(_ s: String) -> UnsafePointer<CChar> {
+            let dup = strdup(s)!
+            cStrings.append(dup)
+            return UnsafePointer(dup)
+        }
+        if let wd = workingDirectory { cfg.working_directory = keep(wd) }
+        if let command { cfg.command = keep(command) }
+        var envVars = environment.map {
+            ghostty_env_var_s(key: keep($0.key), value: keep($0.value))
+        }
+        if !envVars.isEmpty {
+            envVars.withUnsafeMutableBufferPointer { buf in
+                cfg.env_vars = buf.baseAddress
+                cfg.env_var_count = buf.count
                 self.surface = ghostty_surface_new(app, &cfg)
             }
         } else {
@@ -117,14 +133,19 @@ public final class GhosttySurfaceView: NSView {
         zoomSteps = 0
     }
 
+    /// The app-owned pty session behind this pane (nil only if mux spawn
+    /// failed and the pane fell back to a ghostty-spawned shell).
+    public var muxSession: PtySession?
+
     /// Shell-quoted command line of whatever is running in the foreground,
     /// or nil when the shell is idle.
     public var foregroundCommand: String? {
-        guard let surface else { return nil }
-        return ForegroundCommand.capture(pid: ghostty_surface_foreground_pid(surface))
+        guard let pid = foregroundProcessID else { return nil }
+        return ForegroundCommand.capture(pid: UInt64(pid))
     }
 
     public var foregroundProcessID: pid_t? {
+        if let muxSession { return muxSession.foregroundPID }
         guard let surface else { return nil }
         let pid = ghostty_surface_foreground_pid(surface)
         guard pid > 0, pid <= UInt64(Int32.max) else { return nil }

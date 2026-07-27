@@ -34,11 +34,13 @@ app: build
 	# installCLI() in AppDelegate symlinks this to the externally-visible
 	# lowercase `quikterm` name in /usr/local/bin, which is unaffected.
 	cp .build/release/QuikTermCLI $(APP)/Contents/MacOS/QuikTermCLI
+	cp .build/release/QuikTermRelay $(APP)/Contents/MacOS/QuikTermRelay
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	cp -R $(GHOSTTY)/zig-out/share/terminfo $(APP)/Contents/Resources/terminfo
 	cp -R $(GHOSTTY)/zig-out/share/ghostty  $(APP)/Contents/Resources/ghostty
 	codesign --force --sign - $(APP)/Contents/MacOS/QuikTermCLI
+	codesign --force --sign - $(APP)/Contents/MacOS/QuikTermRelay
 	codesign --force --sign - $(APP)
 
 run: app

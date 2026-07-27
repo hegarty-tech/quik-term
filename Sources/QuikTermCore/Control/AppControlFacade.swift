@@ -163,8 +163,7 @@ final class AppControlFacade: AppFacade {
     }
 
     private func isBusy(_ surface: GhosttySurfaceView) -> Bool {
-        guard let s = surface.surface else { return false }
-        return ForegroundCommand.capture(pid: ghostty_surface_foreground_pid(s)) != nil
+        surface.foregroundCommand != nil
     }
 
     private func notFound(_ handle: String) -> ControlFailure {

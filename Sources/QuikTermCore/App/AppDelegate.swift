@@ -28,6 +28,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var controlServer: ControlServer?
     private var controlRouter: ControlRouter?
 
+    /// QuikTermRelay sits next to the main executable both in the bundle
+    /// (Contents/MacOS) and in a bare `swift build` (.build/release).
+    static func relayBinaryURL() -> URL? {
+        guard let exe = Bundle.main.executableURL else { return nil }
+        let url = exe.deletingLastPathComponent().appendingPathComponent("QuikTermRelay")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Bundled ghostty share data; falls back to the vendor build for
+    /// `swift run` during development.
+    static func ghosttyShareURL(_ name: String) -> URL? {
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent(name),
+           FileManager.default.fileExists(atPath: bundled.path) {
+            return bundled
+        }
+        let dev = URL(fileURLWithPath: "vendor/ghostty/zig-out/share/\(name)")
+        return FileManager.default.fileExists(atPath: dev.path) ? dev : nil
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             ghostty = try GhosttyRuntime()
@@ -60,7 +79,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         tabManager = TabManager(viewFactory: { [weak self] cwd in
             guard let self else { return NSView() }
-            let surfaceView = GhosttySurfaceView(runtime: self.ghostty, workingDirectory: cwd)
+            var session: PtySession?
+            var command: String?
+            var extraEnv: [String: String] = [:]
+            if let relay = Self.relayBinaryURL() {
+                let terminfo = Self.ghosttyShareURL("terminfo")
+                let env = ShellEnvironment.build(
+                    base: ProcessInfo.processInfo.environment,
+                    shellPath: ShellEnvironment.loginShell(),
+                    ghosttyResources: Self.ghosttyShareURL("ghostty"),
+                    terminfo: terminfo,
+                    terminfoExists: { terminfo != nil })
+                // Mux spawn failure falls back to ghostty's own shell: the pane
+                // still works, it just isn't remotely attachable.
+                if let s = try? PtySession(cwd: cwd, environment: env) {
+                    session = s
+                    command = relay.path
+                    extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
+                }
+            }
+            let surfaceView = GhosttySurfaceView(
+                runtime: self.ghostty, workingDirectory: cwd,
+                command: command, environment: extraEnv)
+            surfaceView.muxSession = session
             let container = PaneContainer(surface: surfaceView)
             surfaceView.onFocus = { [weak self, weak surfaceView] in
                 guard let self, let surfaceView else { return }
