@@ -203,6 +203,10 @@ final class RemoteBroker {
         private let sendText: (String) -> Void
         private let sendBinary: (Data) -> Void
         private(set) var authed = false
+        /// Same value as `authed`, exposed under a name meant for external
+        /// callers (RemoteServer's pre-auth deadline) rather than this
+        /// file's internal protocol-handling code.
+        var isAuthenticated: Bool { authed }
         private var attached: PtySession?
         private var replayGate: ReplayGate?
         private let sinkID = UUID()
@@ -295,14 +299,32 @@ final class RemoteBroker {
             }
         }
 
+        /// Main-thread contract: takes the identical `broker.main` hop as
+        /// `handleText`'s authed path. A real WebSocket client can send an
+        /// `attach` text frame immediately followed by a binary input frame
+        /// without waiting for the "attached" ack, and both can land in the
+        /// same network read. `handleText`'s attach handling always defers
+        /// its actual work (setting `attached`) to `broker.main`; without
+        /// this hop here too, a `handleBinary` call arriving right behind
+        /// that attach on the same thread could run before the deferred
+        /// attach lands, find `attached == nil`, and silently drop the
+        /// caller's input. Taking the same hop puts both on the same FIFO
+        /// main queue, so the attach's deferred work is guaranteed to run
+        /// first (found during Task 14: RemoteServer review).
         func handleBinary(_ data: Data) {
-            // Defense in depth: `attached` should already imply `authed`
-            // (it's only ever set from the authed-only `.attach` case), but
-            // an explicit check here means a future change that sets
-            // `attached` from elsewhere can't accidentally open a shell to
-            // an unauthenticated socket.
-            guard authed else { return }
-            attached?.write(data)
+            broker.main { [weak self] in
+                guard let self else { return }
+                // Defense in depth: `attached` should already imply
+                // `authed` (it's only ever set from the authed-only
+                // `.attach` case), but an explicit check here means a
+                // future change that sets `attached` from elsewhere can't
+                // accidentally open a shell to an unauthenticated socket.
+                // Re-checked at hop-execution time, not call time, since
+                // the socket could have been detached/closed by the time
+                // this runs.
+                guard self.authed else { return }
+                self.attached?.write(data)
+            }
         }
 
         private func detach() {

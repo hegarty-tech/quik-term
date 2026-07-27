@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import QuikTermControl
 @testable import QuikTermCore
 
@@ -36,6 +37,138 @@ private final class ServerFakeFacade: AppFacade {
             ? .success(session)
             : .failure(.init(code: .notFound, message: "no pane"))
     }
+}
+
+/// Minimal raw-socket TCP client for tests that need bytes on the wire
+/// exactly as written — no URL normalization (traversal paths), and no
+/// per-message send/receive round trips (the single-`write(2)` ordering
+/// regression test). All requests target `127.0.0.1`.
+private final class RawSocketClient {
+    private let fd: Int32
+
+    init?(port: UInt16) {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let rc = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                connect(sock, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard rc == 0 else { Darwin.close(sock); return nil }
+        fd = sock
+    }
+
+    func writeAll(_ data: Data) {
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < data.count {
+                let n = Darwin.write(fd, base + offset, data.count - offset)
+                if n <= 0 { break }
+                offset += n
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for the first byte, then keeps draining as
+    /// long as more arrives within `settle` of the previous read.
+    ///
+    /// `settle` matters: this server can flush what is logically one
+    /// response as several separate sends dispatched via `queue.async`
+    /// (e.g. the WebSocket upgrade's 101 response and the broker's "hello"
+    /// frame are two distinct `NWConnection.send` calls, microseconds
+    /// apart but not necessarily in the same TCP segment). A 0ms "anything
+    /// more RIGHT NOW" check can win that race and return before the
+    /// still-in-flight piece arrives, silently splitting one logical
+    /// response across two `readAvailable` calls — which is exactly what
+    /// made this flaky before `settle` existed.
+    func readAvailable(timeout: TimeInterval, settle: TimeInterval = 0.2) -> Data {
+        var out = Data()
+        var first = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&first, 1, Int32(timeout * 1000)) > 0 else { return out }
+        while true {
+            var buf = [UInt8](repeating: 0, count: 8192)
+            let n = read(fd, &buf, buf.count)
+            if n <= 0 { break }
+            out.append(contentsOf: buf[0..<n])
+            var again = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&again, 1, Int32(settle * 1000)) > 0 else { break }
+        }
+        return out
+    }
+
+    /// Reads repeatedly until `matches` is satisfied by the accumulated
+    /// bytes or `timeout` elapses. More robust than a single
+    /// `readAvailable` call for a multi-part response — see its doc
+    /// comment — since it keeps going even if one `readAvailable` call
+    /// happens to return early.
+    func readUntil(timeout: TimeInterval, matches: (Data) -> Bool) -> Data {
+        var out = Data()
+        let deadline = Date().addingTimeInterval(timeout)
+        while !matches(out), Date() < deadline {
+            out.append(readAvailable(timeout: max(0.05, deadline.timeIntervalSinceNow)))
+        }
+        return out
+    }
+
+    /// True if the peer closes (EOF or hangup) within `timeout`.
+    func waitForClose(timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let remainingMs = Int32(max(0, deadline.timeIntervalSinceNow * 1000))
+            guard poll(&pfd, 1, remainingMs) > 0 else { continue }
+            if pfd.revents & Int16(POLLHUP) != 0 { return true }
+            if pfd.revents & Int16(POLLIN) != 0 {
+                var buf = [UInt8](repeating: 0, count: 16)
+                if read(fd, &buf, buf.count) <= 0 { return true }
+            }
+        }
+        return false
+    }
+
+    func close() { Darwin.close(fd) }
+}
+
+/// RFC 6455 client->server frames must be masked (unlike this server's own
+/// unmasked server->client frames, encoded by `WebSocketCodec`).
+private func maskedClientFrame(opcode: UInt8, payload: Data) -> Data {
+    var out = Data([0x80 | opcode])
+    let len = payload.count
+    switch len {
+    case ..<126:
+        out.append(0x80 | UInt8(len))
+    case ..<65536:
+        out.append(0x80 | 126)
+        var be = UInt16(len).bigEndian
+        withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+    default:
+        out.append(0x80 | 127)
+        var be = UInt64(len).bigEndian
+        withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+    }
+    let mask: [UInt8] = [0x12, 0x34, 0x56, 0x78]
+    out.append(contentsOf: mask)
+    for (i, byte) in payload.enumerated() { out.append(byte ^ mask[i % 4]) }
+    return out
+}
+
+private func upgradeRequest(host: String = "127.0.0.1", key: String = "dGhlIHNhbXBsZSBub25jZQ==") -> Data {
+    let lines = [
+        "GET /ws HTTP/1.1",
+        "Host: \(host)",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: \(key)",
+        "Sec-WebSocket-Version: 13",
+        "",
+        "",
+    ]
+    return Data(lines.joined(separator: "\r\n").utf8)
 }
 
 final class RemoteServerTests: XCTestCase {
@@ -128,5 +261,193 @@ final class RemoteServerTests: XCTestCase {
         XCTAssertTrue(texts.contains { $0.contains(#""type":"authed""#) })
         XCTAssertTrue(texts.contains { $0.contains(#""type":"attached""#) })
         task.cancel(with: .goingAway, reason: nil)
+    }
+
+    // MARK: - (a) Retain-cycle / leak regression
+
+    /// Guards the `onFinish` retain cycle found in review: `accept()`
+    /// closed over `handler` itself (not just its id), so the dictionary
+    /// entry was removed on disconnect but the `ConnectionHandler` — and
+    /// its up-to-32MB of decoder/HTTP buffers — never deallocated. An
+    /// unauthenticated peer could leak unbounded memory just by opening
+    /// and dropping connections.
+    func testConnectionHandlerDeallocatesAfterDisconnect() throws {
+        weak var weakHandler: AnyObject?
+        let created = expectation(description: "handler created")
+        server.onHandlerCreated = { handler in
+            weakHandler = handler
+            created.fulfill()
+        }
+
+        let url = URL(string: "http://127.0.0.1:\(server.boundPort!)/")!
+        let got = expectation(description: "http")
+        let task = URLSession.shared.dataTask(with: url) { _, _, _ in got.fulfill() }
+        task.resume()
+        wait(for: [got, created], timeout: 5)
+
+        let deadline = Date().addingTimeInterval(5)
+        while weakHandler != nil, Date() < deadline {
+            usleep(50_000)
+            RunLoop.current.run(until: Date())
+        }
+        XCTAssertNil(weakHandler, "ConnectionHandler leaked — retain cycle via onFinish")
+    }
+
+    // MARK: - (b) Deterministic ordering regression (single write(2))
+
+    /// Blocking raw-socket I/O (poll/read in a loop) must not run directly
+    /// on the test's own thread when the assertion depends on server-side
+    /// work deferred onto `DispatchQueue.main` — `testOrderingRegressionSingleWrite`
+    /// below is exactly that case: the attach/binary handling it's checking
+    /// for is the work `RemoteBroker` defers via `broker.main`. XCTest runs
+    /// test methods on the main thread, and a busy poll/read loop there —
+    /// unlike `wait(for:)`, which keeps pumping the main run loop — would
+    /// starve `DispatchQueue.main` and self-deadlock: the very thing the
+    /// test is waiting to observe would never get a chance to run. Running
+    /// `work` on a background queue and synchronizing via an expectation
+    /// avoids that entirely.
+    private func runBlockingOnBackground(timeout: TimeInterval, _ work: @escaping () -> Void) {
+        let done = expectation(description: "background socket work")
+        DispatchQueue.global().async {
+            work()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: timeout)
+    }
+
+    /// The upgrade request, `auth`, `attach`, and a `polo` binary frame are
+    /// written in ONE `write(2)` call, so they are far more likely to land
+    /// in a single server-side `NWConnection.receive` batch than anything
+    /// URLSessionWebSocketTask can force in-process — and, because the
+    /// upgrade response's `\r\n\r\n` and the WS frames are in the SAME
+    /// buffer, this also exercises `route()`'s "leftover bytes after 101"
+    /// branch, which `testWebSocketAuthAttachEcho` never hits (URLSession
+    /// always writes the WS frames in a separate call after the HTTP
+    /// upgrade completes). This is exactly the batching that exposed the
+    /// attach/binary ordering race fixed by moving `RemoteBroker
+    /// .handleBinary` onto the same `broker.main` hop as `handleText`.
+    func testOrderingRegressionSingleWrite() throws {
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+
+        var blob = upgradeRequest()
+        blob.append(maskedClientFrame(opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
+        blob.append(maskedClientFrame(opcode: 1, payload: Data(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#.utf8)))
+        blob.append(maskedClientFrame(opcode: 2, payload: Data("polo\n".utf8)))
+
+        var received = Data()
+        runBlockingOnBackground(timeout: 15) {
+            client.writeAll(blob)
+            received = client.readUntil(timeout: 10) {
+                String(decoding: $0, as: UTF8.self).contains("polo")
+            }
+        }
+        let text = String(decoding: received, as: UTF8.self)
+        XCTAssertTrue(text.contains("101 Switching Protocols"))
+        XCTAssertTrue(text.contains(#""type":"attached""#))
+        XCTAssertTrue(text.contains("polo"), "echo never arrived — attach/binary ordering regressed")
+    }
+
+    // MARK: - (c) HTTP path traversal matrix
+
+    private func rawHTTPResponse(requestLine: String) -> String {
+        guard let client = RawSocketClient(port: server.boundPort!) else { return "" }
+        defer { client.close() }
+        let request = Data((requestLine + "\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").utf8)
+        client.writeAll(request)
+        let response = client.readUntil(timeout: 3) {
+            $0.range(of: Data("\r\n\r\n".utf8)) != nil
+        }
+        return String(decoding: response, as: UTF8.self)
+    }
+
+    func testPathTraversalMatrix() throws {
+        let rejected = [
+            "GET /../secret HTTP/1.1",
+            "GET /%2e%2e%2fsecret HTTP/1.1",
+            "GET /.. HTTP/1.1",
+            "GET //etc/passwd HTTP/1.1",
+            "POST /index.html HTTP/1.1",
+        ]
+        for requestLine in rejected {
+            let response = rawHTTPResponse(requestLine: requestLine)
+            XCTAssertTrue(response.contains("404"),
+                          "\(requestLine) -> expected 404, got: \(response.prefix(60))")
+            XCTAssertFalse(response.contains("<html>quikterm</html>"),
+                           "\(requestLine) -> leaked static file contents")
+        }
+
+        // A query string must not defeat the static lookup — this exercises
+        // HTTPRequest.parse's `?`-stripping, which the other tests never
+        // touch.
+        let url = URL(string: "http://127.0.0.1:\(server.boundPort!)/index.html?v=1")!
+        let got = expectation(description: "query string")
+        URLSession.shared.dataTask(with: url) { _, response, _ in
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            got.fulfill()
+        }.resume()
+        wait(for: [got], timeout: 5)
+    }
+
+    // MARK: - (d) Failed decoder closes the connection
+
+    /// A declared frame length above `WebSocketFrameDecoder.maxFrameSize`
+    /// (16 MB) must flip `failed`, and the server must respond with a
+    /// close frame and then actually close the socket — not keep feeding
+    /// the decoder or leave the connection dangling.
+    func testFailedDecoderSendsCloseAndDisconnects() throws {
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        client.writeAll(upgradeRequest())
+        // Drain the 101 response + hello frame (content-based, not a byte
+        // count: the exact framing size isn't this test's concern).
+        _ = client.readUntil(timeout: 2) {
+            String(decoding: $0, as: UTF8.self).contains(#""type":"hello""#)
+        }
+
+        // FIN=1, opcode=binary(2); MASK=1, len-marker=127 (8-byte extended
+        // length follows); declare an oversized length. No mask key or
+        // payload bytes are needed — WebSocketFrameDecoder rejects the
+        // declared length before requiring the rest of the frame.
+        var malformed = Data([0x82, 0xFF])
+        var hugeLenBE = UInt64(100_000_000).bigEndian
+        withUnsafeBytes(of: &hugeLenBE) { malformed.append(contentsOf: $0) }
+        client.writeAll(malformed)
+
+        let response = client.readUntil(timeout: 5) {
+            $0.range(of: Data([0x88, 0x00])) != nil
+        }
+        XCTAssertNotNil(response.range(of: Data([0x88, 0x00])),
+                        "expected an empty close frame (0x88 0x00)")
+        XCTAssertTrue(client.waitForClose(timeout: 5),
+                     "connection was not closed after the protocol violation")
+    }
+
+    // MARK: - (e) Pre-auth deadline
+
+    /// A connection that upgrades but never authenticates must be
+    /// cancelled after the deadline — otherwise an unauthenticated peer
+    /// can hold a socket (and this handler's buffers) open indefinitely.
+    func testUnauthenticatedConnectionCancelledAfterDeadline() throws {
+        server.authDeadlineOverride = 0.5
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+        client.writeAll(upgradeRequest())
+        // Drain 101 + hello; never send auth.
+        _ = client.readUntil(timeout: 2) {
+            String(decoding: $0, as: UTF8.self).contains(#""type":"hello""#)
+        }
+
+        XCTAssertTrue(client.waitForClose(timeout: 5),
+                     "unauthenticated connection was not cancelled after the deadline")
     }
 }

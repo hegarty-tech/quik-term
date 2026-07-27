@@ -7,6 +7,15 @@ enum RemoteServerError: Error { case badBindAddress, bind(Error) }
 /// WebSocket bridged to RemoteBroker. Hand-rolled HTTP+WS (see plan
 /// deviation note 1: NWProtocolWebSocket can't share a port with static
 /// file serving).
+///
+/// Thread-safety: `listener`, `handlers`, `_boundPort`, and `_startError`
+/// are only ever touched on `queue` — `accept`, the listener's
+/// `stateUpdateHandler`, and every `ConnectionHandler` all run there
+/// because the listener and every accepted connection are started with
+/// `queue: queue`. Public reads (`boundPort`, `startError`) and `stop()`
+/// come in from arbitrary threads (tests, AppDelegate), so they hop onto
+/// `queue` with `.sync` — safe because no code path here ever blocks
+/// `queue` waiting on `main` (see the note on `main.sync` removal below).
 final class RemoteServer {
     private let bind: String
     private let port: UInt16
@@ -15,7 +24,24 @@ final class RemoteServer {
     private let queue = DispatchQueue(label: "quikterm.remote-server")
     private var listener: NWListener?
     private var handlers: [ObjectIdentifier: ConnectionHandler] = [:]
-    private(set) var boundPort: UInt16?
+    private var _boundPort: UInt16?
+    private var _startError: Error?
+
+    /// Beyond this many simultaneously open connections, new connections
+    /// are cancelled immediately in `accept` — an unauthenticated peer on
+    /// the LAN/tailnet shouldn't be able to exhaust file descriptors or
+    /// memory by opening connections without ever authenticating.
+    private static let maxConnections = 32
+
+    var boundPort: UInt16? { queue.sync { _boundPort } }
+    var startError: Error? { queue.sync { _startError } }
+
+    /// Set before calling `start()`. Invoked on main when the listener
+    /// reports `.failed` (e.g. the port is already in use) — a case
+    /// `NWListener(using:)`'s synchronous throw does NOT cover, since bind
+    /// failures are usually reported asynchronously through this state
+    /// handler instead. Task 15 wires this up to surface the error in the UI.
+    var onStartFailure: ((Error) -> Void)?
 
     init(bind: String, port: UInt16, staticDir: URL?,
          facade: AppFacade, auth: RemoteAuth) {
@@ -37,8 +63,22 @@ final class RemoteServer {
         do { listener = try NWListener(using: parameters) }
         catch { throw RemoteServerError.bind(error) }
         listener.stateUpdateHandler = { [weak self] state in
-            if case .ready = state {
-                self?.boundPort = listener.port?.rawValue
+            // Already on `queue`: `listener.start(queue:)` below delivers
+            // this handler there, so mutating `_boundPort`/`_startError`
+            // directly (no further hop) is safe.
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self._boundPort = listener.port?.rawValue
+            case .failed(let error):
+                self._boundPort = nil
+                self._startError = error
+                let callback = self.onStartFailure
+                DispatchQueue.main.async { callback?(error) }
+            case .cancelled:
+                self._boundPort = nil
+            default:
+                break
             }
         }
         listener.newConnectionHandler = { [weak self] connection in
@@ -49,11 +89,18 @@ final class RemoteServer {
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
-        handlers.values.forEach { $0.cancel() }
-        handlers.removeAll()
-        boundPort = nil
+        // Safe to block on `queue` here: nothing on `queue` ever calls
+        // back into `main.sync` (the earlier per-frame `main.sync` that
+        // would have made this a deadlock risk was removed — ordering
+        // between text and binary frames is now enforced inside
+        // RemoteBroker itself, not by blocking this queue on main).
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            handlers.values.forEach { $0.cancel() }
+            handlers.removeAll()
+            _boundPort = nil
+        }
     }
 
     /// Called from AppDelegate on tab/pwd changes (any thread).
@@ -61,16 +108,46 @@ final class RemoteServer {
         DispatchQueue.main.async { [broker] in broker.broadcastSessions() }
     }
 
+    /// Runs on `queue` (see the listener's `newConnectionHandler`, started
+    /// with `queue: queue`).
     private func accept(_ connection: NWConnection) {
+        guard handlers.count < Self.maxConnections else {
+            connection.cancel()
+            return
+        }
         let handler = ConnectionHandler(
             connection: connection, staticDir: staticDir, broker: broker,
-            queue: queue)
-        handlers[ObjectIdentifier(handler)] = handler
+            queue: queue, authDeadline: authDeadlineOverride ?? 10)
+        // Capture the id, not `handler`, in `onFinish`. `onFinish` is
+        // stored ON `handler`, so capturing `handler` itself here would
+        // create handler -> onFinish -> handler, a cycle `handlers`
+        // removing its dictionary entry can never break — the object (and
+        // its up-to-32MB decoder/HTTP buffers) would leak for the life of
+        // the process. A peer that opens a connection, sends a few bytes,
+        // and disconnects — repeated — would leak unbounded memory with no
+        // authentication required (Critical, found in review).
+        let id = ObjectIdentifier(handler)
+        handlers[id] = handler
         handler.onFinish = { [weak self] in
-            self?.handlers.removeValue(forKey: ObjectIdentifier(handler))
+            // Already on `queue`: `ConnectionHandler.finish()` only ever
+            // runs from its own state handler / receive completion, both
+            // delivered on `queue`.
+            self?.handlers.removeValue(forKey: id)
         }
+        onHandlerCreated?(handler)
         handler.start()
     }
+
+    /// Test-only hook: fired synchronously (on `queue`) right after a
+    /// connection's handler is created. Lets tests hold a `weak` reference
+    /// to verify the handler actually deallocates once its connection
+    /// finishes — see the retain-cycle note in `accept()` above.
+    var onHandlerCreated: ((AnyObject) -> Void)?
+
+    /// Test-only override for `ConnectionHandler`'s auth deadline (default
+    /// 10s), so tests don't have to wait 10 real seconds to observe an
+    /// unauthenticated connection getting cancelled.
+    var authDeadlineOverride: TimeInterval?
 }
 
 /// One TCP connection: buffers HTTP until the header ends, then either
@@ -89,6 +166,20 @@ private final class ConnectionHandler {
     private var brokerConnection: RemoteBroker.Connection?
     private var finished = false
 
+    /// Above this many buffered bytes without a complete `\r\n\r\n`, an
+    /// unauthenticated peer is trickling a header to pin memory and make
+    /// the repeated `range(of:)` header-terminator scan quadratic against
+    /// the shared server queue. 32 KB is generously above any real request
+    /// line + header set this server ever needs to parse.
+    private static let maxHeaderBytes = 32 * 1024
+
+    /// A connection that completes the WebSocket upgrade but never sends a
+    /// valid `auth` message within this window is cancelled — an
+    /// unauthenticated peer shouldn't be able to hold a socket (and this
+    /// handler's buffers) open indefinitely. Injected (default 10s) so
+    /// tests can shorten it instead of waiting 10 real seconds.
+    private let authDeadline: TimeInterval
+
     /// Real TCP peer host, never a client-supplied header: a spoofable
     /// Host/X-Forwarded-For would let an attacker trigger another device's
     /// auth cooldown or borrow its known-good status.
@@ -98,11 +189,12 @@ private final class ConnectionHandler {
     }
 
     init(connection: NWConnection, staticDir: URL?, broker: RemoteBroker,
-         queue: DispatchQueue) {
+         queue: DispatchQueue, authDeadline: TimeInterval = 10) {
         self.connection = connection
         self.staticDir = staticDir
         self.broker = broker
         self.queue = queue
+        self.authDeadline = authDeadline
     }
 
     func start() {
@@ -151,34 +243,43 @@ private final class ConnectionHandler {
 
     private func consume(_ data: Data) {
         if upgraded {
+            // A decoder that already failed on an earlier batch must not be
+            // fed again (it stopped parsing, and `send(thenClose:)` below
+            // already has this connection on its way down) — this also
+            // means a byte-dripping peer can't make us re-enqueue another
+            // close frame for every subsequent read.
+            guard !wsDecoder.failed else { return }
             let frames = wsDecoder.feed(data)
-            // Each frame is dispatched to main *individually*, not as one
-            // batch: RemoteBroker.Connection.handleText defers stateful
-            // work (e.g. attach) to a further `DispatchQueue.main.async`
-            // hop of its own, even when already called from main. A real
-            // client can fire an attach followed immediately by binary
-            // input without waiting for the "attached" ack, so both frames
-            // can arrive in the same `receive()` batch. Submitting each
-            // frame as its own `main.sync` call lets that deferred hop's
-            // block interleave *between* our per-frame calls on the main
-            // queue's FIFO — so by the time the binary frame's handler
-            // runs, the preceding attach has actually landed. Wrapping the
-            // whole loop in one `main.sync` would NOT work: the deferred
-            // hop can't run until we yield back to the main run loop,
-            // which only happens between separate `main.sync` calls.
-            for frame in frames {
-                DispatchQueue.main.sync { [weak self] in self?.handleFrame(frame) }
-            }
+            // Runs directly on `queue` (this method's own queue), not
+            // main: RemoteBroker.Connection.handleText/handleBinary now
+            // each take their own `broker.main` hop for any state-changing
+            // work, and both go through the SAME FIFO main queue — so an
+            // attach text frame's deferred work is guaranteed to land
+            // before a binary frame that arrived right behind it in the
+            // same batch, without this handler needing to know that or
+            // block itself on main. (An earlier version of this file used
+            // a per-frame `DispatchQueue.main.sync` here to enforce that
+            // ordering from the server side; that depended on undocumented
+            // knowledge of the broker's hop depth, handed an
+            // unauthenticated peer a lever on the main/UI thread, and would
+            // deadlock against `stop()`'s `queue.sync`. Moving the hop into
+            // `RemoteBroker.handleBinary` instead fixed the ordering at its
+            // actual source.)
+            for frame in frames { handleFrame(frame) }
             if wsDecoder.failed {
-                // Protocol violation: stop feeding the decoder and tear
-                // the socket down after a best-effort close frame.
-                enqueue(WebSocketCodec.encodeFrame(.close, Data()))
-                queue.async { [weak self] in self?.connection.cancel() }
+                // Protocol violation: stop feeding the decoder (guarded
+                // above) and tear the socket down only after the close
+                // frame's send actually completes — `thenClose: true`
+                // chains the cancel off the send's completion handler
+                // rather than firing it right after the send *call*, which
+                // could otherwise drop the close frame before it reaches
+                // the wire.
+                send(WebSocketCodec.encodeFrame(.close, Data()), thenClose: true)
             }
             return
         }
         httpBuffer.append(data)
-        guard httpBuffer.count < 1 << 20 else {
+        guard httpBuffer.count < Self.maxHeaderBytes else {
             connection.cancel()
             return
         }
@@ -186,10 +287,7 @@ private final class ConnectionHandler {
         route(request)
     }
 
-    /// Runs on main (see `consume`'s dispatch). Must never touch
-    /// `NWConnection` directly — route all socket I/O back through
-    /// `enqueue`/`queue`, which are the only things safe to call off the
-    /// connection's own queue.
+    /// Runs on `queue`.
     private func handleFrame(_ frame: WebSocketFrameDecoder.Frame) {
         switch frame.opcode {
         case .text:
@@ -197,19 +295,24 @@ private final class ConnectionHandler {
         case .binary:
             brokerConnection?.handleBinary(frame.payload)
         case .ping:
-            enqueue(WebSocketCodec.encodeFrame(.pong, frame.payload))
+            send(WebSocketCodec.encodeFrame(.pong, frame.payload))
         case .close:
-            enqueue(WebSocketCodec.encodeFrame(.close, Data()))
-            queue.async { [weak self] in self?.connection.cancel() }
+            // Same reasoning as the failed-decoder path: close only after
+            // the close frame's send completes.
+            send(WebSocketCodec.encodeFrame(.close, Data()), thenClose: true)
         case .pong:
             break
         }
     }
 
     private func route(_ request: HTTPRequest) {
-        if request.path == "/ws",
-           request.headers["upgrade"]?.lowercased() == "websocket",
-           let key = request.headers["sec-websocket-key"] {
+        if request.path == "/ws" {
+            guard isValidUpgrade(request), let key = request.headers["sec-websocket-key"] else {
+                let response = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n"
+                    + "Connection: close\r\n\r\n"
+                send(Data(response.utf8), thenClose: true)
+                return
+            }
             let response = "HTTP/1.1 101 Switching Protocols\r\n"
                 + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Accept: \(WebSocketCodec.acceptKey(key))\r\n\r\n"
@@ -230,10 +333,53 @@ private final class ConnectionHandler {
                 sendBinary: { [weak self] data in
                     self?.enqueue(WebSocketCodec.encodeFrame(.binary, data))
                 })
+            scheduleAuthDeadline()
             if !leftover.isEmpty { consume(Data(leftover)) }
             return
         }
         serveStatic(request)
+    }
+
+    /// A connection that never authenticates within `authDeadline` of
+    /// upgrading is cancelled. Runs on `queue` (scheduled via
+    /// `queue.asyncAfter`), so it's safe to touch `connection`/`finish()`
+    /// state directly.
+    private func scheduleAuthDeadline() {
+        queue.asyncAfter(deadline: .now() + authDeadline) { [weak self] in
+            guard let self, let brokerConnection = self.brokerConnection,
+                  !brokerConnection.isAuthenticated else { return }
+            self.connection.cancel()
+        }
+    }
+
+    /// GET, the WebSocket upgrade headers, protocol version 13, and — for
+    /// browser-originated requests only — a same-origin check.
+    private func isValidUpgrade(_ request: HTTPRequest) -> Bool {
+        guard request.method == "GET",
+              request.headers["upgrade"]?.lowercased() == "websocket",
+              request.headers["sec-websocket-version"] == "13",
+              request.headers["sec-websocket-key"] != nil
+        else { return false }
+        return originAllowed(request)
+    }
+
+    /// Rejects cross-origin browser upgrade attempts. Any web page the
+    /// user has open in a browser on this machine can script
+    /// `new WebSocket("ws://127.0.0.1:<port>/ws")` — the browser will send
+    /// that page's `Origin`, but the request still arrives from
+    /// `127.0.0.1`, so the earlier per-TCP-peer host check (see `host`)
+    /// doesn't stop it. Without this, an attacker page could silently burn
+    /// the legitimate local user's own `RemoteAuth` cooldown. A real
+    /// (non-browser) client never sends `Origin` at all, so its absence is
+    /// allowed — this only constrains requests a browser actually sent.
+    private func originAllowed(_ request: HTTPRequest) -> Bool {
+        guard let origin = request.headers["origin"] else { return true }
+        guard let host = request.headers["host"],
+              let originURL = URL(string: origin),
+              let originHost = originURL.host
+        else { return false }
+        let originAuthority = originURL.port.map { "\(originHost):\($0)" } ?? originHost
+        return originAuthority.caseInsensitiveCompare(host) == .orderedSame
     }
 
     private static let contentTypes = [
