@@ -1,7 +1,8 @@
 import Foundation
+import Darwin
 
 public enum PtySessionError: Error {
-    case openpt(Int32), ptsname, spawn(Int32)
+    case forkpty(Int32)
 }
 
 /// One live shell on an app-owned PTY. QuikTerm (not libghostty) spawns
@@ -34,54 +35,58 @@ public final class PtySession {
         self.ring = RingBuffer(capacity: ringCapacity)
         queue.setSpecific(key: PtySession.queueKey, value: ())
 
-        let master = posix_openpt(O_RDWR | O_NOCTTY)
-        guard master >= 0 else { throw PtySessionError.openpt(errno) }
-        guard grantpt(master) == 0, unlockpt(master) == 0,
-              let slaveC = ptsname(master) else {
-            close(master)
-            throw PtySessionError.ptsname
-        }
-        let slavePath = String(cString: slaveC)
-        self.masterFD = master
-
-        var ws = winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0)
-        _ = ioctl(master, TIOCSWINSZ, &ws)
-
-        // Child: setsid, then open the slave as fd 0 — the first tty a
-        // session leader opens becomes its controlling terminal.
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, slavePath, O_RDWR, 0)
-        posix_spawn_file_actions_adddup2(&actions, 0, 1)
-        posix_spawn_file_actions_adddup2(&actions, 0, 2)
-        if let cwd { posix_spawn_file_actions_addchdir_np(&actions, cwd) }
-
-        var attr: posix_spawnattr_t?
-        posix_spawnattr_init(&attr)
-        defer { posix_spawnattr_destroy(&attr) }
-        // POSIX_SPAWN_SETSID (0x0400) is a #define spawn.h doesn't export
-        // to Swift; POSIX_SPAWN_CLOEXEC_DEFAULT (0x4000) keeps the app's
-        // fds (sockets, the pty master) out of the shell.
-        posix_spawnattr_setflags(&attr, Int16(0x0400 | 0x4000))
-
         let shellPath = shell ?? ShellEnvironment.loginShell()
         // Login-shell convention: argv[0] is "-<name>".
         let argv0 = "-" + (shellPath as NSString).lastPathComponent
-        var pid: pid_t = 0
-        let cArgs: [UnsafeMutablePointer<CChar>?] = [strdup(argv0), nil]
-        let cEnv: [UnsafeMutablePointer<CChar>?] =
+
+        // Build every C string the child needs *before* forking: strdup/malloc
+        // are not async-signal-safe to call after fork() in a multithreaded
+        // process, so nothing between forkpty() and execve() may allocate.
+        let shellPathC = strdup(shellPath)
+        let argvC: [UnsafeMutablePointer<CChar>?] = [strdup(argv0), nil]
+        let envC: [UnsafeMutablePointer<CChar>?] =
             environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            cArgs.forEach { free($0) }
-            cEnv.forEach { free($0) }
+        let cwdC = cwd.map { strdup($0) }
+
+        var master: Int32 = 0
+        var ws = winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0)
+        // forkpty combines openpt/grantpt/unlockpt/fork with login_tty() in
+        // the child: setsid() + TIOCSCTTY + dup2 of the slave onto fd 0/1/2,
+        // so the child reliably gets a controlling tty (unlike posix_spawn's
+        // POSIX_SPAWN_SETSID + addopen, whose file actions run before SETSID
+        // takes effect on this platform and never establish one).
+        let pid = forkpty(&master, nil, nil, &ws)
+        guard pid >= 0 else {
+            let err = errno
+            free(shellPathC)
+            argvC.forEach { free($0) }
+            envC.forEach { free($0) }
+            cwdC.map { free($0) }
+            throw PtySessionError.forkpty(err)
         }
-        let rc = posix_spawn(&pid, shellPath, &actions, &attr, cArgs, cEnv)
-        guard rc == 0 else {
-            close(master)
-            throw PtySessionError.spawn(rc)
+
+        if pid == 0 {
+            // Child: only async-signal-safe calls until execve/_exit.
+            if let cwdC { _ = chdir(cwdC) }
+            // Fd hygiene in place of POSIX_SPAWN_CLOEXEC_DEFAULT: close
+            // everything the shell shouldn't inherit (other sessions' pty
+            // masters, sockets, ...). login_tty already put the slave on
+            // 0/1/2 and closed the raw master/slave fds above 2.
+            var fd: Int32 = 3
+            while fd < 1024 { close(fd); fd += 1 }
+            execve(shellPathC, argvC, envC)
+            _exit(127)
         }
+
+        // Parent.
+        self.masterFD = master
         self.childPID = pid
+        _ = fcntl(master, F_SETFD, FD_CLOEXEC)
+
+        free(shellPathC)
+        argvC.forEach { free($0) }
+        envC.forEach { free($0) }
+        cwdC.map { free($0) }
 
         let readSource = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
         readSource.setEventHandler { [weak self] in self?.drainMaster() }
