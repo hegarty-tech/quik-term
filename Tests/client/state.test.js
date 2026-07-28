@@ -22,6 +22,7 @@ test("parseSessions maps tabs and panes to the client shape", () => {
   };
   const result = parseSessions(msg);
   assert.deepStrictEqual(result, {
+    edge: null,
     tabs: [
       {
         id: "tab-1",
@@ -72,5 +73,16 @@ test("color and layout default to null when absent (unsplit tab, no color set)",
 });
 
 test("a message with no tabs field produces an empty tab list", () => {
-  assert.deepStrictEqual(parseSessions({ type: "sessions" }), { tabs: [] });
+  assert.deepStrictEqual(parseSessions({ type: "sessions" }), { edge: null, tabs: [] });
+});
+
+test("the window edge is carried through: it decides where the tab strip goes", () => {
+  for (const edge of ["top", "bottom", "left", "right"]) {
+    assert.strictEqual(parseSessions({ edge, tabs: [] }).edge, edge);
+  }
+});
+
+test("an absent edge is null, so the client keeps its horizontal default", () => {
+  assert.strictEqual(parseSessions({ tabs: [] }).edge, null);
+  assert.strictEqual(parseSessions({ edge: undefined, tabs: [] }).edge, null);
 });

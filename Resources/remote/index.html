@@ -13,8 +13,20 @@
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #1a1a1a;
     font: 13px -apple-system, sans-serif; overscroll-behavior: none; }
+  /* The strip sits opposite the desktop's slide-in edge, so the app's flex
+     direction is data-driven: tabstrip.js's applyStripPlacement sets one of
+     these four classes from `sessions.edge`. `strip-top` is the markup
+     default, and the fallback for a server that sends no edge at all. */
   #app { display: flex; flex-direction: column; height: 100%;
     height: 100dvh; }
+  #app.strip-top { flex-direction: column; }
+  #app.strip-bottom { flex-direction: column-reverse; }
+  #app.strip-left { flex-direction: row; }
+  #app.strip-right { flex-direction: row-reverse; }
+  /* Everything that isn't the strip, so the two can sit side by side
+     without the switcher/terminals/accessory row becoming row siblings. */
+  #main { flex: 1; min-width: 0; min-height: 0; display: flex;
+    flex-direction: column; }
   #tabs { display: flex; gap: 4px; padding: 6px 8px; background: #111;
     overflow-x: auto; flex: none; align-items: center; }
   .tab, .tab-new { padding: 4px 10px; border-radius: 6px; background: #2a2a2a;
@@ -29,6 +41,25 @@
   .tab.active .tab-panes { background: #6a6a6a; color: #fff; }
   .tab .close { opacity: 0.5; }
   .tab .close:hover { opacity: 1; }
+  /* Vertical strip (edge left/right, wide viewports only). Same DOM as the
+     horizontal one — only the axis changes — so every handler and every
+     test above applies unchanged: the label is rotated to read
+     bottom-to-top, the accent bar is pinned to the cell's outer edge, and
+     the close button stacks under the label rather than beside it, which is
+     what the desktop draws. */
+  #tabs.vertical { flex-direction: column; align-items: stretch;
+    overflow-x: hidden; overflow-y: auto; padding: 8px 6px; width: 52px;
+    box-sizing: border-box; }
+  #tabs.vertical .tab, #tabs.vertical .tab-new { flex-direction: column;
+    align-items: center; justify-content: flex-start; gap: 8px;
+    padding: 10px 4px; position: relative; }
+  #tabs.vertical .tab-label { writing-mode: vertical-rl;
+    transform: rotate(180deg); overflow: hidden; text-overflow: ellipsis;
+    max-height: 150px; }
+  #tabs.vertical .tab .tab-color { position: absolute; top: 4px; bottom: 4px;
+    width: 3px; height: auto; min-height: 0; align-self: auto; }
+  #app.strip-left #tabs.vertical .tab .tab-color { left: 3px; }
+  #app.strip-right #tabs.vertical .tab .tab-color { right: 3px; }
   /* Second-level pane switcher; only shown when the layout is collapsed. */
   #paneSwitcher { display: none; gap: 4px; padding: 0 8px 6px; background: #111;
     overflow-x: auto; flex: none; align-items: center; }
@@ -44,6 +75,24 @@
      several terminals on screen at once. */
   .pane.focused { outline-color: #555; }
   .pane .xterm { width: 100%; height: 100%; }
+  /* Pane title strip, mirroring the desktop's PaneTitleBar: only on a tab
+     with more than one pane. It is absolutely positioned over the pane's
+     own top padding rather than laid out as a flex sibling, so xterm's
+     `height: 100%` and the fit addon keep measuring the terminal's real
+     box — border-box sizing means the content box is already the height
+     layoutToBoxes reported. Focus is shown by the header's tint, not just
+     the pane outline, which is what the desktop does. */
+  .pane.has-header { padding-top: 22px; box-sizing: border-box; }
+  .pane-header { position: absolute; top: 0; left: 0; right: 0; height: 22px;
+    box-sizing: border-box; display: flex; align-items: center; gap: 6px;
+    padding: 0 8px; background: #2d2b38; color: #948fa6;
+    font: 11px Menlo, monospace; white-space: nowrap; overflow: hidden;
+    border-radius: 4px 4px 0 0; }
+  .pane.focused .pane-header { background: #3c3a24; color: #d5cf9a; }
+  .pane-dot { flex: none; width: 6px; height: 6px; border-radius: 50%;
+    background: #6b6678; }
+  .pane.focused .pane-dot { background: #c8bf6b; }
+  .pane-title { overflow: hidden; text-overflow: ellipsis; }
   .divider { flex: none; background: #000; }
   .divider-vertical { width: 4px; cursor: col-resize; }
   .divider-horizontal { height: 4px; cursor: row-resize; }
@@ -98,8 +147,9 @@
 </style>
 </head>
 <body>
-<div id="app">
+<div id="app" class="strip-top">
   <div id="tabs"></div>
+  <div id="main">
   <div id="paneSwitcher"></div>
   <div id="layout"></div>
   <div id="keys">
@@ -117,6 +167,7 @@
     <button data-key="palette" title="Command palette">&#128269;</button>
     <button data-key="files" title="File browser">&#128193;</button>
     <button data-key="help" title="Help">?</button>
+  </div>
   </div>
 </div>
 <div id="status">reconnecting…</div>

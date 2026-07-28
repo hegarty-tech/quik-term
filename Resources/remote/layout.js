@@ -23,6 +23,14 @@ export const DIVIDER_PX = 4;
 /** Viewport width below which the tree collapses to a single pane. */
 export const COLLAPSE_BELOW_PX = 700;
 
+/**
+ * Height of a pane's title strip, mirroring the desktop's `PaneTitleBar`.
+ * Headers are drawn *inside* the pane box, so this comes out of the height
+ * the terminal is sized from — otherwise every pane in a split tab is
+ * estimated one row too tall.
+ */
+export const PANE_HEADER_PX = 22;
+
 /** Smallest share a pane may be dragged down to, so it can never vanish. */
 const MIN_RATIO = 0.05;
 
@@ -64,19 +72,23 @@ function asSplit(node) {
  *
  * @param {?object} node - a `LayoutNode` as it comes off the wire.
  * @param {{width?: number, height?: number, collapseBelow?: number,
- *   focusedPane?: ?string}} [opts] - viewport size in CSS px and the pane
- *   the client considers focused (which decides what survives the collapse).
+ *   focusedPane?: ?string, headerPx?: number}} [opts] - viewport size in CSS
+ *   px, the pane the client considers focused (which decides what survives
+ *   the collapse), and the height to reserve for a pane header (0 = none).
  * @returns {Array<{paneId: string, flexPath: number[], sideBySide: boolean,
- *   ratio: number, width: number, height: number, visible: boolean}>}
+ *   ratio: number, width: number, height: number, visible: boolean,
+ *   header: boolean}>}
  *   `flexPath` is the child-index path from the root (`[]` for a lone leaf,
  *   `[1, 0]` for the leading child of the trailing split). `ratio` and
  *   `sideBySide` describe the box's own share of, and orientation within,
- *   its parent split.
+ *   its parent split. `height` is what the *terminal* gets: `headerPx` has
+ *   already been taken out of it where `header` is true.
  */
 export function layoutToBoxes(node, opts = {}) {
   const width = opts.width || 0;
   const height = opts.height || 0;
   const collapseBelow = opts.collapseBelow ?? COLLAPSE_BELOW_PX;
+  const headerPx = opts.headerPx || 0;
   const boxes = [];
 
   (function walk(current, box, path, sideBySide, ratio) {
@@ -84,7 +96,7 @@ export function layoutToBoxes(node, opts = {}) {
     if (paneId !== null) {
       boxes.push({
         paneId, flexPath: path, sideBySide, ratio,
-        width: box.width, height: box.height, visible: true,
+        width: box.width, height: box.height, visible: true, header: false,
       });
       return;
     }
@@ -107,6 +119,20 @@ export function layoutToBoxes(node, opts = {}) {
     for (const box of boxes) box.visible = box === shown;
     shown.width = width;
     shown.height = height;
+  }
+
+  // A header goes on every pane of a split tab and on none of an unsplit
+  // one, exactly like the desktop. Keying that off the number of *visible*
+  // panes is one rule that gets both cases right, and also gets the
+  // collapsed phone view right for free: only one pane is on screen there,
+  // and the pane switcher above it already names every pane, so a header
+  // would be a redundant strip on the device with the least room for one.
+  const visible = boxes.filter((box) => box.visible);
+  if (headerPx > 0 && visible.length > 1) {
+    for (const box of visible) {
+      box.header = true;
+      box.height = Math.max(0, box.height - headerPx);
+    }
   }
   return boxes;
 }
@@ -212,15 +238,41 @@ export function applyRatios(container, node, opts = {}) {
   })(node, container.children ? container.children[0] : null);
 }
 
+/**
+ * The pane's title strip: a small accent dot and the pane title, mirroring
+ * the desktop's `PaneTitleBar`. Absolutely positioned over the pane's own
+ * top padding (see `.pane.has-header` in index.html) rather than laid out
+ * as a flex sibling, so xterm's `height: 100%` and the fit addon both keep
+ * measuring the terminal's real box and nothing has to be told about it.
+ */
+function makeHeaderElement(doc, box, opts) {
+  const header = doc.createElement("div");
+  header.className = "pane-header";
+
+  const dot = doc.createElement("span");
+  dot.className = "pane-dot";
+  if (opts.dotColor) dot.style.background = opts.dotColor;
+  header.appendChild(dot);
+
+  const title = doc.createElement("span");
+  title.className = "pane-title";
+  title.textContent = (opts.paneTitle && opts.paneTitle(box.paneId)) || box.paneId;
+  header.appendChild(title);
+  header.title = title.textContent;
+  return header;
+}
+
 function makeLeafElement(doc, box, opts) {
   const el = doc.createElement("div");
   el.className = box.paneId === opts.focusedPane ? "pane focused" : "pane";
+  if (box.header) el.classList.add("has-header");
   el.dataset.paneId = box.paneId;
   el.dataset.width = String(box.width);
   el.dataset.height = String(box.height);
   el.style.minWidth = "0";
   el.style.minHeight = "0";
   el.style.position = "relative";
+  if (box.header) el.appendChild(makeHeaderElement(doc, box, opts));
   if (opts.onFocus) {
     // pointerdown, not click: the terminal underneath swallows clicks, and
     // focus should follow the first touch anyway.
@@ -269,11 +321,16 @@ function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx) {
  * @param {HTMLElement} container
  * @param {?object} node - a `LayoutNode`.
  * @param {{width?: number, height?: number, collapseBelow?: number,
- *   focusedPane?: ?string, onFocus?: (paneId: string) => void}} [opts] -
- *   omit `width`/`height` to measure `container` itself.
+ *   focusedPane?: ?string, onFocus?: (paneId: string) => void,
+ *   headerPx?: number, paneTitle?: (paneId: string) => string,
+ *   dotColor?: ?string}} [opts] - omit `width`/`height` to measure
+ *   `container` itself. `headerPx` turns pane headers on (see
+ *   `PANE_HEADER_PX`); `paneTitle` supplies each one's text and `dotColor`
+ *   its accent, which the caller takes from the tab.
  * @returns {Map<string, HTMLElement>} the element hosting each *visible*
  *   leaf, keyed by pane id, in visual order. Callers mount one terminal per
- *   entry; `dataset.width`/`dataset.height` carry the box's pixel size.
+ *   entry; `dataset.width`/`dataset.height` carry the box's pixel size, with
+ *   any header already deducted.
  */
 export function renderLayout(container, node, opts = {}) {
   const doc = container.ownerDocument || document;

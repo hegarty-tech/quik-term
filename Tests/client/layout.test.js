@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { layoutToBoxes, renderLayout, layoutStructure, layoutRatios, applyRatios,
-         DIVIDER_PX, COLLAPSE_BELOW_PX } from "../../Resources/remote/layout.js";
+         DIVIDER_PX, COLLAPSE_BELOW_PX, PANE_HEADER_PX } from "../../Resources/remote/layout.js";
 import { createPaneManager } from "../../Resources/remote/panes.js";
 import { makeElement } from "./fakedom.js";
 
@@ -63,7 +63,7 @@ test("a single leaf is one full-size box", () => {
   assert.strictEqual(boxes.length, 1);
   assert.deepStrictEqual(boxes[0], {
     paneId: "%9", flexPath: [], sideBySide: true, ratio: 1,
-    width: 800, height: 600, visible: true,
+    width: 800, height: 600, visible: true, header: false,
   });
 });
 
@@ -301,4 +301,130 @@ test("a divider drag is clamped so a pane can never collapse to nothing", () => 
   const grow = Number(first.style.flexGrow);
   assert.ok(grow > 0 && grow < 1, `flex-grow escaped its bounds: ${grow}`);
   assert.ok(Number(second.style.flexGrow) > 0);
+});
+
+// --- pane headers ----------------------------------------------------------
+//
+// The desktop draws a title strip above each pane of a split tab
+// (PaneTitleBar) and none at all on an unsplit one. The browser mirrored
+// neither, so a split tab was two anonymous terminals side by side. The
+// header occupies real height, so it has to come out of the box the
+// terminal is sized from — otherwise every pane in a split tab is estimated
+// one row too tall.
+
+test("PANE_HEADER_PX is a positive height the caller can reserve", () => {
+  assert.ok(PANE_HEADER_PX > 0);
+});
+
+test("headers are off by default, so a caller that asks for nothing gets today's boxes", () => {
+  const boxes = layoutToBoxes(nestedTree(), { width: 1004, height: 604 });
+  assert.deepStrictEqual(boxes.map((b) => b.header), [false, false, false]);
+  assert.deepStrictEqual(boxes.map((b) => b.height), [604, 300, 300]);
+});
+
+test("a multi-pane tab takes the header height out of every box", () => {
+  const bare = layoutToBoxes(nestedTree(), { width: 1004, height: 604 });
+  const boxes = layoutToBoxes(nestedTree(), { width: 1004, height: 604, headerPx: 20 });
+  assert.deepStrictEqual(boxes.map((b) => b.header), [true, true, true]);
+  assert.deepStrictEqual(
+    boxes.map((b) => b.height), bare.map((b) => b.height - 20),
+    "the terminal gets the box minus its header");
+  assert.deepStrictEqual(boxes.map((b) => b.width), bare.map((b) => b.width),
+    "a header is full width; it costs no columns");
+});
+
+test("a single-pane tab gets no header, exactly like the desktop", () => {
+  const boxes = layoutToBoxes({ leaf: { pane: "%9" } }, { width: 800, height: 600, headerPx: 20 });
+  assert.deepStrictEqual(boxes.map((b) => b.header), [false]);
+  assert.strictEqual(boxes[0].height, 600, "no header means no height taken");
+});
+
+test("collapsed to one pane there is no header: the pane switcher already names it", () => {
+  const boxes = layoutToBoxes(nestedTree(), { width: 390, height: 700, focusedPane: "%2", headerPx: 20 });
+  assert.deepStrictEqual(boxes.map((b) => b.header), [false, false, false]);
+  const shown = boxes.find((b) => b.visible);
+  assert.strictEqual(shown.height, 700, "a phone must not lose 20px to a redundant strip");
+});
+
+test("renderLayout draws one header per pane, titled, when the tab is split", () => {
+  const container = makeElement("div");
+  const titles = { "%1": "job-costing", "%2": "job-costing", "%3": "logs" };
+  const panes = renderLayout(container, nestedTree(), {
+    width: 1004, height: 604, headerPx: 20, focusedPane: "%2",
+    paneTitle: (paneId) => titles[paneId],
+  });
+  const headers = container.querySelectorAll(".pane-header");
+  assert.strictEqual(headers.length, 3, "one header per pane");
+  assert.deepStrictEqual(headers.map((h) => h.textContent),
+    ["job-costing", "job-costing", "logs"]);
+  for (const [paneId, el] of panes) {
+    assert.ok(el.classList.contains("has-header"), `${paneId} must reserve header space`);
+    assert.ok(el.querySelector(".pane-header"), `${paneId} has no header`);
+    assert.ok(el.querySelector(".pane-dot"), `${paneId} has no status dot`);
+  }
+});
+
+test("exactly one pane is marked focused, and it is the one carrying the header tint", () => {
+  const container = makeElement("div");
+  renderLayout(container, nestedTree(), {
+    width: 1004, height: 604, headerPx: 20, focusedPane: "%2",
+    paneTitle: (paneId) => paneId,
+  });
+  const focused = container.querySelectorAll(".pane").filter((p) => p.classList.contains("focused"));
+  assert.strictEqual(focused.length, 1);
+  assert.strictEqual(focused[0].dataset.paneId, "%2");
+  // The distinction is drawn by `.pane.focused .pane-header` in index.html;
+  // what this file can pin is that the header is inside the marked pane, so
+  // that rule has something to select.
+  assert.ok(focused[0].querySelector(".pane-header"));
+});
+
+test("a one-pane tab renders no header element at all", () => {
+  const container = makeElement("div");
+  renderLayout(container, { leaf: { pane: "%9" } }, {
+    width: 800, height: 600, headerPx: 20, paneTitle: () => "shell",
+  });
+  assert.deepStrictEqual(container.querySelectorAll(".pane-header"), []);
+  assert.strictEqual(container.querySelector(".pane").classList.contains("has-header"), false);
+});
+
+test("the pane element's box size is the header-adjusted one", () => {
+  const container = makeElement("div");
+  const panes = renderLayout(container, nestedTree(), {
+    width: 1004, height: 604, headerPx: 20, paneTitle: (p) => p,
+  });
+  assert.deepStrictEqual(
+    [...panes.values()].map((el) => [Number(el.dataset.width), Number(el.dataset.height)]),
+    [[400, 584], [600, 280], [600, 280]]);
+});
+
+test("applyRatios keeps the header out of the box size too", () => {
+  const container = makeElement("div");
+  const panes = renderLayout(container, nestedTree(), {
+    width: 1004, height: 604, headerPx: 20, paneTitle: (p) => p,
+  });
+  const moved = nestedTree();
+  moved.split.second.split.ratio = 0.25;
+  applyRatios(container, moved, { width: 1004, height: 604, headerPx: 20 });
+  assert.strictEqual(Number(panes.get("%2").dataset.height), 150 - 20);
+  assert.strictEqual(Number(panes.get("%3").dataset.height), 450 - 20);
+});
+
+test("the header dot takes the tab's accent colour when the tab has one", () => {
+  const container = makeElement("div");
+  renderLayout(container, nestedTree(), {
+    width: 1004, height: 604, headerPx: 20, paneTitle: (p) => p, dotColor: "#30B0C7",
+  });
+  for (const dot of container.querySelectorAll(".pane-dot")) {
+    assert.strictEqual(dot.style.background, "#30B0C7");
+  }
+});
+
+test("a missing paneTitle falls back to something, and never throws", () => {
+  const container = makeElement("div");
+  renderLayout(container, nestedTree(), { width: 1004, height: 604, headerPx: 20 });
+  for (const header of container.querySelectorAll(".pane-header")) {
+    assert.strictEqual(typeof header.textContent, "string");
+    assert.ok(header.textContent.length > 0);
+  }
 });

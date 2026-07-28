@@ -15,9 +15,10 @@
 
 import { connect, readToken } from "./protocol.js";
 import { parseSessions } from "./state.js";
-import { buildTabModel, renderTabStrip } from "./tabstrip.js";
+import { buildTabModel, renderTabStrip, tabColorHex,
+         stripPlacement, applyStripPlacement } from "./tabstrip.js";
 import { renderLayout, layoutToBoxes, layoutStructure, layoutRatios, applyRatios,
-         COLLAPSE_BELOW_PX } from "./layout.js";
+         COLLAPSE_BELOW_PX, PANE_HEADER_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
 import { createShortcuts } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
@@ -26,6 +27,7 @@ import { renderFiles, activateMessage, parentListMessage } from "./files.js";
 
 const token = readToken();
 
+const appEl = document.getElementById("app");
 const tabsEl = document.getElementById("tabs");
 const switcherEl = document.getElementById("paneSwitcher");
 const layoutEl = document.getElementById("layout");
@@ -38,6 +40,10 @@ const shortcuts = createShortcuts();
 
 let client = null;
 let tabs = [];              // the parsed `sessions` model
+// The desktop's slide-in edge; the tab strip renders on the opposite side,
+// mirroring QuikTerm itself. Null until a `sessions` says otherwise, which
+// leaves the strip horizontal along the top.
+let sessionsEdge = null;
 let activeTabId = null;     // the tab this browser is showing
 let paneElements = new Map();
 // Set when the user picks a pane themselves, so a `sessions` push carrying
@@ -223,11 +229,43 @@ function markFocus(paneId) {
   }
 }
 
-/** Pane ids are internal; never label a control with one. */
+/**
+ * Pane ids are internal; never label a control with one. The desktop's own
+ * fallback for an unnamed pane is its cwd's last component (`job-costing`),
+ * so fall back the same way before resorting to a position — a server that
+ * hasn't been taught to send that yet still reads like the desktop.
+ */
 function paneLabel(tab, paneId, index) {
   const pane = tab.panes.find((p) => p.id === paneId);
   const title = pane && typeof pane.title === "string" ? pane.title.trim() : "";
-  return !title || /^%\d+$/.test(title) ? `Pane ${index + 1}` : title;
+  if (title && !/^%\d+$/.test(title)) return title;
+  const pwd = pane && typeof pane.pwd === "string" ? pane.pwd : "";
+  const base = pwd.replace(/\/+$/, "").split("/").pop();
+  if (base) return base;
+  if (pwd === "/") return "/";
+  return `Pane ${index + 1}`;
+}
+
+/**
+ * Pushes the current titles and accent onto already-mounted pane headers.
+ * Titles track the pane's cwd and so change on essentially every shell
+ * prompt, while the mounted signature deliberately ignores them — without
+ * this a header would freeze at whatever it read when the tab was first
+ * rendered. Same reasoning as `markFocus`.
+ */
+function updatePaneHeaders(tab, boxes) {
+  const colorHex = tabColorHex(tab.color);
+  for (const [paneId, el] of paneElements) {
+    const header = el.children[0];
+    if (!header || !header.classList.contains("pane-header")) continue;
+    const index = Math.max(0, boxes.findIndex((b) => b.paneId === paneId));
+    const label = paneLabel(tab, paneId, index);
+    const title = header.querySelector(".pane-title");
+    if (title) title.textContent = label;
+    header.title = label;
+    const dot = header.querySelector(".pane-dot");
+    if (dot && colorHex) dot.style.background = colorHex;
+  }
 }
 
 /**
@@ -256,6 +294,12 @@ function renderPaneSwitcher(tab, boxes, focusedPane, narrow) {
 }
 
 function render() {
+  // Placement first: it decides whether the strip takes width or height, so
+  // measuring #layout before applying it would size the panes off the
+  // previous orientation.
+  applyStripPlacement(appEl, tabsEl,
+    stripPlacement(sessionsEdge, { width: window.innerWidth || 0 }));
+
   const model = buildTabModel(tabs, activeTab() ? activeTab().id : null);
   renderTabStrip(tabsEl, model, {
     onSelect: (tabId) => {
@@ -289,21 +333,29 @@ function render() {
   const narrow = width > 0 && width < COLLAPSE_BELOW_PX;
   const focusedPane = (focusOverride && tab.panes.some((p) => p.id === focusOverride))
     ? focusOverride : focusedPaneFor(tab);
-  const boxes = layoutToBoxes(node, { width, height, focusedPane });
+  // A split tab draws a title strip on each pane, like the desktop; that
+  // strip is part of the pane box, so layoutToBoxes takes it out of the
+  // height the terminals are sized from.
+  const boxOpts = { width, height, focusedPane, headerPx: PANE_HEADER_PX };
+  const boxes = layoutToBoxes(node, boxOpts);
+  const headered = boxes.some((b) => b.header);
 
   // Deliberately excludes the viewport size: a window resize refits the
   // existing terminals in place rather than rebuilding them. And the split
   // ratios (see layoutStructure/mountedRatios): those are applied to the
-  // mounted elements instead of remounting for them.
+  // mounted elements instead of remounting for them. Pane *titles* are out
+  // too — they follow the cwd and so change on every prompt — but whether
+  // headers exist at all is in, since that changes the DOM.
   const signature = JSON.stringify(
-    [tab.id, layoutStructure(node), narrow, narrow ? focusedPane : null]);
+    [tab.id, layoutStructure(node), narrow, narrow ? focusedPane : null, headered]);
   const ratios = JSON.stringify(layoutRatios(node));
   if (signature === mountedSignature) {
     if (ratios !== mountedRatios) {
       mountedRatios = ratios;
-      applyRatios(layoutEl, node, { width, height, focusedPane });
+      applyRatios(layoutEl, node, boxOpts);
     }
     markFocus(focusedPane);
+    updatePaneHeaders(tab, boxes);
     renderPaneSwitcher(tab, boxes, focusedPane, narrow);
     return;
   }
@@ -311,7 +363,10 @@ function render() {
   mountedRatios = ratios;
 
   paneElements = renderLayout(layoutEl, node, {
-    width, height, focusedPane,
+    ...boxOpts,
+    paneTitle: (paneId) => paneLabel(
+      tab, paneId, Math.max(0, boxes.findIndex((b) => b.paneId === paneId))),
+    dotColor: tabColorHex(tab.color),
     onFocus: (paneId) => {
       manager.focus(paneId);
       focusOverride = paneId;
@@ -497,7 +552,9 @@ function handleMessage(msg) {
     // and the `sessions` push that follows does the initial render.
     manager.reattach();
   } else if (msg.type === "sessions") {
-    tabs = parseSessions(msg).tabs;
+    const parsed = parseSessions(msg);
+    tabs = parsed.tabs;
+    sessionsEdge = parsed.edge;
     render();
     fitAll();
   } else if (msg.type === "palette") {

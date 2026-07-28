@@ -7,7 +7,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildTabModel, renderTabStrip, TAB_COLORS, tabColorHex,
+  stripPlacement, applyStripPlacement, STRIP_COLLAPSE_BELOW_PX,
 } from "../../Resources/remote/tabstrip.js";
+import { COLLAPSE_BELOW_PX } from "../../Resources/remote/layout.js";
 import { makeElement } from "./fakedom.js";
 
 /** Two tabs; the first is split across two panes, the second is not. */
@@ -169,4 +171,91 @@ test("renderTabStrip works with no handlers supplied", () => {
   bar.querySelectorAll(".tab")[0].click();
   bar.querySelector(".close").click();
   bar.querySelector(".tab-new").click();
+});
+
+// --- strip orientation -----------------------------------------------------
+//
+// The desktop's tab strip sits opposite the edge QuikTerm slides in from
+// (`edge` in the app's settings, echoed on the `sessions` message), so a
+// user running `edge = "right"` has a vertical strip down the left of the
+// window. The browser drew a horizontal strip along the top no matter what,
+// which is the mismatch this fixes.
+
+test("a left/right edge puts the strip vertically on the opposite side", () => {
+  assert.deepStrictEqual(stripPlacement("right", { width: 1200 }), { side: "left", vertical: true });
+  assert.deepStrictEqual(stripPlacement("left", { width: 1200 }), { side: "right", vertical: true });
+});
+
+test("a top/bottom edge keeps a horizontal strip, on the opposite side", () => {
+  assert.deepStrictEqual(stripPlacement("top", { width: 1200 }), { side: "bottom", vertical: false });
+  assert.deepStrictEqual(stripPlacement("bottom", { width: 1200 }), { side: "top", vertical: false });
+});
+
+test("a missing or unknown edge falls back to today's horizontal strip on top", () => {
+  for (const edge of [undefined, null, "", "sideways", 7]) {
+    assert.deepStrictEqual(stripPlacement(edge, { width: 1200 }),
+      { side: "top", vertical: false }, JSON.stringify(edge));
+  }
+});
+
+test("below the breakpoint a vertical strip falls back to horizontal", () => {
+  // A vertical strip on a phone eats the width that actually matters.
+  assert.deepStrictEqual(stripPlacement("right", { width: 390 }), { side: "top", vertical: false });
+  assert.deepStrictEqual(stripPlacement("left", { width: 699 }), { side: "top", vertical: false });
+  assert.deepStrictEqual(stripPlacement("right", { width: STRIP_COLLAPSE_BELOW_PX }),
+    { side: "left", vertical: true }, "the breakpoint itself is still wide");
+});
+
+test("a narrow viewport leaves an already-horizontal strip where it was", () => {
+  assert.deepStrictEqual(stripPlacement("top", { width: 390 }), { side: "bottom", vertical: false });
+});
+
+test("an unknown width does not force the narrow fallback", () => {
+  assert.deepStrictEqual(stripPlacement("right", {}), { side: "left", vertical: true });
+  assert.deepStrictEqual(stripPlacement("right", { width: 0 }), { side: "left", vertical: true });
+});
+
+test("the strip breakpoint is the same 700px the layout collapses at", () => {
+  assert.strictEqual(STRIP_COLLAPSE_BELOW_PX, COLLAPSE_BELOW_PX);
+  assert.deepStrictEqual(stripPlacement("right", { width: 500, collapseBelow: 400 }),
+    { side: "left", vertical: true }, "overridable for tests");
+});
+
+test("applyStripPlacement flips the app's flex direction and the strip's own axis", () => {
+  const app = makeElement("div");
+  const strip = makeElement("div");
+
+  applyStripPlacement(app, strip, stripPlacement("right", { width: 1200 }));
+  assert.ok(app.classList.contains("strip-left"));
+  assert.ok(strip.classList.contains("vertical"));
+
+  // Re-applying must not leave the previous side's class behind, or the two
+  // rules fight and the strip lands wherever the stylesheet order decides.
+  applyStripPlacement(app, strip, stripPlacement("top", { width: 1200 }));
+  assert.ok(app.classList.contains("strip-bottom"));
+  assert.ok(!app.classList.contains("strip-left"));
+  assert.ok(!strip.classList.contains("vertical"));
+});
+
+test("applyStripPlacement leaves unrelated classes on the app element alone", () => {
+  const app = makeElement("div");
+  app.className = "booted strip-top";
+  applyStripPlacement(app, makeElement("div"), stripPlacement("left", { width: 1200 }));
+  assert.ok(app.classList.contains("booted"));
+  assert.ok(app.classList.contains("strip-right"));
+  assert.ok(!app.classList.contains("strip-top"));
+});
+
+test("a vertical strip still renders label, colour bar, pane count and close, in that order", () => {
+  // The vertical presentation (rotated label, accent on the outer edge,
+  // close button under the label) is CSS on `#tabs.vertical`, so the DOM is
+  // the same one the horizontal strip uses — which is what lets the two
+  // share every handler and every test above this one.
+  const bar = makeElement("div");
+  applyStripPlacement(makeElement("div"), bar, stripPlacement("right", { width: 1200 }));
+  renderTabStrip(bar, buildTabModel(sessions()), {});
+  const [first] = bar.querySelectorAll(".tab");
+  assert.deepStrictEqual(first.children.map((c) => c.className),
+    ["tab-color", "tab-label", "tab-panes", "close"]);
+  assert.strictEqual(first.querySelector(".tab-label").textContent, "Job Costing");
 });

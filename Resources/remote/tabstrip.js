@@ -6,7 +6,69 @@
 // "Job Costing·%1", "Job Costing·%2" … — pane ids leaking into the UI and no
 // way to tell tabs apart. A tab is one button here; its panes are rendered as
 // splits by layout.js, and only their count shows in the strip.
+//
+// The strip's *placement* mirrors the desktop: QuikTerm slides in from a
+// configured screen edge and draws its tab strip on the opposite side, so a
+// user running `edge = "right"` has a vertical strip down the left of the
+// window. This client drew a horizontal strip along the top regardless.
 "use strict";
+
+import { COLLAPSE_BELOW_PX } from "./layout.js";
+
+/**
+ * Viewport width below which the strip is always horizontal, whatever the
+ * edge says. Shared with layout.js's collapse threshold deliberately: it is
+ * the same judgement — below this the viewport is a phone, and a vertical
+ * strip would eat the width that actually matters.
+ */
+export const STRIP_COLLAPSE_BELOW_PX = COLLAPSE_BELOW_PX;
+
+/** Where the strip goes for each `edge`: the opposite side. */
+const OPPOSITE = { top: "bottom", bottom: "top", left: "right", right: "left" };
+
+/** The class names `applyStripPlacement` owns on the app element. */
+const SIDE_CLASSES = ["strip-top", "strip-bottom", "strip-left", "strip-right"];
+
+/**
+ * Decides which side of the viewport the tab strip occupies, and whether it
+ * runs vertically.
+ *
+ * @param {*} edge - `sessions.edge`: "top"/"bottom"/"left"/"right", or
+ *   anything else (including absent) for the horizontal default.
+ * @param {{width?: number, collapseBelow?: number}} [opts] - viewport width
+ *   in CSS px; a width of 0 or absent means "not measured yet" and does not
+ *   trigger the narrow fallback.
+ * @returns {{side: "top"|"bottom"|"left"|"right", vertical: boolean}}
+ */
+export function stripPlacement(edge, opts = {}) {
+  const side = (typeof edge === "string" && OPPOSITE[edge]) || "top";
+  const vertical = side === "left" || side === "right";
+  const collapseBelow = opts.collapseBelow ?? STRIP_COLLAPSE_BELOW_PX;
+  const width = opts.width || 0;
+  if (vertical && width > 0 && width < collapseBelow) {
+    return { side: "top", vertical: false };
+  }
+  return { side, vertical };
+}
+
+/**
+ * Applies a placement to the DOM: the app element's flex direction decides
+ * which side the strip lands on, and the strip's own `vertical` class
+ * switches it to a column of rotated tabs.
+ *
+ * @param {HTMLElement} appEl - the flex container holding strip and content.
+ * @param {HTMLElement} stripEl - the strip itself.
+ * @param {{side: string, vertical: boolean}} placement - from `stripPlacement`.
+ */
+export function applyStripPlacement(appEl, stripEl, placement) {
+  for (const name of SIDE_CLASSES) {
+    // Removed rather than replaced wholesale: the app element carries other
+    // classes, and two side classes at once would leave the strip wherever
+    // the stylesheet's order happened to decide.
+    appEl.classList.toggle(name, name === `strip-${placement.side}`);
+  }
+  stripEl.classList.toggle("vertical", placement.vertical);
+}
 
 /**
  * Tab accent colours, keyed by the names `TabColor` uses on the wire

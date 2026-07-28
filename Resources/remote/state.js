@@ -7,14 +7,19 @@
  * Normalizes a `sessions` server message into the shape the client
  * renders from.
  *
- * @param {{tabs?: Array<object>}} msg - a decoded `sessions` message.
- * @returns {{tabs: Array<{id: string, title: string, color: ?string,
- *   layout: ?object, panes: Array<{id: string, title: string,
- *   pwd: ?string, busy: boolean, focused: boolean}>}>}}
+ * @param {{tabs?: Array<object>, edge?: string}} msg - a decoded `sessions`
+ *   message.
+ * @returns {{edge: ?string, tabs: Array<{id: string, title: string,
+ *   color: ?string, layout: ?object, panes: Array<{id: string, title: string,
+ *   pwd: ?string, busy: boolean, focused: boolean}>}>}} `edge` is the screen
+ *   edge QuikTerm slides in from on the desktop, and decides which side the
+ *   tab strip renders on (tabstrip.js's `stripPlacement`). Null on a server
+ *   that doesn't send it, which leaves the client on its horizontal default.
  */
 export function parseSessions(msg) {
   const rawTabs = (msg && msg.tabs) || [];
   return {
+    edge: (msg && msg.edge) ?? null,
     tabs: rawTabs.map((tab) => ({
       id: tab.id,
       title: tab.title,
