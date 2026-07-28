@@ -1,6 +1,22 @@
 import AppKit
 import QuikTermControl
 
+/// Anything a pane view can be asked for a user-set title. Lets
+/// `paneCustomTitle` be exercised in tests with a bare fake view instead of
+/// a real `PaneContainer` (which needs a live ghostty surface to build).
+protocol CustomTitledPane: AnyObject {
+    var customTitle: String? { get }
+}
+
+extension PaneContainer: CustomTitledPane {}
+
+/// Pure so it's testable without AppKit view-tree ceremony: the pane's
+/// user-set title (browser parity with the desktop title strip), or nil for
+/// panes without one.
+func paneCustomTitle(_ pane: NSView) -> String? {
+    (pane as? CustomTitledPane)?.customTitle
+}
+
 /// Live AppFacade over TabManager. Handle registries live here so ids
 /// stay stable for the app's lifetime regardless of tab order.
 final class AppControlFacade: AppFacade {
@@ -33,14 +49,31 @@ final class AppControlFacade: AppFacade {
                     let surface = pane.paneSurface
                     return PaneInfo(
                         id: paneIDs.id(for: pane),
-                        name: (pane as? PaneContainer)?.customTitle,
+                        name: paneCustomTitle(pane),
                         pwd: surface?.currentPwd,
                         busy: surface.map(isBusy) ?? false,
                         focused: index == tabManager.activeIndex && pane === tab.activePane,
                         width: Int(pane.frame.width),
-                        height: Int(pane.frame.height))
-                })
+                        height: Int(pane.frame.height),
+                        title: paneCustomTitle(pane))
+                },
+                color: tab.color?.rawValue,
+                layout: tab.view.subviews.first.map(layoutNode))
         }
+    }
+
+    /// Walks the live pane/split view tree into the wire `LayoutNode`
+    /// shape; leaf ids come from the same `paneIDs` registry `listTabs()`
+    /// uses, so they match the panes reported alongside the layout.
+    private func layoutNode(_ node: NSView) -> LayoutNode {
+        if let split = node as? PaneSplitView, split.arrangedSubviews.count == 2 {
+            let extent = split.totalExtent
+            let ratio = extent > 0 ? Double(split.dividerPosition / extent) : 0.5
+            return .split(sideBySide: split.isVertical, ratio: ratio,
+                          first: layoutNode(split.arrangedSubviews[0]),
+                          second: layoutNode(split.arrangedSubviews[1]))
+        }
+        return .leaf(pane: paneIDs.id(for: node))
     }
 
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) {

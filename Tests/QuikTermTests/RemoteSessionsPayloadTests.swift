@@ -1,0 +1,123 @@
+import XCTest
+import AppKit
+import QuikTermControl
+@testable import QuikTermCore
+
+/// A bare NSView that opts into `CustomTitledPane` so tests can exercise
+/// pane-title plumbing without building a real ghostty surface (which
+/// `PaneContainer` requires).
+private final class FakeTitledView: NSView, CustomTitledPane {
+    var customTitle: String?
+}
+
+final class RemoteSessionsPayloadTests: XCTestCase {
+    private func makeFacade(_ tabManager: TabManager) -> AppControlFacade {
+        AppControlFacade(tabManager: tabManager, appVersion: "test",
+                         focusPane: { _ in }, persist: {})
+    }
+
+    // MARK: - Layout tree
+
+    func testSinglePaneTabYieldsLeafLayout() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: "/tmp")
+        let tab = makeFacade(m).listTabs()[0]
+
+        guard case .leaf(let paneId)? = tab.layout else {
+            return XCTFail("expected a leaf layout, got \(String(describing: tab.layout))")
+        }
+        XCTAssertEqual(paneId, tab.panes[0].id)
+    }
+
+    /// Side-by-side split whose second child is itself a stacked split —
+    /// exercises tree shape, ratios, and that leaf ids line up with the
+    /// panes `listTabs()` reports alongside the layout.
+    func testNestedSplitLayoutTreeAndRatios() {
+        let layout = PaneLayoutSession.split(
+            sideBySide: true, ratio: 0.4,
+            first: .leaf(cwd: "/a", command: nil, zoom: nil, title: nil, color: nil),
+            second: .split(
+                sideBySide: false, ratio: 0.5,
+                first: .leaf(cwd: "/b", command: nil, zoom: nil, title: nil, color: nil),
+                second: .leaf(cwd: "/c", command: nil, zoom: nil, title: nil, color: nil)))
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(layout: layout)
+        let tab = makeFacade(m).listTabs()[0]
+        XCTAssertEqual(tab.panes.count, 3)
+
+        guard case .split(let outerSideBySide, let outerRatio, let first, let second)? = tab.layout
+        else {
+            return XCTFail("expected a split layout, got \(String(describing: tab.layout))")
+        }
+        XCTAssertTrue(outerSideBySide)
+        XCTAssertEqual(outerRatio, 0.4, accuracy: 0.01)
+
+        guard case .leaf(let firstId) = first else {
+            return XCTFail("expected a leaf, got \(first)")
+        }
+        XCTAssertEqual(firstId, tab.panes[0].id)
+
+        guard case .split(let innerSideBySide, let innerRatio, let innerFirst, let innerSecond)
+            = second
+        else {
+            return XCTFail("expected a nested split, got \(second)")
+        }
+        XCTAssertFalse(innerSideBySide)
+        XCTAssertEqual(innerRatio, 0.5, accuracy: 0.01)
+
+        guard case .leaf(let secondId) = innerFirst else {
+            return XCTFail("expected a leaf, got \(innerFirst)")
+        }
+        XCTAssertEqual(secondId, tab.panes[1].id)
+
+        guard case .leaf(let thirdId) = innerSecond else {
+            return XCTFail("expected a leaf, got \(innerSecond)")
+        }
+        XCTAssertEqual(thirdId, tab.panes[2].id)
+    }
+
+    // MARK: - Tab color
+
+    func testTabColorRoundTrips() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        let tab = m.newTab(cwd: nil)
+        tab.color = .purple
+        XCTAssertEqual(makeFacade(m).listTabs()[0].color, "purple")
+    }
+
+    func testTabWithoutColorHasNilColor() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: nil)
+        XCTAssertNil(makeFacade(m).listTabs()[0].color)
+    }
+
+    // MARK: - Custom pane title
+
+    func testCustomPaneTitleRoundTrips() {
+        let m = TabManager(viewFactory: { _ in FakeTitledView() })
+        let tab = m.newTab(cwd: nil)
+        (tab.panes[0] as? FakeTitledView)?.customTitle = "Build"
+
+        let pane = makeFacade(m).listTabs()[0].panes[0]
+        XCTAssertEqual(pane.title, "Build")
+        XCTAssertEqual(pane.name, "Build") // pre-existing field stays in sync
+    }
+
+    func testPaneWithoutCustomTitleHasNilTitle() {
+        let m = TabManager(viewFactory: { _ in FakeTitledView() })
+        _ = m.newTab(cwd: nil)
+        XCTAssertNil(makeFacade(m).listTabs()[0].panes[0].title)
+    }
+
+    // MARK: - paneCustomTitle helper, in isolation
+
+    func testPaneCustomTitleReadsConformingView() {
+        let view = FakeTitledView()
+        view.customTitle = "Logs"
+        XCTAssertEqual(paneCustomTitle(view), "Logs")
+    }
+
+    func testPaneCustomTitleIsNilForPlainView() {
+        XCTAssertNil(paneCustomTitle(NSView()))
+    }
+}

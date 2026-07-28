@@ -52,11 +52,15 @@ public struct PaneInfo: Codable, Equatable {
     public var focused: Bool
     public var width: Int
     public var height: Int
+    /// Custom pane title (browser parity with the desktop title strip);
+    /// additive/optional so the CLI's golden output is unaffected.
+    public var title: String?
 
     public init(id: String, name: String?, pwd: String?, busy: Bool,
-                focused: Bool, width: Int, height: Int) {
+                focused: Bool, width: Int, height: Int, title: String? = nil) {
         self.id = id; self.name = name; self.pwd = pwd; self.busy = busy
         self.focused = focused; self.width = width; self.height = height
+        self.title = title
     }
 }
 
@@ -66,10 +70,58 @@ public struct TabInfo: Codable, Equatable {
     public var title: String
     public var active: Bool
     public var panes: [PaneInfo]
+    /// Tab accent color name (see `TabColor`); additive/optional.
+    public var color: String?
+    /// The tab's live split-pane tree; nil (or a single `.leaf`) for an
+    /// unsplit tab. Additive/optional.
+    public var layout: LayoutNode?
 
-    public init(id: String, position: Int, title: String, active: Bool, panes: [PaneInfo]) {
+    public init(id: String, position: Int, title: String, active: Bool, panes: [PaneInfo],
+                color: String? = nil, layout: LayoutNode? = nil) {
         self.id = id; self.position = position; self.title = title
         self.active = active; self.panes = panes
+        self.color = color; self.layout = layout
+    }
+}
+
+/// Recursive snapshot of a tab's live split-pane tree, for browser clients
+/// to mirror the desktop layout. `ratio` is the leading (first) pane's
+/// share of the split (0-1). Encoded with an explicit single-key container
+/// (`{"leaf":{"pane":"%3"}}` / `{"split":{...}}`) rather than Swift's
+/// default enum encoding, since the JS client parses this by hand.
+public indirect enum LayoutNode: Equatable {
+    case leaf(pane: String)
+    case split(sideBySide: Bool, ratio: Double, first: LayoutNode, second: LayoutNode)
+}
+
+extension LayoutNode: Codable {
+    private enum Key: String, CodingKey { case leaf, split }
+    private struct Leaf: Codable { var pane: String }
+    private struct Split: Codable {
+        var sideBySide: Bool; var ratio: Double
+        var first: LayoutNode; var second: LayoutNode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        if let leaf = try c.decodeIfPresent(Leaf.self, forKey: .leaf) {
+            self = .leaf(pane: leaf.pane)
+        } else {
+            let s = try c.decode(Split.self, forKey: .split)
+            self = .split(sideBySide: s.sideBySide, ratio: s.ratio,
+                          first: s.first, second: s.second)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        switch self {
+        case .leaf(let pane):
+            try c.encode(Leaf(pane: pane), forKey: .leaf)
+        case .split(let sideBySide, let ratio, let first, let second):
+            try c.encode(Split(sideBySide: sideBySide, ratio: ratio,
+                               first: first, second: second), forKey: .split)
+        }
     }
 }
 
