@@ -47,4 +47,16 @@ final class RemoteMenuTests: XCTestCase {
         delegate.config.remote.enabled = false
         XCTAssertNil(delegate.buildMenu().item(withTitle: "Copy Remote URL"))
     }
+
+    /// The URL the menu item copies is `http://<host>:<port>/#<token>`, so
+    /// an IPv6 bind (a Tailscale address is `fd7a:...`) has to be bracketed
+    /// or the result isn't a URL at all — the same rule the server's Origin
+    /// check applies when it reconstructs the expected origin.
+    func testHostForURLBracketsIPv6Literals() {
+        XCTAssertEqual(AppDelegate.hostForURL("127.0.0.1"), "127.0.0.1")
+        XCTAssertEqual(AppDelegate.hostForURL("0.0.0.0"), "0.0.0.0")
+        XCTAssertEqual(AppDelegate.hostForURL("quik.example.com"), "quik.example.com")
+        XCTAssertEqual(AppDelegate.hostForURL("fd7a:115c:a1e0::1"), "[fd7a:115c:a1e0::1]")
+        XCTAssertEqual(AppDelegate.hostForURL("::1"), "[::1]")
+    }
 }

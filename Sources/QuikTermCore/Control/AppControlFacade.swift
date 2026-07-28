@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyKit
 import QuikTermControl
 
 /// Live AppFacade over TabManager. Handle registries live here so ids

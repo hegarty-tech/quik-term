@@ -5,24 +5,27 @@ import XCTest
 final class PtySessionRelayTests: XCTestCase {
     private func connect(_ path: String) -> Int32 {
         let sock = socket(AF_UNIX, SOCK_STREAM, 0)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            _ = path.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
+        guard var addr = UnixSocketAddress.make(path: path) else {
+            XCTFail("socket path too long: \(path)")
+            return sock
         }
-        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let rc = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(sock, $0, size)
-            }
+        let rc = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.connect(sock, $0, UnixSocketAddress.size)
         }
         XCTAssertEqual(rc, 0, "connect to \(path)")
+        // Bound every read on this socket. Without a receive timeout the
+        // deadline in `readUntilContains` is only checked *between* reads,
+        // so a regression that stops the data flowing hangs the whole suite
+        // inside read(2) instead of failing this test.
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         return sock
     }
 
     /// Reads `.data` frames from `sock` into `seen` until it contains
-    /// `needle` or 5s elapse. `sock` is blocking, so each `read` call
-    /// waits for data rather than busy-polling.
+    /// `needle` or 5s elapse. `connect` gave `sock` a 1s receive timeout,
+    /// so a stalled read returns EAGAIN and the deadline is re-checked
+    /// rather than being waited past forever.
     private func readUntilContains(_ sock: Int32, _ decoder: MuxFrameDecoder,
                                     _ seen: inout Data, needle: String) {
         var buf = [UInt8](repeating: 0, count: 4096)
@@ -30,7 +33,10 @@ final class PtySessionRelayTests: XCTestCase {
         while !String(decoding: seen, as: UTF8.self).contains(needle),
               Date() < deadline {
             let n = read(sock, &buf, buf.count)
-            guard n > 0 else { continue }
+            guard n > 0 else {
+                if n == 0 { return } // EOF: no more data is ever coming
+                continue
+            }
             for f in decoder.feed(Data(buf[0..<n])) {
                 if case .data(let d) = f { seen.append(d) }
             }
@@ -47,16 +53,7 @@ final class PtySessionRelayTests: XCTestCase {
         frame.withUnsafeBytes { _ = write(sock, $0.baseAddress, $0.count) }
         let decoder = MuxFrameDecoder()
         var seen = Data()
-        var buf = [UInt8](repeating: 0, count: 4096)
-        let deadline = Date().addingTimeInterval(5)
-        while !String(decoding: seen, as: UTF8.self).contains("ping"),
-              Date() < deadline {
-            let n = read(sock, &buf, buf.count)
-            guard n > 0 else { continue }
-            for f in decoder.feed(Data(buf[0..<n])) {
-                if case .data(let d) = f { seen.append(d) }
-            }
-        }
+        readUntilContains(sock, decoder, &seen, needle: "ping")
         XCTAssertTrue(String(decoding: seen, as: UTF8.self).contains("ping"))
     }
 

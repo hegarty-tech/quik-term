@@ -85,7 +85,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         tabManager = TabManager(viewFactory: { [weak self] cwd in
             guard let self else { return NSView() }
-            var session: PtySession?
+            // `ptySession`, not `session`: the outer scope already has a
+            // `session` (a SessionState) and shadowing it here reads as a bug.
+            var ptySession: PtySession?
             var command: String?
             var extraEnv: [String: String] = [:]
             if let relay = Self.relayBinaryURL() {
@@ -99,7 +101,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 // Mux spawn failure falls back to ghostty's own shell: the pane
                 // still works, it just isn't remotely attachable.
                 if let s = try? PtySession(cwd: cwd, environment: env) {
-                    session = s
+                    ptySession = s
                     // ghostty runs `command` through a shell (observed:
                     // `bash -c "exec -l <command>"`), so an unquoted path
                     // containing a space or shell metacharacter would
@@ -111,7 +113,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             let surfaceView = GhosttySurfaceView(
                 runtime: self.ghostty, workingDirectory: cwd,
                 command: command, environment: extraEnv)
-            surfaceView.muxSession = session
+            surfaceView.muxSession = ptySession
             let container = PaneContainer(surface: surfaceView)
             surfaceView.onFocus = { [weak self, weak surfaceView] in
                 guard let self, let surfaceView else { return }
@@ -414,7 +416,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             guard let self else { return }
             self.notificationPoster.post(
                 title: "QuikTerm remote",
-                body: "cannot listen on \(self.config.remote.bind):\(self.config.remote.port) — \(error)",
+                body: "cannot listen on "
+                    + "\(Self.hostForURL(self.config.remote.bind)):\(self.config.remote.port)"
+                    + " — \(error)",
                 tabID: nil)
         }
         remoteServer = server
@@ -1017,9 +1021,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let auth = RemoteAuth(tokenURL: FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/quik-term/remote-token"))
         guard let token = try? auth.token() else { return }
-        let url = "http://\(config.remote.bind):\(config.remote.port)/#\(token)"
+        let url = "http://\(Self.hostForURL(config.remote.bind))" +
+            ":\(config.remote.port)/#\(token)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
+    }
+
+    /// A `host` fit to concatenate with `":port"`. An IPv6 literal (a
+    /// Tailscale bind is `fd7a:...`) must be bracketed or the result is not
+    /// a URL at all — the same rule `RemoteServer`'s Origin check applies
+    /// when it reconstructs the expected origin.
+    static func hostForURL(_ bind: String) -> String {
+        bind.contains(":") ? "[\(bind)]" : bind
     }
 
     /// Symlinks the bundled CLI into /usr/local/bin as `quikterm`. Never
@@ -1215,6 +1228,10 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
         tab.title = title
         refreshTabBar()
+        // `sessions` names titles explicitly and is pushed on every change,
+        // so a title set by an SSH session or a TUI has to reach the web
+        // client's tab strip too — not just the local tab bar.
+        remoteServer?.tabsChanged()
     }
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {

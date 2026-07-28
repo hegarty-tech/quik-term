@@ -1,7 +1,9 @@
 import Foundation
 
-/// Byte ring for attach replay. Data-backed: the occasional O(capacity)
-/// front-trim is fine at terminal throughput and a ~1 MB capacity.
+/// Byte ring for attach replay. Data-backed: once full, every append pays
+/// an O(capacity) front-trim — which is still fine at terminal throughput
+/// and a ~1 MB capacity (a memmove of ~1 MB per output chunk is nothing
+/// next to the work of rendering it).
 struct RingBuffer {
     private var storage = Data()
     private let capacity: Int

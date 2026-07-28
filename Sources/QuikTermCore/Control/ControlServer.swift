@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermMuxShared
 
 /// Accepts connections on a Unix socket; one newline-terminated request
 /// per connection, one response line back, then the server closes. All
@@ -30,21 +31,12 @@ final class ControlServer {
         guard fd >= 0 else { throw ControlServerError.socket(errno) }
         unlink(socketPath) // stale file from a previous run
 
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let maxLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
-        guard socketPath.utf8.count <= maxLen else {
+        guard var addr = UnixSocketAddress.make(path: socketPath) else {
             Darwin.close(fd)
             throw ControlServerError.pathTooLong
         }
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            _ = socketPath.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
-        }
-        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, size)
-            }
+        let bound = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.bind(fd, $0, UnixSocketAddress.size)
         }
         guard bound == 0 else {
             Darwin.close(fd)

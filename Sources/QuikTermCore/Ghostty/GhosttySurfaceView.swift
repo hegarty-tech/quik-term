@@ -60,6 +60,20 @@ public final class GhosttySurfaceView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     deinit {
+        // Terminate the shell EXPLICITLY rather than relying on ARC to do
+        // it: the remote broker holds a strong `PtySession` for every
+        // attached connection, so dropping this view alone would leave the
+        // shell running with no UI anywhere — invisible to `listTabs()`,
+        // yet still fully interactive for the remote peer. "I closed that
+        // tab" must mean "that shell is gone".
+        //
+        // deinit is the right hook because it is the one point every close
+        // path funnels through: `TabManager.closePane` (pane collapse),
+        // `closeTab` (whole tab), `AppControlFacade.closePane`, and window
+        // teardown all just drop the view out of the hierarchy.
+        // `terminate()` is idempotent and the broker's `onExit` fan-out
+        // notifies any attached client.
+        muxSession?.terminate()
         if let surface { ghostty_surface_free(surface) }
     }
 

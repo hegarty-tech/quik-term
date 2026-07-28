@@ -12,14 +12,14 @@ else {
 }
 
 let sock = socket(AF_UNIX, SOCK_STREAM, 0)
-var addr = sockaddr_un()
-addr.sun_family = sa_family_t(AF_UNIX)
-withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-    _ = socketPath.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
+// Length-checked: an over-long path would trap on the raw copyMemory.
+guard var addr = UnixSocketAddress.make(path: socketPath) else {
+    FileHandle.standardError.write(
+        Data("quikterm-relay: socket path too long: \(socketPath)\n".utf8))
+    exit(64)
 }
-let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-let connected = withUnsafePointer(to: &addr) {
-    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(sock, $0, size) }
+let connected = UnixSocketAddress.withSockaddr(&addr) {
+    connect(sock, $0, UnixSocketAddress.size)
 }
 guard connected == 0 else {
     FileHandle.standardError.write(Data("quikterm-relay: cannot reach session\n".utf8))

@@ -3,9 +3,15 @@ import XCTest
 
 final class RelayLoopTests: XCTestCase {
     // socketpair stands in for both the ghostty pty and the app socket.
+    // The test's own end gets a receive timeout: the read loops below check
+    // their deadline only *between* reads, so an unbounded read(2) would
+    // turn a regression into a hung suite instead of a failing test.
     private func makePair() -> (Int32, Int32) {
         var fds: [Int32] = [0, 0]
         socketpair(AF_UNIX, SOCK_STREAM, 0, &fds)
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fds[0], SOL_SOCKET, SO_RCVTIMEO, &tv,
+                   socklen_t(MemoryLayout<timeval>.size))
         return (fds[0], fds[1])
     }
 

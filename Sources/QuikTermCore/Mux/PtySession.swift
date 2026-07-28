@@ -5,6 +5,7 @@ import QuikTermMuxShared
 public enum PtySessionError: Error {
     case forkpty(Int32)
     case listener(Int32)
+    case socketPathTooLong(String)
 }
 
 /// One live shell on an app-owned PTY. QuikTerm (not libghostty) spawns
@@ -45,6 +46,34 @@ public final class PtySession {
     /// How far a relay may lag before it's dropped rather than buffered
     /// forever — a relay this far behind means ghostty is gone or wedged.
     private static let relayPendingCap = 4 << 20 // 4 MB
+
+    // MARK: - Master (pty) write buffering
+
+    /// Bytes queued for `masterFD` that the kernel hasn't accepted yet.
+    /// The pty master is non-blocking (see `init`), so a short/`EAGAIN`
+    /// write is normal whenever the foreground process isn't draining its
+    /// stdin, and the remainder waits here. Confined to `queue`.
+    private var masterPendingWrite = Data()
+    private var masterWriteSource: DispatchSourceWrite?
+    /// Same cap as the relay: past this, the foreground process has not
+    /// read stdin for a very long time and buffering further would grow
+    /// without bound, so new input is dropped (with a warning) instead.
+    private static let masterPendingCap = 4 << 20 // 4 MB
+
+    // MARK: - Foreground-pgid cache
+
+    /// `foregroundPID` is polled from the **main thread** on several
+    /// timers (AI-activity, session-save heartbeat) and once per pane on
+    /// every `listTabs()`. It must therefore never touch `queue`: a
+    /// `queue.sync` from main would park the whole app behind whatever the
+    /// session queue is doing. Instead the session queue refreshes this
+    /// cache and main only reads it under a short lock.
+    private let cacheLock = NSLock()
+    private var cachedForegroundPID: pid_t?
+    private var cachedTerminated = false
+    /// Coalesces refresh requests so a burst of `foregroundPID` reads
+    /// enqueues at most one pending refresh onto `queue`.
+    private var foregroundRefreshQueued = false
 
     /// Called on the main thread once the child has been reaped. If the
     /// child already exited by the time this is set, it fires immediately
@@ -116,6 +145,16 @@ public final class PtySession {
         self.masterFD = master
         self.childPID = pid
         _ = fcntl(master, F_SETFD, FD_CLOEXEC)
+        // Non-blocking, for the same reason the relay fd is: a pty master
+        // write blocks once the slave's input queue fills, which happens
+        // whenever the foreground process isn't reading stdin (`sleep 60`,
+        // a build, a busy TUI). A blocking write would park this session's
+        // serial queue — and with it every `queue.sync` caller — and, since
+        // the parked queue also isn't running `drainMaster`, the child
+        // would in turn block writing to a full master output buffer: a
+        // genuine two-sided deadlock. See `flushMasterPending`.
+        let masterFlags = fcntl(master, F_GETFL, 0)
+        _ = fcntl(master, F_SETFL, masterFlags | O_NONBLOCK)
 
         free(shellPathC)
         argvC.forEach { free($0) }
@@ -149,6 +188,11 @@ public final class PtySession {
         // every PtySession, so a plain non-nil check would match ANY
         // session's queue, not just this one.
         queue.setSpecific(key: PtySession.queueKey, value: ObjectIdentifier(self))
+
+        // Seed the foreground-pgid cache so the first main-thread read
+        // isn't guaranteed to be nil (the child takes the controlling tty
+        // asynchronously, so it may still be nil for a moment either way).
+        queue.async { [weak self] in self?.refreshForegroundPID() }
 
         // forkpty already succeeded and the child is running by this point,
         // so a failure to stand up the relay listener must not leak it:
@@ -229,6 +273,13 @@ public final class PtySession {
     private func finish(sendHangup: Bool) {
         guard !terminated else { return }
         terminated = true
+        cacheLock.lock()
+        cachedTerminated = true
+        cachedForegroundPID = nil
+        cacheLock.unlock()
+        masterWriteSource?.cancel()
+        masterWriteSource = nil
+        masterPendingWrite.removeAll()
         if sendHangup {
             let pidToReap = childPID
             kill(pidToReap, SIGHUP)
@@ -287,16 +338,15 @@ public final class PtySession {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw PtySessionError.listener(errno) }
         unlink(socketPath)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            _ = socketPath.utf8CString.withUnsafeBytes { raw.copyMemory(from: $0) }
+        // Length-checked: `NSTemporaryDirectory()` can be long enough to
+        // overflow sun_path in sandboxed/managed environments, and the raw
+        // copyMemory traps rather than failing.
+        guard var addr = UnixSocketAddress.make(path: socketPath) else {
+            close(fd)
+            throw PtySessionError.socketPathTooLong(socketPath)
         }
-        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, size)
-            }
+        let bound = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.bind(fd, $0, UnixSocketAddress.size)
         }
         guard bound == 0, chmod(socketPath, 0o600) == 0,
               Darwin.listen(fd, 2) == 0 else {
@@ -324,7 +374,7 @@ public final class PtySession {
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         // A pane gets one relay; a stale one (ghostty re-spawn) is replaced.
-        detachRelayLocked()
+        detachRelay()
         relayFD = fd
         relayDecoder = MuxFrameDecoder()
         // Replay everything emitted before this relay connected — without
@@ -336,7 +386,7 @@ public final class PtySession {
         }
         // The replay above can fail outright (e.g. the relay vanished the
         // instant it connected → EPIPE, or the cap) and already ran
-        // `detachRelayLocked()` — which closed `fd` (see below) and reset
+        // `detachRelay()` — which closed `fd` (see below) and reset
         // `relayFD`. Nothing left to wire up in that case; wiring up a
         // read source on the now-closed `fd` would be a use-after-close.
         guard relayFD == fd else { return }
@@ -357,7 +407,7 @@ public final class PtySession {
         var buf = [UInt8](repeating: 0, count: 1 << 16)
         let n = read(relayFD, &buf, buf.count)
         if n == 0 {
-            detachRelayLocked() // true EOF: the relay closed its end
+            detachRelay() // true EOF: the relay closed its end
             return
         }
         if n < 0 {
@@ -365,27 +415,13 @@ public final class PtySession {
             if err == EINTR || err == EAGAIN || err == EWOULDBLOCK {
                 return // transient; the next readable event will retry
             }
-            detachRelayLocked() // unrecoverable read error
+            detachRelay() // unrecoverable read error
             return
         }
         for frame in relayDecoder.feed(Data(buf[0..<n])) {
             switch frame {
             case .data(let payload):
-                // masterFD is a blocking fd, so EAGAIN shouldn't occur in
-                // practice, but retry it alongside EINTR defensively —
-                // this is a length-prefixed frame and MuxFrameDecoder has
-                // no resync, so the write must never abandon a partial
-                // frame on a transient error.
-                payload.withUnsafeBytes { raw in
-                    var offset = 0
-                    while offset < raw.count {
-                        let w = Darwin.write(masterFD, raw.baseAddress! + offset,
-                                             raw.count - offset)
-                        if w > 0 { offset += w; continue }
-                        if w < 0, errno == EINTR || errno == EAGAIN { continue }
-                        return // unrecoverable; drop the remainder
-                    }
-                }
+                writeToMaster(payload) // buffered; never blocks this queue
             case .winsize(let cols, let rows):
                 localGrid = (cols, rows)
                 applyEffectiveGrid()
@@ -399,7 +435,7 @@ public final class PtySession {
         if relayPendingWrite.count > Self.relayPendingCap {
             // Buffering further would grow without bound; a relay this far
             // behind means ghostty is gone or wedged — give up on it.
-            detachRelayLocked()
+            detachRelay()
             return
         }
         flushRelayPending()
@@ -429,7 +465,7 @@ public final class PtySession {
                 }
             }
             // Unrecoverable: drop the relay rather than spin on a broken fd.
-            detachRelayLocked()
+            detachRelay()
             return
         }
         // Fully flushed — an armed write source would otherwise keep
@@ -448,7 +484,7 @@ public final class PtySession {
         relayWriteSource = source
     }
 
-    private func detachRelayLocked() {
+    private func detachRelay() {
         sinks.removeValue(forKey: relaySinkID)
         relayWriteSource?.cancel()
         relayWriteSource = nil
@@ -469,26 +505,87 @@ public final class PtySession {
     /// Torn down from `finish()`. Cancels the accept source, detaches any
     /// live relay connection, and removes the socket file.
     func closeRelayListener() {
-        detachRelayLocked()
+        detachRelay()
         acceptSource?.cancel()
         acceptSource = nil
         listenFD = -1
         unlink(socketPath)
     }
 
+    /// Remote input (and test input). Never blocks the caller: the bytes
+    /// are handed to the session queue, which buffers whatever the pty
+    /// won't take right now.
     public func write(_ data: Data) {
-        queue.async { [self] in
-            guard !terminated else { return }
-            data.withUnsafeBytes { raw in
-                var offset = 0
-                while offset < raw.count {
-                    let n = Darwin.write(masterFD, raw.baseAddress! + offset,
-                                         raw.count - offset)
-                    guard n > 0 else { return }
-                    offset += n
+        queue.async { [self] in writeToMaster(data) }
+    }
+
+    // MARK: - Master writes
+
+    /// Queues `data` for the pty master. Must run on `queue`.
+    ///
+    /// Mirrors `writeToRelay`: append, cap-check, then flush as much as the
+    /// kernel currently accepts.
+    private func writeToMaster(_ data: Data) {
+        guard !terminated, !data.isEmpty else { return }
+        if masterPendingWrite.count + data.count > Self.masterPendingCap {
+            // The foreground process has not drained its stdin for a very
+            // long time (or is wedged). Drop this input rather than grow
+            // the buffer without bound — dropping the newest keeps the
+            // already-queued input in order.
+            NSLog("QuikTerm: pty session %@ input backlog at cap (%d bytes); dropping %d bytes",
+                  id, masterPendingWrite.count, data.count)
+            return
+        }
+        masterPendingWrite.append(data)
+        flushMasterPending()
+    }
+
+    /// Drains as much of `masterPendingWrite` as the kernel accepts right
+    /// now. `masterFD` is non-blocking, so a short write is normal, not an
+    /// error: the unwritten remainder stays at the *front* of the buffer
+    /// (never abandoned — that used to silently truncate input on EINTR)
+    /// and a `DispatchSourceWrite` resumes the drain once the pty has room
+    /// again, i.e. once the foreground process reads its stdin.
+    private func flushMasterPending() {
+        guard !terminated else { return }
+        while !masterPendingWrite.isEmpty {
+            let n = masterPendingWrite.withUnsafeBytes { raw in
+                Darwin.write(masterFD, raw.baseAddress, raw.count)
+            }
+            if n > 0 {
+                masterPendingWrite.removeFirst(n)
+                continue
+            }
+            if n < 0 {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    armMasterWriteSource()
+                    return
                 }
             }
+            // Unrecoverable (EIO once the child is gone, ...): drop the
+            // backlog rather than spin on a dead fd. The exit source
+            // handles the actual teardown.
+            masterPendingWrite.removeAll()
+            masterWriteSource?.cancel()
+            masterWriteSource = nil
+            return
         }
+        // Fully flushed — a still-armed source would fire continuously
+        // (the pty is writable again) and spin the queue for nothing.
+        masterWriteSource?.cancel()
+        masterWriteSource = nil
+    }
+
+    private func armMasterWriteSource() {
+        guard masterWriteSource == nil, !terminated else { return }
+        let source = DispatchSource.makeWriteSource(fileDescriptor: masterFD, queue: queue)
+        source.setEventHandler { [weak self] in self?.flushMasterPending() }
+        // No cancel-handler close: readSource owns closing masterFD, so
+        // it's only ever closed once (see init).
+        source.resume()
+        masterWriteSource = source
     }
 
     public func addSink(id: UUID, _ sink: @escaping (Data) -> Void) -> Data {
@@ -502,19 +599,49 @@ public final class PtySession {
         queue.async { self.sinks.removeValue(forKey: id) }
     }
 
-    /// Polled frequently from the main thread (busy/foreground-command
-    /// checks), so this must stay cheap — `onQueue` runs inline instead of
-    /// hopping queues when it's not already needed. The `terminated` guard
-    /// matters: after `finish()`, the cancel handler closes `masterFD`
-    /// asynchronously and the fd number can be recycled by a later
-    /// session's `forkpty()`, so reading it post-teardown could silently
-    /// report a *different* pane's foreground pgid as this dead pane's.
+    /// The pty's foreground process group, or nil once the session is torn
+    /// down.
+    ///
+    /// Polled from the **main thread** on a 1.5s AI-activity timer, a 5s
+    /// session-save heartbeat, `applicationWillTerminate`, the file
+    /// browser, and once per pane on every `listTabs()` (which the remote
+    /// server drives on every tab change and every OSC 7 pwd report). It
+    /// must therefore never touch `queue`: any `queue.sync` from main
+    /// would block the whole app for as long as the session queue is busy.
+    /// Read the cache instead and ask the queue to refresh it for next
+    /// time — a pgid that is at most one poll stale is exactly what every
+    /// caller already tolerates.
     public var foregroundPID: pid_t? {
-        onQueue {
-            guard !terminated else { return nil }
-            let pgid = tcgetpgrp(masterFD)
-            return pgid > 0 ? pgid : nil
+        cacheLock.lock()
+        let terminated = cachedTerminated
+        let cached = cachedForegroundPID
+        let needsRefresh = !terminated && !foregroundRefreshQueued
+        if needsRefresh { foregroundRefreshQueued = true }
+        cacheLock.unlock()
+        if needsRefresh {
+            queue.async { [weak self] in self?.refreshForegroundPID() }
         }
+        // A terminated session reports nil regardless of what was cached.
+        return terminated ? nil : cached
+    }
+
+    /// Refreshes the cached foreground pgid. Must run on `queue`.
+    ///
+    /// The `terminated` guard matters: after `finish()`, the read source's
+    /// cancel handler closes `masterFD` asynchronously and the fd number
+    /// can be recycled by a later session's `forkpty()`, so reading it
+    /// post-teardown could silently report a *different* pane's foreground
+    /// pgid as this dead pane's.
+    private func refreshForegroundPID() {
+        var value: pid_t?
+        if !terminated {
+            let pgid = tcgetpgrp(masterFD)
+            value = pgid > 0 ? pgid : nil
+        }
+        cacheLock.lock()
+        foregroundRefreshQueued = false
+        if !cachedTerminated { cachedForegroundPID = value }
+        cacheLock.unlock()
     }
 
     // MARK: - Winsize policy (remote wins while attached)
@@ -563,6 +690,31 @@ public final class PtySession {
         let grid = remoteGrid ?? localGrid
         var ws = winsize(ws_row: grid.rows, ws_col: grid.cols, ws_xpixel: 0, ws_ypixel: 0)
         _ = ioctl(masterFD, TIOCSWINSZ, &ws)
+    }
+
+    /// Test hook: bytes still queued for the pty master because the
+    /// foreground process hasn't drained its stdin.
+    func pendingMasterBytesForTesting() -> Int {
+        queue.sync { masterPendingWrite.count }
+    }
+
+    /// Test hook: puts the pty into raw (non-canonical) mode, which is
+    /// what every TUI — vim, a pager, an interactive REPL — does.
+    ///
+    /// It has to be a hook because raw mode is the *only* state in which
+    /// this session's key hazard is reachable: with a canonical slave the
+    /// line discipline silently discards input past TTYHOG (~1 KB) and the
+    /// master write never blocks, but with a raw slave the write blocks
+    /// (measured: EAGAIN after 1022 bytes) as soon as the foreground
+    /// process stops reading. That is the case a blocking `masterFD` would
+    /// hang the app on, so it is the case the tests must set up.
+    func setRawModeForTesting() {
+        queue.sync {
+            var attrs = Darwin.termios()
+            guard tcgetattr(masterFD, &attrs) == 0 else { return }
+            cfmakeraw(&attrs)
+            _ = tcsetattr(masterFD, TCSANOW, &attrs)
+        }
     }
 
     /// Test hook: the grid currently programmed into the pty.
