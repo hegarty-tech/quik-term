@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermControl
 
 /// A named tab snapshot: the full split layout with each pane's
 /// directory, foreground command, and zoom. Opening one from the
@@ -23,8 +24,7 @@ public final class SavedTabStore {
     private let url: URL
 
     public static var defaultURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("QuikTerm/saved-tabs.json")
+        QuikPaths.applicationSupport().appendingPathComponent("saved-tabs.json")
     }
 
     public init(url: URL) {

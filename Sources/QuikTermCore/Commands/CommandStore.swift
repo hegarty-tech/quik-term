@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermControl
 
 /// A user-defined command runnable from the command palette
 /// (cmd+shift+p). `command` is sent to the focused pane's shell.
@@ -20,8 +21,7 @@ public final class CommandStore {
     private let url: URL
 
     public static var defaultURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("QuikTerm/commands.json")
+        QuikPaths.applicationSupport().appendingPathComponent("commands.json")
     }
 
     public init(url: URL) {

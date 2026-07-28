@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermControl
 import TOMLKit
 
 public enum Edge: String, CaseIterable, Codable {
@@ -57,10 +58,7 @@ public struct QuikConfig: Equatable {
 
     public static let `default` = QuikConfig()
 
-    public static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/quik-term/config.toml")
-    }
+    public static var defaultURL: URL { QuikPaths.configFile() }
 
     /// Ghostty's config file: the macOS Application Support location
     /// when it already exists, else the XDG path
@@ -74,8 +72,7 @@ public struct QuikConfig: Equatable {
             .appendingPathComponent("com.mitchellh.ghostty/config")
         if fileExists(appSupport.path) { return appSupport }
         let base = environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".config")
+            ?? QuikPaths.home(environment: environment).appendingPathComponent(".config")
         return base.appendingPathComponent("ghostty/config")
     }
 

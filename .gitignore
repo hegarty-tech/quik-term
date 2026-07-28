@@ -10,3 +10,6 @@ Frameworks/
 # regenerated locally with `graphify update .`
 graphify-out/cache/
 graphify-out/graph.json
+
+# Python bytecode from scripts/
+__pycache__/

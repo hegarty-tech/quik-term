@@ -376,11 +376,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         controlFacade = facade
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory,
-                                           in: .userDomainMask)[0]
-            .appendingPathComponent("QuikTerm", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let server = ControlServer(socketPath: dir.appendingPathComponent("control.sock").path) {
+        let socketURL = QuikPaths.controlSocket()
+        try? FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let server = ControlServer(socketPath: socketURL.path) {
             line, reply in
             // Socket thread → main thread: all facade work touches AppKit.
             DispatchQueue.main.async {
@@ -410,8 +409,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSLog("QuikTerm remote: control facade not ready yet, skipping start")
             return
         }
-        let auth = RemoteAuth(tokenURL: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/quik-term/remote-token"))
+        let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
         let staticDir = Bundle.main.resourceURL?.appendingPathComponent("remote")
         let server = RemoteServer(bind: config.remote.bind, port: config.remote.port,
                                   staticDir: staticDir, facade: facade, auth: auth)
@@ -1024,8 +1022,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// this URL into a browser address bar authenticates without the user
     /// having to type or see the raw token.
     @objc func copyRemoteURL() {
-        let auth = RemoteAuth(tokenURL: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/quik-term/remote-token"))
+        let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
         guard let token = try? auth.token() else { return }
         let url = "http://\(Self.hostForURL(config.remote.bind))" +
             ":\(config.remote.port)/#\(token)"

@@ -17,9 +17,9 @@ case .failure(let error): fail(error.message)
 case .success(let inv): invocation = inv
 }
 
-let socketPath = FileManager.default.urls(for: .applicationSupportDirectory,
-                                          in: .userDomainMask)[0]
-    .appendingPathComponent("QuikTerm/control.sock").path
+// Honours QUIKTERM_HOME so the CLI can be aimed at an isolated
+// verification instance instead of the user's real one (see QuikPaths).
+let socketPath = QuikPaths.controlSocket().path
 
 let fd = socket(AF_UNIX, SOCK_STREAM, 0)
 guard fd >= 0 else { fail("socket() failed") }

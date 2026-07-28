@@ -1,9 +1,9 @@
 import AppKit
+import QuikTermControl
 import GhosttyKit
 
 public enum QuikTermMain {
-    static let crashLogURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/QuikTerm/crash.log")
+    static let crashLogURL = QuikPaths.crashLog()
 
     /// Records the last uncaught ObjC exception to disk before the process
     /// aborts. Purely diagnostic — it cannot stop the abort — but it turns

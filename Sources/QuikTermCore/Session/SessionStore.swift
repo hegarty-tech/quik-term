@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermControl
 
 /// Recursive snapshot of a tab's pane tree. `ratio` is the leading
 /// pane's share of the split (0-1).
@@ -161,10 +162,7 @@ public final class SessionStore {
     private let debounceInterval: TimeInterval
     private var pendingWork: DispatchWorkItem?
 
-    public static var defaultURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("QuikTerm/session.json")
-    }
+    public static var defaultURL: URL { QuikPaths.sessionStore() }
 
     public init(url: URL, debounceInterval: TimeInterval = 1.0) {
         self.url = url
