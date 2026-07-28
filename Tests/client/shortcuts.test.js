@@ -38,10 +38,10 @@ function plain(key, over = {}) {
 test("SHORTCUTS is the leader binding table, in the order the design lists", () => {
   assert.deepStrictEqual(SHORTCUTS.map((s) => s.action), [
     "new-tab", "close", "tab", "next-tab", "prev-tab",
-    "next-pane", "split-right", "split-down", "palette", "files", "help",
+    "next-pane", "prev-pane", "split-right", "split-down", "palette", "files", "help",
   ]);
   assert.deepStrictEqual(SHORTCUTS.map((s) => s.display), [
-    "t", "x", "1..9", "]", "[", "o", "d", "D", "p", "f", "?",
+    "t", "x", "1..9", "}", "{", "]", "[", "d", "D", "p", "f", "?",
   ]);
   for (const row of SHORTCUTS) {
     assert.ok(Array.isArray(row.keys) && row.keys.length > 0, `${row.action} needs keys`);
@@ -108,8 +108,8 @@ test("leaderBytes is the control byte the shell would have seen", () => {
 
 test("matchBinding maps a follow key to its action", () => {
   const cases = [
-    ["t", "new-tab"], ["x", "close"], ["]", "next-tab"], ["[", "prev-tab"],
-    ["o", "next-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
+    ["t", "new-tab"], ["x", "close"], ["}", "next-tab"], ["{", "prev-tab"],
+    ["]", "next-pane"], ["[", "prev-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
   ];
   for (const [key, action] of cases) {
     assert.strictEqual(matchBinding(ev({ key })), action, `${key} -> ${action}`);
@@ -117,14 +117,23 @@ test("matchBinding maps a follow key to its action", () => {
 });
 
 test("the tmux-era keys still work as unadvertised aliases", () => {
-  for (const [key, action] of [["c", "new-tab"], ["n", "next-tab"], [",", "palette"]]) {
+  for (const [key, action] of [["c", "new-tab"], ["n", "next-tab"], [",", "palette"], ["o", "next-pane"]]) {
     assert.strictEqual(matchBinding(ev({ key })), action, `alias ${key} -> ${action}`);
   }
   // …but `p` was reclaimed by the palette, so it must no longer step back a tab.
   assert.notStrictEqual(matchBinding(ev({ key: "p" })), "prev-tab");
   // Aliases stay out of help: one key per action is displayed.
   const displays = SHORTCUTS.map((s) => s.display);
-  for (const alias of ["c", "n", ","]) assert.ok(!displays.includes(alias), `${alias} shown`);
+  for (const alias of ["c", "n", ",", "o"]) assert.ok(!displays.includes(alias), `${alias} shown`);
+});
+
+test("brackets move between panes; the shifted pair moves between tabs", () => {
+  // The frequent hop is pane-to-pane, so it gets the unshifted keys — and it
+  // matches the cmd+[ / cmd+] most terminals already use for panes.
+  assert.strictEqual(matchBinding(ev({ key: "[" })), "prev-pane");
+  assert.strictEqual(matchBinding(ev({ key: "]" })), "next-pane");
+  assert.strictEqual(matchBinding(ev({ key: "{" })), "prev-tab");
+  assert.strictEqual(matchBinding(ev({ key: "}" })), "next-tab");
 });
 
 test("split keys are case-significant: d splits right, shift+d splits down", () => {
@@ -194,8 +203,8 @@ test("leader then , opens the palette, consumes the key and disarms", () => {
 
 test("every binding fires through the leader", () => {
   const cases = [
-    ["t", "new-tab"], ["x", "close"], ["]", "next-tab"], ["[", "prev-tab"],
-    ["o", "next-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
+    ["t", "new-tab"], ["x", "close"], ["}", "next-tab"], ["{", "prev-tab"],
+    ["]", "next-pane"], ["[", "prev-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
     ["d", "split-right"], ["D", "split-down"],
     ["1", "tab-1"], ["9", "tab-9"],
   ];

@@ -184,7 +184,12 @@ function cycleTab(direction) {
 }
 
 /** leader o: steps focus to the next visible pane in the active tab. */
-function cycleFocusedPane() {
+/**
+ * Moves focus to the next pane of the active tab in visual order.
+ *
+ * @param {number} [step] - 1 for the next pane, -1 for the previous one.
+ */
+function cycleFocusedPane(step = 1) {
   const tab = activeTab();
   if (!tab || tab.panes.length < 2) return;
   const width = layoutEl.clientWidth || window.innerWidth || 0;
@@ -193,7 +198,9 @@ function cycleFocusedPane() {
   const ids = boxes.map((b) => b.paneId);
   if (ids.length < 2) return;
   const index = ids.indexOf(focusedPaneFor(tab));
-  const next = ids[(index < 0 ? 0 : index + 1) % ids.length];
+  const from = index < 0 ? 0 : index;
+  // + ids.length keeps the modulo positive when stepping backwards.
+  const next = ids[(from + step + ids.length) % ids.length];
   manager.focus(next);
   focusOverride = next;
   render();
@@ -699,7 +706,11 @@ window.addEventListener("keydown", (event) => {
     "close": closeFocused,
     "next-tab": () => cycleTab(1),
     "prev-tab": () => cycleTab(-1),
-    "next-pane": cycleFocusedPane,
+    // Unshifted brackets move between panes, shifted between tabs — panes
+    // are the more frequent hop, and it matches the cmd+[ / cmd+] most
+    // terminals use for exactly this.
+    "next-pane": () => cycleFocusedPane(1),
+    "prev-pane": () => cycleFocusedPane(-1),
     // The desktop's cmd+d / cmd+shift+d, which the browser reserves for
     // bookmarking. The new pane isn't rendered from here: the server splits
     // and broadcasts `sessions`, and the layout re-renders from that, so the

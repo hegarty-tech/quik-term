@@ -192,17 +192,18 @@ you get that one back by pressing it twice.
 | New tab | leader then `t` | `cmd+t` |
 | Close pane/tab | leader then `x` | `cmd+w` |
 | Select tab 1..9 | leader then `1`..`9` | `cmd+1..9` |
-| Next tab | leader then `]` | `ctrl+tab` |
-| Previous tab | leader then `[` | `ctrl+shift+tab` |
-| Next pane | leader then `o` | — |
+| Next tab | leader then `}` | `ctrl+tab` |
+| Previous tab | leader then `{` | `ctrl+shift+tab` |
+| Next pane | leader then `]` | — |
+| Previous pane | leader then `[` | — |
 | Split right | leader then `d` | `cmd+d` |
 | Split down | leader then `shift+d` | `cmd+shift+d` |
 | Command palette | leader then `p` | `cmd+shift+p` |
 | File browser | leader then `f` | `cmd+shift+f` |
 | Help overlay | leader then `?` | `cmd+h` |
 
-The keys mirror the desktop's own mnemonics. `c` (new tab), `n` (next tab)
-and `,` (palette) still work as unadvertised aliases from an earlier
+The keys mirror the desktop's own mnemonics. `c` (new tab), `n` (next tab),
+`o` (next pane) and `,` (palette) still work as unadvertised aliases from an earlier
 tmux-flavoured scheme; `p` now means palette, not previous tab.
 
 The leader is the only keystroke the client ever intercepts on its own.
