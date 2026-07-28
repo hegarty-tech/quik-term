@@ -2,7 +2,16 @@
 // (see RemoteMessages.swift); binary frames = raw terminal bytes.
 "use strict";
 
-const token = location.hash.slice(1);
+// The token is only ever in the URL fragment, so it never reaches the wire
+// — but left in `location` it also lands in the address bar, in history, in
+// iOS Safari's iCloud-synced open tabs, and in any bookmark, indefinitely.
+// Move it to sessionStorage (which survives a same-tab reload, so the page
+// still authenticates after the scrub) and drop it from the URL.
+const PROTOCOL_VERSION = 1;
+const token = location.hash.slice(1) || sessionStorage.getItem("qt-token") || "";
+sessionStorage.setItem("qt-token", token);
+history.replaceState(null, "", location.pathname);
+
 const term = new Terminal({
   fontFamily: "Menlo, monospace", fontSize: 13,
   scrollback: 5000, allowProposedApi: true,
@@ -18,6 +27,11 @@ let currentTarget = null;   // pane id we are attached to
 let desiredTarget = null;   // survives reconnects
 let tabs = [];
 let retryDelay = 500;
+// Set by attach(), cleared by the "attached" reply. Binary frames that
+// arrive in between belong to the PREVIOUS session — they were already in
+// flight when we asked to switch — and writing them into the terminal we
+// just reset() leaves garbage on top of the new pane's prompt.
+let awaitingAttach = false;
 
 function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
@@ -32,6 +46,7 @@ term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
 
 function attach(target) {
   desiredTarget = target;
+  awaitingAttach = true;
   fit.fit();
   term.reset();
   send({ type: "attach", target, cols: term.cols, rows: term.rows });
@@ -79,12 +94,23 @@ function connect() {
   };
   ws.onmessage = (event) => {
     if (event.data instanceof ArrayBuffer) {
+      if (awaitingAttach) return; // stale output from the pane we just left
       term.write(new Uint8Array(event.data));
       return;
     }
     const msg = JSON.parse(event.data);
-    if (msg.type === "authed") {
-      if (desiredTarget !== undefined) attach(desiredTarget ?? null);
+    if (msg.type === "hello") {
+      if (msg.version !== PROTOCOL_VERSION) {
+        authFailed = true; // reuse the no-retry path: reconnecting won't help
+        const status = document.getElementById("status");
+        status.textContent =
+          `unsupported server protocol v${msg.version} (client speaks v${PROTOCOL_VERSION}) — reload this page`;
+        status.style.display = "block";
+        ws.close();
+        return;
+      }
+    } else if (msg.type === "authed") {
+      attach(desiredTarget);
     } else if (msg.type === "sessions") {
       tabs = msg.tabs || [];
       // If our pane vanished (tab closed), fall back to the focused pane.
@@ -92,6 +118,7 @@ function connect() {
       if (currentTarget && !ids.includes(currentTarget)) attach(null);
       renderTabs();
     } else if (msg.type === "attached") {
+      awaitingAttach = false;
       currentTarget = msg.target === "focused"
         ? (tabs.flatMap(t => t.panes).find(p => p.focused)?.id ?? msg.target)
         : msg.target;
@@ -107,11 +134,15 @@ function connect() {
         ws.close();
         return;
       }
+      // An attach that failed gets no "attached" reply, so clear the gate
+      // here too — otherwise output stays suppressed until the next attach.
+      awaitingAttach = false;
       term.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
     }
   };
   ws.onclose = () => {
     currentTarget = null;
+    awaitingAttach = false;
     const status = document.getElementById("status");
     if (authFailed) return; // no retry loop on bad token
     status.textContent = "reconnecting…";

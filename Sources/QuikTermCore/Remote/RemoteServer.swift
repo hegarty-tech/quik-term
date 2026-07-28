@@ -54,7 +54,19 @@ final class RemoteServer {
     }
 
     func start() throws {
-        let parameters = NWParameters.tcp
+        // Keepalive, not just the WebSocket ping below: when the phone
+        // locks or walks out of Wi-Fi mid-session the TCP connection goes
+        // half-open — no FIN, no error, nothing Network.framework reports —
+        // and both layers are needed to notice. Keepalive catches the case
+        // where the socket is idle in both directions; the ping catches the
+        // case where the server is still successfully writing output into a
+        // black hole.
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.enableKeepalive = true
+        tcpOptions.keepaliveIdle = 30
+        tcpOptions.keepaliveInterval = 10
+        tcpOptions.keepaliveCount = 3
+        let parameters = NWParameters(tls: nil, tcp: tcpOptions)
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw RemoteServerError.badBindAddress
         }
@@ -132,7 +144,9 @@ final class RemoteServer {
         }
         let handler = ConnectionHandler(
             connection: connection, staticDir: staticDir, broker: broker,
-            queue: queue, authDeadline: authDeadlineOverride ?? 10)
+            queue: queue, authDeadline: authDeadlineOverride ?? 10,
+            pingInterval: pingIntervalOverride ?? 30,
+            maxOutstandingBytes: maxOutstandingBytesOverride ?? (8 << 20))
         // Capture the id, not `handler`, in `onFinish`. `onFinish` is
         // stored ON `handler`, so capturing `handler` itself here would
         // create handler -> onFinish -> handler, a cycle `handlers`
@@ -163,6 +177,16 @@ final class RemoteServer {
     /// 10s), so tests don't have to wait 10 real seconds to observe an
     /// unauthenticated connection getting cancelled.
     var authDeadlineOverride: TimeInterval?
+
+    /// Test-only override for the WebSocket liveness ping interval (default
+    /// 30s; a connection silent for three intervals is dropped). Tests set
+    /// it small rather than waiting 90 real seconds.
+    var pingIntervalOverride: TimeInterval?
+
+    /// Test-only override for the per-connection outstanding-send cap
+    /// (default 8 MB), so a backpressure test doesn't have to actually
+    /// generate 8 MB of pty output.
+    var maxOutstandingBytesOverride: Int?
 }
 
 /// One TCP connection: buffers HTTP until the header ends, then either
@@ -195,6 +219,21 @@ private final class ConnectionHandler {
     /// tests can shorten it instead of waiting 10 real seconds.
     private let authDeadline: TimeInterval
 
+    /// How often an upgraded connection is probed with a WebSocket ping,
+    /// and — at three times this — how long it may stay silent before being
+    /// dropped. See `scheduleLivenessCheck`.
+    private let pingInterval: TimeInterval
+
+    /// Cap on bytes handed to `NWConnection.send` but not yet reported
+    /// processed. See `enqueue`.
+    private let maxOutstandingBytes: Int
+    private var outstandingBytes = 0
+    private var lagging = false
+
+    /// Last time ANY bytes arrived from the peer — data frames, a pong, or
+    /// even a stray HTTP byte. Read/written on `queue` only.
+    private var lastInbound = Date()
+
     /// Real TCP peer host, never a client-supplied header: a spoofable
     /// Host/X-Forwarded-For would let an attacker trigger another device's
     /// auth cooldown or borrow its known-good status.
@@ -204,12 +243,16 @@ private final class ConnectionHandler {
     }
 
     init(connection: NWConnection, staticDir: URL?, broker: RemoteBroker,
-         queue: DispatchQueue, authDeadline: TimeInterval = 10) {
+         queue: DispatchQueue, authDeadline: TimeInterval = 10,
+         pingInterval: TimeInterval = 30,
+         maxOutstandingBytes: Int = 8 << 20) {
         self.connection = connection
         self.staticDir = staticDir
         self.broker = broker
         self.queue = queue
         self.authDeadline = authDeadline
+        self.pingInterval = pingInterval
+        self.maxOutstandingBytes = maxOutstandingBytes
     }
 
     func start() {
@@ -230,6 +273,7 @@ private final class ConnectionHandler {
         // the legitimate user (Important, found in review), not just a
         // memory cost.
         scheduleAuthDeadline()
+        scheduleLivenessCheck()
     }
 
     func cancel() { connection.cancel() }
@@ -268,6 +312,7 @@ private final class ConnectionHandler {
     }
 
     private func consume(_ data: Data) {
+        lastInbound = Date()
         if upgraded {
             // A decoder that already failed on an earlier batch must not be
             // fed again (it stopped parsing, and `send(thenClose:)` below
@@ -398,6 +443,42 @@ private final class ConnectionHandler {
         }
     }
 
+    /// Drops a connection that has gone silent, and keeps a live one
+    /// proving it by answering pings.
+    ///
+    /// A locked iPhone or one that leaves Wi-Fi mid-session takes its TCP
+    /// connection half-open: the server sees no FIN and no error, so without
+    /// this it stays attached forever — and, because an attached remote
+    /// connection owns the pane's grid, the user sitting at the Mac finds
+    /// that pane wedged at the phone's size with no way to recover short of
+    /// quitting the app. `scheduleAuthDeadline` doesn't cover this; it only
+    /// guards the pre-auth window. Dropping the connection detaches it
+    /// through the broker's normal `closed()` path, which restores the local
+    /// grid.
+    ///
+    /// Any inbound bytes count as liveness, not just pongs — a client that
+    /// is typing is self-evidently alive, and clients aren't required to
+    /// answer pings promptly under load. Runs on `queue`.
+    private func scheduleLivenessCheck() {
+        queue.asyncAfter(deadline: .now() + pingInterval) { [weak self] in
+            guard let self, !self.finished else { return }
+            // Three intervals of total silence (~90s at the default) rather
+            // than one: a single missed ping is normal on a mobile link.
+            if Date().timeIntervalSince(self.lastInbound) > self.pingInterval * 3 {
+                NSLog("quikterm remote: dropping unresponsive connection from %@", self.host)
+                self.finish()
+                self.connection.cancel()
+                return
+            }
+            // Pre-upgrade connections have no framing to ping with; the auth
+            // deadline covers them.
+            if self.upgraded && !self.lagging {
+                self.send(WebSocketCodec.encodeFrame(.ping, Data()))
+            }
+            self.scheduleLivenessCheck()
+        }
+    }
+
     /// GET, the WebSocket upgrade headers, protocol version 13, and — for
     /// browser-originated requests only — a same-origin check.
     private func isValidUpgrade(_ request: HTTPRequest) -> Bool {
@@ -468,12 +549,50 @@ private final class ConnectionHandler {
 
     /// Broker callbacks arrive on the main thread; socket work stays on
     /// the server queue.
+    ///
+    /// This is also where output backpressure lives. Nothing upstream throttles
+    /// a pty: `yes` in an attached pane produces bytes as fast as the kernel
+    /// will schedule it, and handing every one of them straight to
+    /// `NWConnection.send` lets Network.framework's own buffers grow without
+    /// bound behind a slow phone — unbounded memory growth driven by a link
+    /// the app doesn't control. Per the design, a reader that falls too far
+    /// behind is dropped with an error and re-attaches via ring replay
+    /// (the web client reconnects automatically), so past `maxOutstandingBytes`
+    /// still unacknowledged this connection is told `lagging` and closed.
     private func enqueue(_ data: Data) {
-        queue.async { [weak self] in self?.send(data) }
+        queue.async { [weak self] in
+            guard let self, !self.finished, !self.lagging else { return }
+            guard self.outstandingBytes + data.count <= self.maxOutstandingBytes else {
+                self.lagging = true
+                let message = RemoteServerMessage
+                    .error(code: "lagging",
+                           message: "output backlog exceeded; reattach to resync")
+                    .encoded()
+                // Same teardown shape as the failed-decoder path: write the
+                // error, then a close frame whose completion cancels the
+                // socket, and let the state handler drive `finish()`.
+                // Calling `finish()` here instead would drop this handler
+                // from the server's dictionary — and with it the only strong
+                // reference — before those sends completed. Neither send is
+                // accounted: the connection is already over its cap and
+                // these are the last bytes it gets.
+                self.send(WebSocketCodec.encodeFrame(.text, Data(message.utf8)))
+                self.send(WebSocketCodec.encodeFrame(.close, Data()), thenClose: true)
+                return
+            }
+            self.outstandingBytes += data.count
+            self.send(data, accounted: data.count)
+        }
     }
 
-    private func send(_ data: Data, thenClose: Bool = false) {
+    /// `accounted` is the byte count to release from `outstandingBytes` once
+    /// the send completes; 0 for anything `enqueue` didn't charge (HTTP
+    /// responses, pings, close frames).
+    private func send(_ data: Data, thenClose: Bool = false, accounted: Int = 0) {
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            // Already on `queue`: NWConnection delivers completions on the
+            // queue it was started with.
+            if let self, accounted > 0 { self.outstandingBytes -= accounted }
             if error != nil {
                 // Socket failure detected inside a send: just cancel the
                 // connection and let the state handler drive finish() —

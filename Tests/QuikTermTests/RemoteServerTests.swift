@@ -46,9 +46,17 @@ private final class ServerFakeFacade: AppFacade {
 private final class RawSocketClient {
     private let fd: Int32
 
-    init?(port: UInt16) {
+    /// `receiveBufferBytes` shrinks SO_RCVBUF *before* connecting, which
+    /// caps the TCP window this client advertises. The backpressure test
+    /// needs the server's send path to actually stall at a predictable few
+    /// hundred KB rather than at whatever the loopback auto-tuner grows to.
+    init?(port: UInt16, receiveBufferBytes: Int32? = nil) {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else { return nil }
+        if var size = receiveBufferBytes {
+            setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &size,
+                       socklen_t(MemoryLayout<Int32>.size))
+        }
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
@@ -157,6 +165,51 @@ private func maskedClientFrame(opcode: UInt8, payload: Data) -> Data {
     return out
 }
 
+/// A real WebSocket client that keeps every text frame it receives. Used by
+/// the multi-client tests, where the point is to exercise the broker's
+/// genuine asynchronous `DispatchQueue.main` hop — `RemoteBrokerTests`
+/// injects `main: { $0() }` and so never does.
+private final class WSTestClient {
+    let task: URLSessionWebSocketTask
+    private let lock = NSLock()
+    private var texts: [String] = []
+
+    init(port: UInt16) {
+        task = URLSession.shared.webSocketTask(
+            with: URL(string: "ws://127.0.0.1:\(port)/ws")!)
+        task.resume()
+        listen()
+    }
+
+    private func listen() {
+        task.receive { [weak self] result in
+            guard let self, case .success(let message) = result else { return }
+            if case .string(let text) = message {
+                self.lock.lock(); self.texts.append(text); self.lock.unlock()
+            }
+            self.listen()
+        }
+    }
+
+    func send(_ text: String) { task.send(.string(text)) { _ in } }
+
+    func sawText(containing needle: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return texts.contains { $0.contains(needle) }
+    }
+
+    /// Number of frames seen so far containing `needle` — lets a test wait
+    /// for the *next* ack rather than one it already observed.
+    func count(containing needle: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return texts.filter { $0.contains(needle) }.count
+    }
+
+    func close() { task.cancel(with: .goingAway, reason: nil) }
+}
+
 private func upgradeRequest(host: String = "127.0.0.1", key: String = "dGhlIHNhbXBsZSBub25jZQ==",
                             origin: String? = nil) -> Data {
     var lines = [
@@ -263,6 +316,169 @@ final class RemoteServerTests: XCTestCase {
         XCTAssertTrue(texts.contains { $0.contains(#""type":"authed""#) })
         XCTAssertTrue(texts.contains { $0.contains(#""type":"attached""#) })
         task.cancel(with: .goingAway, reason: nil)
+    }
+
+    /// Polls `condition` while keeping the main run loop (and with it
+    /// `DispatchQueue.main`, which is where the broker does all its real
+    /// work) running. A bare sleep/poll loop on the test thread would starve
+    /// the very hop these tests are trying to observe.
+    @discardableResult
+    private func waitUntil(_ what: String, timeout: TimeInterval = 10,
+                           file: StaticString = #filePath, line: UInt = #line,
+                           _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        let met = condition()
+        XCTAssertTrue(met, "timed out waiting for \(what)", file: file, line: line)
+        return met
+    }
+
+    // MARK: - Two real clients over the genuine async main hop
+
+    /// Covers the writer-ownership rule end to end, through two real
+    /// WebSocket clients and the broker's real `DispatchQueue.main` hop.
+    ///
+    /// A attaches, B attaches (B is the writer), then **A** resizes — which
+    /// applies A's grid to the pty and, per the design's "most recent
+    /// attach/resize sets the grid" rule, makes A the writer. When A then
+    /// detaches, the pty must be handed back to B's grid. Before the fix
+    /// `.resize` never touched the attach order, so A's detach re-applied
+    /// nothing and B was left rendering into a pty sized for a client that
+    /// had already left.
+    func testResizeThenDetachHandsGridBackToRemainingClient() throws {
+        let port = server.boundPort!
+        let clientA = WSTestClient(port: port)
+        let clientB = WSTestClient(port: port)
+        defer { clientA.close(); clientB.close() }
+
+        clientA.send(#"{"type":"auth","token":"\#(token)"}"#)
+        waitUntil("client A authed") { clientA.sawText(containing: #""type":"authed""#) }
+        clientA.send(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        waitUntil("client A attached") { clientA.sawText(containing: #""type":"attached""#) }
+        waitUntil("pty at A's grid") { self.session.gridForTesting().cols == 90 }
+
+        clientB.send(#"{"type":"auth","token":"\#(token)"}"#)
+        waitUntil("client B authed") { clientB.sawText(containing: #""type":"authed""#) }
+        clientB.send(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        waitUntil("client B attached") { clientB.sawText(containing: #""type":"attached""#) }
+        waitUntil("pty at B's grid") { self.session.gridForTesting().cols == 100 }
+
+        // A resizes: the pty follows A, so A is now the writer.
+        clientA.send(#"{"type":"resize","cols":70,"rows":20}"#)
+        waitUntil("pty at A's resized grid") { self.session.gridForTesting().cols == 70 }
+
+        clientA.close()
+        waitUntil("grid handed back to the remaining client") {
+            self.session.gridForTesting().cols == 100
+        }
+        XCTAssertEqual(session.gridForTesting().rows, 40)
+    }
+
+    // MARK: - Output backpressure
+
+    /// A client that stops reading while output flows must be told
+    /// `lagging` and closed, not allowed to grow Network.framework's send
+    /// buffers without bound. Recovery is the web client's normal
+    /// auto-reconnect + re-attach (which replays the ring), so dropping it
+    /// is cheap.
+    ///
+    /// The client's SO_RCVBUF is deliberately tiny so the server's send path
+    /// stalls after a predictable ~100 KB rather than after however much the
+    /// loopback auto-tuner is willing to buffer, and the cap is overridden
+    /// down from 8 MB for the same reason. Output is driven with
+    /// `tabsChanged()` broadcasts rather than pty traffic to keep the test
+    /// about the send path only.
+    func testSlowClientIsDroppedWithLaggingError() throws {
+        server.maxOutstandingBytesOverride = 64 * 1024
+        guard let client = RawSocketClient(port: server.boundPort!,
+                                           receiveBufferBytes: 2048) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+
+        var blob = upgradeRequest()
+        blob.append(maskedClientFrame(
+            opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
+        blob.append(maskedClientFrame(
+            opcode: 1,
+            payload: Data(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#.utf8)))
+
+        var received = Data()
+        let done = expectation(description: "backpressure")
+        let boundServer = server!
+        DispatchQueue.global().async {
+            client.writeAll(blob)
+            _ = client.readUntil(timeout: 5) {
+                String(decoding: $0, as: UTF8.self).contains(#""type":"attached""#)
+            }
+            // From here the client reads nothing: the socket's receive
+            // buffer fills, the server's sends stop completing, and
+            // outstanding bytes climb past the cap. The sleep matters —
+            // `tabsChanged()` only *queues* work onto main, so reading again
+            // straight away would drain the socket as fast as the server
+            // filled it and no backlog would ever build.
+            for _ in 0..<20_000 { boundServer.tabsChanged() }
+            Thread.sleep(forTimeInterval: 5)
+            received = client.readUntil(timeout: 20) {
+                String(decoding: $0, as: UTF8.self).contains(#""code":"lagging""#)
+            }
+            done.fulfill()
+        }
+        // `wait(for:)` keeps the main run loop pumping, which is what
+        // actually delivers `tabsChanged()`'s broadcasts.
+        wait(for: [done], timeout: 60)
+
+        XCTAssertTrue(String(decoding: received, as: UTF8.self).contains(#""code":"lagging""#),
+                      "a client that stopped reading was never dropped for lagging")
+        XCTAssertTrue(client.waitForClose(timeout: 5),
+                      "a lagging client was told so but never disconnected")
+    }
+
+    // MARK: - Liveness
+
+    /// A phone that locks or leaves Wi-Fi takes its TCP connection half-open
+    /// — no FIN, no error. Without a liveness probe the server keeps it
+    /// attached forever, and because an attached connection owns the pane's
+    /// grid, the user at the Mac finds that pane wedged at the phone's size.
+    /// Simulated here by a client that attaches and then goes completely
+    /// silent (never answering the server's pings): the server must drop it
+    /// and the local grid must come back.
+    func testUnresponsiveClientIsDroppedAndLocalGridRestored() throws {
+        server.pingIntervalOverride = 0.25 // dropped after 3 intervals of silence
+        session.setLocalGrid(cols: 200, rows: 50)
+
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+
+        var blob = upgradeRequest()
+        blob.append(maskedClientFrame(
+            opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
+        blob.append(maskedClientFrame(
+            opcode: 1,
+            payload: Data(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#.utf8)))
+
+        let attached = expectation(description: "attached")
+        DispatchQueue.global().async {
+            client.writeAll(blob)
+            _ = client.readUntil(timeout: 5) {
+                String(decoding: $0, as: UTF8.self).contains(#""type":"attached""#)
+            }
+            attached.fulfill()
+        }
+        wait(for: [attached], timeout: 15)
+        waitUntil("pty at the remote grid") { self.session.gridForTesting().cols == 90 }
+
+        // The client now sends nothing at all — pings go unanswered.
+        waitUntil("local grid restored after the dead client is reaped", timeout: 15) {
+            self.session.gridForTesting().cols == 200
+        }
+        XCTAssertEqual(session.gridForTesting().rows, 50)
     }
 
     // MARK: - (a) Retain-cycle / leak regression

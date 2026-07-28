@@ -24,6 +24,21 @@ final class RemoteMessagesTests: XCTestCase {
         XCTAssertNil(RemoteClientMessage.decode(#"{"type":"launch-missiles"}"#))
     }
 
+    /// Grid dimensions come from an authenticated but remote peer and end up
+    /// in `TIOCSWINSZ`; 0x0 and 65535x65535 are both nonsense to ask a
+    /// terminal for.
+    func testGridDimensionsClampedAtDecode() {
+        XCTAssertEqual(
+            RemoteClientMessage.decode(#"{"type":"attach","target":"%1","cols":0,"rows":0}"#),
+            .attach(target: "%1", cols: 1, rows: 1))
+        XCTAssertEqual(
+            RemoteClientMessage.decode(#"{"type":"resize","cols":65535,"rows":65535}"#),
+            .resize(cols: 1000, rows: 1000))
+        // In-range values pass through untouched.
+        XCTAssertEqual(RemoteClientMessage.decode(#"{"type":"resize","cols":1000,"rows":1}"#),
+                       .resize(cols: 1000, rows: 1))
+    }
+
     func testEncodeServerMessages() {
         XCTAssertEqual(RemoteServerMessage.hello(version: 1).encoded(),
                        #"{"type":"hello","version":1}"#)

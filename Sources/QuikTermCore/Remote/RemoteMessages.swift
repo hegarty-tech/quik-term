@@ -22,6 +22,14 @@ enum RemoteClientMessage: Equatable {
         var cwd: String?
     }
 
+    /// Grid dimensions arrive from an authenticated but still remote peer
+    /// and go straight to `PtySession.setRemoteGrid` -> `TIOCSWINSZ`. A 0x0
+    /// grid makes every curses app's layout arithmetic divide into nothing,
+    /// and 65535x65535 asks the terminal for a four-gigacell screen.
+    /// Clamped here, at the single decode boundary, so no message path can
+    /// skip it.
+    static func clampGrid(_ value: UInt16) -> UInt16 { min(max(value, 1), 1000) }
+
     static func decode(_ text: String) -> RemoteClientMessage? {
         guard let raw = try? JSONDecoder()
             .decode(Raw.self, from: Data(text.utf8)) else { return nil }
@@ -32,11 +40,12 @@ enum RemoteClientMessage: Equatable {
         case "list": return .list
         case "attach":
             guard let cols = raw.cols, let rows = raw.rows else { return nil }
-            return .attach(target: raw.target, cols: cols, rows: rows)
+            return .attach(target: raw.target,
+                           cols: clampGrid(cols), rows: clampGrid(rows))
         case "detach": return .detach
         case "resize":
             guard let cols = raw.cols, let rows = raw.rows else { return nil }
-            return .resize(cols: cols, rows: rows)
+            return .resize(cols: clampGrid(cols), rows: clampGrid(rows))
         case "create-tab": return .createTab(cwd: raw.cwd)
         case "close-tab":
             guard let target = raw.target else { return nil }

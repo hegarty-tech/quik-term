@@ -5,16 +5,15 @@ import Security
 /// Transport security is the tailnet's job (spec); this keeps a random
 /// LAN process or mistyped URL from driving someone's shells.
 ///
-/// **Rate Limiting Tradeoff:** Per-host cooldown (3 failures → 300s rejection) protects
-/// against brute-force on each host. A process-wide global limiter (15 failures in 300s)
-/// backstops distributed attacks across many forged hosts. However, an unauthenticated
-/// attacker can fill the global window and deny service to legitimate users.
-///
-/// To preserve availability for established clients, the global limiter is BYPASSED
-/// for hosts that have successfully authenticated within the last 7 days (knownGood set).
-/// A known-good host that later fails 3 times still incurs its own per-host cooldown.
-/// This ensures an attacker's failures never lock out a device that authenticated successfully
-/// in the past week, while an attacker with no prior success still faces both limits.
+/// The global limiter (15 failures in 300s) exists to backstop a
+/// distributed attack across forged hosts, which the per-host cooldown
+/// alone can't see — but on its own it hands that same attacker a denial of
+/// service against the real user. Hence `knownGood`: a host that
+/// authenticated successfully in the last 7 days skips the global window
+/// entirely, so an attacker's failures can never lock out the phone that
+/// was working yesterday. Known-good hosts still get their own per-host
+/// cooldown, so a stolen-then-guessing client isn't exempt from anything
+/// that matters.
 final class RemoteAuth {
     static let maxFailures = 3
     static let cooldown: TimeInterval = 300
@@ -28,12 +27,36 @@ final class RemoteAuth {
     private var knownGood: [String: Date] = [:]
     private let lock = NSLock()
 
+    /// The token, read (or generated) exactly once. Held in memory so
+    /// `verify` — which runs per authentication attempt, under `lock`, from
+    /// the network — never touches the filesystem: a peer spraying guesses
+    /// otherwise drove a file read plus a `setAttributes` call each time,
+    /// and an *unauthenticated first* request would create the token file as
+    /// a side effect. Loading eagerly in `init` moves that creation back to
+    /// where it belongs, app startup. Guarded by its own lock rather than
+    /// `lock`, which `verify` already holds when it asks for the token.
+    private let tokenLock = NSLock()
+    private var cachedToken: String?
+
     init(tokenURL: URL, now: @escaping () -> Date = Date.init) {
         self.tokenURL = tokenURL
         self.now = now
+        cachedToken = try? loadOrCreateToken()
     }
 
     func token() throws -> String {
+        tokenLock.lock()
+        defer { tokenLock.unlock() }
+        if let cachedToken { return cachedToken }
+        // Only reachable if `init`'s eager load failed (unreadable
+        // directory, no entropy); retry so a transient failure at launch
+        // isn't permanent.
+        let loaded = try loadOrCreateToken()
+        cachedToken = loaded
+        return loaded
+    }
+
+    private func loadOrCreateToken() throws -> String {
         if let existing = try? String(contentsOf: tokenURL, encoding: .utf8) {
             let trimmed = existing.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -79,34 +102,28 @@ final class RemoteAuth {
         defer { lock.unlock() }
         let time = now()
 
-        // Prune expired knownGood entries (older than 7 days)
         knownGood = knownGood.filter { _, last in
             time.timeIntervalSince(last) < Self.knownGoodWindow
         }
-
-        // Prune expired global failures
         globalFailures = globalFailures.filter { f in
             time.timeIntervalSince(f.time) < Self.cooldown
         }
 
-        // Check global rate limit, but exempt known-good hosts
         let isKnownGood = knownGood[host] != nil
         if !isKnownGood && globalFailures.count >= Self.globalFailureLimit {
             return false
         }
 
-        // Prune expired per-host entries (older than cooldown)
         failures = failures.filter { _, f in
             time.timeIntervalSince(f.last) < Self.cooldown
         }
 
-        // Check cooldown for this host (applies to all, known-good or not)
+        // The per-host cooldown applies to known-good hosts too.
         if let f = failures[host], f.count >= Self.maxFailures {
             if time.timeIntervalSince(f.last) < Self.cooldown { return false }
             failures[host] = nil
         }
 
-        // Fetch token and compare with constant-time function
         let actualToken = try? token()
         let ok = constantTimeEquals(actualToken ?? "", candidate) && !candidate.isEmpty
 
@@ -114,7 +131,8 @@ final class RemoteAuth {
             failures[host] = nil
             knownGood[host] = time
 
-            // Cap knownGood at 64 entries; evict oldest if needed
+            // Both tables are keyed by attacker-supplied-ish host strings,
+            // so both are capped, evicting oldest-first.
             if knownGood.count > 64 {
                 let oldest = knownGood.min { $0.value < $1.value }
                 if let (hostKey, _) = oldest {
@@ -126,7 +144,6 @@ final class RemoteAuth {
             failures[host] = (count, time)
             globalFailures.append((time, host))
 
-            // Cap per-host at 256 entries; evict oldest if needed
             if failures.count > 256 {
                 let oldest = failures.min { $0.value.last < $1.value.last }
                 if let (hostKey, _) = oldest {

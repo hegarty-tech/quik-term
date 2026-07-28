@@ -173,6 +173,138 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertNotEqual(session.gridForTesting().cols, 90)
     }
 
+    /// The design's rule is "the most recent attach/resize sets the grid".
+    /// Before the fix, `.resize` applied its grid to the pty but left the
+    /// attach order alone, so the resizer never became the recorded writer:
+    /// A attaches, B attaches (B recorded writer), A resizes (pty now at A's
+    /// grid), A detaches — A isn't the writer, nothing is re-applied, and B
+    /// is left rendering into a pty sized for A.
+    func testResizeTakesWriterOwnershipSoDetachRestoresTheRemainingClient() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+
+        var texts2: [String] = []
+        let conn2 = broker.open(host: "test2",
+                                sendText: { texts2.append($0) },
+                                sendBinary: { _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 100)
+
+        // conn (the earlier attacher) resizes: the pty follows it, so conn
+        // is now the writer.
+        conn.handleText(#"{"type":"resize","cols":70,"rows":20}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 70)
+
+        // conn detaches. conn2 is the only client left, so the pty must be
+        // handed back to conn2's grid — not stranded at conn's 70x20.
+        conn.closed()
+        XCTAssertEqual(session.gridForTesting().cols, 100)
+        XCTAssertEqual(session.gridForTesting().rows, 40)
+
+        conn2.closed()
+        XCTAssertNotEqual(session.gridForTesting().cols, 100)
+    }
+
+    /// A resize from a connection that is not attached must not make it the
+    /// writer for someone else's session.
+    func testResizeFromUnattachedConnectionIsIgnored() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+
+        var texts2: [String] = []
+        let conn2 = broker.open(host: "test2",
+                                sendText: { texts2.append($0) },
+                                sendBinary: { _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn2.handleText(#"{"type":"resize","cols":10,"rows":10}"#) // never attached
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+
+        conn.closed()
+        XCTAssertNotEqual(session.gridForTesting().cols, 10)
+    }
+
+    /// Out-of-range grids from an authenticated but remote peer are clamped
+    /// before they ever reach `TIOCSWINSZ`.
+    func testGridDimensionsAreClamped() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":0,"rows":0}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 1)
+        XCTAssertEqual(session.gridForTesting().rows, 1)
+
+        conn.handleText(#"{"type":"resize","cols":65535,"rows":65535}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 1000)
+        XCTAssertEqual(session.gridForTesting().rows, 1000)
+    }
+
+    // MARK: - ReplayGate ordering
+
+    /// The gate exists so live sink output produced between `addSink`
+    /// returning its ring snapshot and the connection actually sending that
+    /// snapshot can't reach the client first. Asserted directly: the window
+    /// is a few instructions wide and can't be driven reliably through a
+    /// real session.
+    func testReplayGateBuffersUntilReplaySentThenFlushesInOrder() {
+        let gate = RemoteBroker.ReplayGate()
+        var sent = Data()
+        let record: (Data) -> Void = { sent.append($0) }
+
+        // The caller writes the ring snapshot itself, then opens the gate.
+        record(Data("RING".utf8))
+        gate.handle(Data("A".utf8), send: record)
+        gate.handle(Data("B".utf8), send: record)
+        XCTAssertEqual(String(decoding: sent, as: UTF8.self), "RING",
+                       "live output escaped ahead of the replay blob")
+
+        gate.markReplaySent(send: record)
+        XCTAssertEqual(String(decoding: sent, as: UTF8.self), "RINGAB")
+
+        // Past the gate, output goes straight through.
+        gate.handle(Data("C".utf8), send: record)
+        XCTAssertEqual(String(decoding: sent, as: UTF8.self), "RINGABC")
+    }
+
+    /// Same guarantee with a real concurrent producer: sink callbacks arrive
+    /// on the session's private queue while `markReplaySent` runs on main,
+    /// so the byte stream the client sees must still be exactly
+    /// `ring ++ live`, in order, every time.
+    func testReplayGateOrdersRingThenLiveUnderConcurrentOutput() {
+        let liveByteCount = 256
+        for iteration in 0..<50 {
+            let gate = RemoteBroker.ReplayGate()
+            let lock = NSLock()
+            var sent = Data()
+            let record: (Data) -> Void = { data in
+                lock.lock(); sent.append(data); lock.unlock()
+            }
+
+            let open = DispatchSemaphore(value: 0)
+            let produced = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                open.wait()
+                for i in 0..<liveByteCount {
+                    gate.handle(Data([UInt8(i % 251)]), send: record)
+                }
+                produced.signal()
+            }
+
+            record(Data("RING".utf8))
+            open.signal()
+            // Races the producer, which is the whole point.
+            gate.markReplaySent(send: record)
+            produced.wait()
+
+            lock.lock()
+            let bytes = [UInt8](sent)
+            lock.unlock()
+            XCTAssertEqual(Array(bytes.prefix(4)), Array("RING".utf8),
+                           "iteration \(iteration): live output preceded the replay blob")
+            XCTAssertEqual(Array(bytes.dropFirst(4)),
+                           (0..<liveByteCount).map { UInt8($0 % 251) },
+                           "iteration \(iteration): live output was reordered")
+        }
+    }
+
     /// Session exit while multiple connections are attached must notify
     /// every attached connection, not just whichever one's `onExit` closure
     /// happened to be assigned last.

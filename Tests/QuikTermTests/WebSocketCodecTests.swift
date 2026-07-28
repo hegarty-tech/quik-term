@@ -107,6 +107,42 @@ final class WebSocketCodecTests: XCTestCase {
         XCTAssertTrue(decoder.failed)
     }
 
+    func testNonFinalControlFrameMarksFailed() {
+        // FIN=0, opcode=9 (ping). RFC 6455 §5.5 forbids fragmenting control
+        // frames; the decoder used to treat this as a fragment start.
+        var ping = WebSocketCodec.encodeFrame(.ping, Data("x".utf8))
+        ping[0] &= 0x7F
+        let decoder = WebSocketFrameDecoder()
+        XCTAssertEqual(decoder.feed(mask(ping)), [])
+        XCTAssertTrue(decoder.failed)
+    }
+
+    func testNonFinalControlFrameCannotClobberAnInProgressFragment() {
+        // A data fragment is open; a non-final ping used to overwrite
+        // `fragmentOpcode`/`fragmentPayload`, so the continuation that
+        // followed would emit a *ping* frame carrying spliced data — the
+        // real message silently discarded. It must be a protocol error.
+        var first = WebSocketCodec.encodeFrame(.text, Data("he".utf8))
+        first[0] &= 0x7F
+        var ping = WebSocketCodec.encodeFrame(.ping, Data())
+        ping[0] &= 0x7F
+        var last = WebSocketCodec.encodeFrame(.text, Data("llo".utf8))
+        last[0] = 0x80 // FIN + continuation
+
+        let decoder = WebSocketFrameDecoder()
+        let frames = decoder.feed(mask(first) + mask(ping) + mask(last))
+        XCTAssertTrue(decoder.failed)
+        XCTAssertFalse(frames.contains { $0.opcode == .ping },
+                       "a fragmented control frame was accepted")
+    }
+
+    func testFinalControlFrameStillDecodes() {
+        let decoder = WebSocketFrameDecoder()
+        XCTAssertEqual(decoder.feed(mask(WebSocketCodec.encodeFrame(.ping, Data("p".utf8)))),
+                       [.init(opcode: .ping, payload: Data("p".utf8))])
+        XCTAssertFalse(decoder.failed)
+    }
+
     func testFreshDecoderStillDecodesNormalFrameAfterHardening() {
         let payload = Data("still works".utf8)
         let masked = mask(WebSocketCodec.encodeFrame(.text, payload))

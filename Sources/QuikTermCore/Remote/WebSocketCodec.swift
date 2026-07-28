@@ -83,6 +83,16 @@ final class WebSocketFrameDecoder {
                     fragmentPayload = Data()
                 }
             default:
+                // RFC 6455 §5.5: control frames (opcode >= 8) MUST NOT be
+                // fragmented. Without this the non-final branch below would
+                // treat one as a fragment start, silently discarding an
+                // in-progress data fragment's opcode and payload — so a peer
+                // could splice a half-sent message by interleaving a
+                // non-final ping.
+                guard fin || rawOpcode < 8 else {
+                    failed = true
+                    continue
+                }
                 guard let opcode = WSOpcode(rawValue: rawOpcode) else { continue }
                 if fin {
                     frames.append(Frame(opcode: opcode, payload: payload))

@@ -64,7 +64,7 @@ final class RemoteBroker {
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {
         let tabs = facade.listTabs()
-        for connection in connections.values where connection.authed {
+        for connection in connections.values where connection.isAuthenticated {
             connection.send(.sessions(tabs))
         }
     }
@@ -114,6 +114,23 @@ final class RemoteBroker {
                                 cols: UInt16, rows: UInt16) {
         guard let attachment = attachments[ObjectIdentifier(session)] else { return }
         attachment.grids[ObjectIdentifier(connection)] = (cols, rows)
+    }
+
+    /// Moves `connection` to the end of `session`'s attach order, making it
+    /// the current writer (see `SessionAttachment.order`).
+    ///
+    /// A `.resize` applies its grid to the pty immediately, so it *is* the
+    /// most recent writer whatever `order` says — and `order` must agree,
+    /// or the pty ends up stranded at a grid nobody owns: A attaches, B
+    /// attaches (B recorded writer), A resizes (pty now at A's grid), A
+    /// detaches — A isn't the recorded writer, so `detachTracking` re-applies
+    /// nothing, and B is left mis-sized until it happens to resize again.
+    fileprivate func makeWriter(_ connection: Connection, session: PtySession) {
+        guard let attachment = attachments[ObjectIdentifier(session)] else { return }
+        let connectionID = ObjectIdentifier(connection)
+        guard attachment.connections[connectionID] != nil else { return }
+        attachment.order.removeAll { $0 == connectionID }
+        attachment.order.append(connectionID)
     }
 
     /// Removes `connection` from `session`'s attachment tracking.
@@ -166,20 +183,32 @@ final class RemoteBroker {
     /// the connection sending the snapshot on main) can reach the client
     /// before the replay blob and garble the initial screen (Important
     /// finding #4).
-    fileprivate final class ReplayGate {
+    /// Internal rather than fileprivate purely so the ordering guarantee
+    /// below can be tested directly — the window it closes is too narrow to
+    /// drive reliably through a real session.
+    final class ReplayGate {
         private let lock = NSLock()
         private var pending = Data()
         private var replaySent = false
 
         /// Called from the session's private queue (the sink callback).
+        ///
+        /// `send` is invoked while holding `lock`. That's deliberate: with
+        /// the flush in `markReplaySent` done outside the lock, a sink
+        /// callback that observed `replaySent == true` in the instant
+        /// between the flag being set and the buffered bytes being handed
+        /// off could push live output ahead of them — reintroducing exactly
+        /// the interleaving this gate exists to prevent, just one step
+        /// later. Holding the lock across both makes the send order total.
+        /// Safe because `send` only enqueues onto the server queue; it never
+        /// blocks and never re-enters the gate.
         func handle(_ data: Data, send: (Data) -> Void) {
             lock.lock()
+            defer { lock.unlock() }
             if replaySent {
-                lock.unlock()
                 send(data)
             } else {
                 pending.append(data)
-                lock.unlock()
             }
         }
 
@@ -189,24 +218,57 @@ final class RemoteBroker {
         /// directly.
         func markReplaySent(send: (Data) -> Void) {
             lock.lock()
+            defer { lock.unlock() }
             replaySent = true
             let buffered = pending
             pending = Data()
-            lock.unlock()
             if !buffered.isEmpty { send(buffered) }
         }
     }
 
     final class Connection {
-        private unowned let broker: RemoteBroker
+        /// `weak`, not `unowned`: a connection routinely outlives its
+        /// broker. `RemoteServer.ConnectionHandler.finish()` queues
+        /// `closed()` onto main, and `AppDelegate.startRemoteServerIfEnabled`
+        /// can synchronously drop the `RemoteServer` — the broker's only
+        /// strong referent — before that closure runs, so an `unowned`
+        /// dereference here was a hard crash on any config reload or
+        /// `[remote]` toggle shortly after a connection failed. Having
+        /// `finish()` capture the broker strongly would have patched only
+        /// that one call site, and would keep the broker (and through it the
+        /// facade) alive past the teardown that was meant to release it;
+        /// `weak` makes "broker already gone" an ordinary local no-op on
+        /// every path, including the send callbacks and any future hop.
+        private weak var broker: RemoteBroker?
         private let host: String
         private let sendText: (String) -> Void
         private let sendBinary: (Data) -> Void
-        private(set) var authed = false
-        /// Same value as `authed`, exposed under a name meant for external
-        /// callers (RemoteServer's pre-auth deadline) rather than this
-        /// file's internal protocol-handling code.
-        var isAuthenticated: Bool { authed }
+
+        /// Written on the server queue (`handleText`, which
+        /// `ConnectionHandler.consume` calls directly there) and read from
+        /// the main thread (`broadcastSessions`, `handleBinary`'s main hop)
+        /// AND from the server queue (`RemoteServer.scheduleAuthDeadline`).
+        /// The broker's main-thread confinement doesn't cover this one flag,
+        /// so it carries its own lock: unsynchronized, a just-authed
+        /// connection could be missed by a broadcast or drop its first input
+        /// frame, and TSan flags it. Moving the write onto `broker.main`
+        /// instead would be wrong — the auth deadline reads it on the server
+        /// queue and would cancel a connection that had in fact authed.
+        private let authLock = NSLock()
+        private var authedStorage = false
+
+        var isAuthenticated: Bool {
+            authLock.lock()
+            defer { authLock.unlock() }
+            return authedStorage
+        }
+
+        private func markAuthenticated() {
+            authLock.lock()
+            authedStorage = true
+            authLock.unlock()
+        }
+
         private var attached: PtySession?
         private var replayGate: ReplayGate?
         private let sinkID = UUID()
@@ -225,24 +287,25 @@ final class RemoteBroker {
         }
 
         func handleText(_ text: String) {
+            guard let broker else { return }
             guard let message = RemoteClientMessage.decode(text) else {
                 send(.error(code: "bad_request", message: "unrecognized message"))
                 return
             }
             if case .auth(let token) = message {
                 if broker.auth.verify(token, from: host) {
-                    authed = true
+                    markAuthenticated()
                     send(.authed)
                     broker.main { [weak self] in
-                        guard let self else { return }
-                        self.send(.sessions(self.broker.facade.listTabs()))
+                        guard let self, let broker = self.broker else { return }
+                        self.send(.sessions(broker.facade.listTabs()))
                     }
                 } else {
                     send(.error(code: "auth", message: "invalid token"))
                 }
                 return
             }
-            guard authed else {
+            guard isAuthenticated else {
                 send(.error(code: "unauthorized", message: "auth first"))
                 return
             }
@@ -251,6 +314,7 @@ final class RemoteBroker {
 
         /// Main thread: facade calls touch AppKit state.
         private func handleAuthed(_ message: RemoteClientMessage) {
+            guard let broker else { return }
             let facade = broker.facade
             switch message {
             case .auth:
@@ -286,6 +350,10 @@ final class RemoteBroker {
                 if let session = attached {
                     session.setRemoteGrid(cols: cols, rows: rows)
                     broker.updateGrid(self, session: session, cols: cols, rows: rows)
+                    // A resize applies to the pty right now, so per the
+                    // design's "most recent attach/resize sets the grid"
+                    // rule it also takes writer ownership — see makeWriter.
+                    broker.makeWriter(self, session: session)
                 }
             case .createTab(let cwd):
                 _ = facade.newTab(cwd: cwd, title: nil)
@@ -312,6 +380,7 @@ final class RemoteBroker {
         /// main queue, so the attach's deferred work is guaranteed to run
         /// first (found during Task 14: RemoteServer review).
         func handleBinary(_ data: Data) {
+            guard let broker else { return }
             broker.main { [weak self] in
                 guard let self else { return }
                 // Defense in depth: `attached` should already imply
@@ -322,7 +391,7 @@ final class RemoteBroker {
                 // Re-checked at hop-execution time, not call time, since
                 // the socket could have been detached/closed by the time
                 // this runs.
-                guard self.authed else { return }
+                guard self.isAuthenticated else { return }
                 self.attached?.write(data)
             }
         }
@@ -334,7 +403,12 @@ final class RemoteBroker {
             // detachTracking() itself hands grid ownership to any
             // remaining attacher (see SessionAttachment.order); it only
             // tells us to revert to the local grid once no one is left.
-            let shouldRestoreLocalGrid = broker.detachTracking(self, from: session)
+            // A nil broker means the server was torn down (config reload)
+            // while this connection was still closing: its per-session
+            // bookkeeping went with it and no other connection can still be
+            // driving this pane, so restore the local grid rather than
+            // leaving the pty stranded at a remote size.
+            let shouldRestoreLocalGrid = broker?.detachTracking(self, from: session) ?? true
             if shouldRestoreLocalGrid {
                 session.clearRemoteGrid()
             }
@@ -362,10 +436,19 @@ final class RemoteBroker {
         /// `main` first guarantees `detach()` never runs on a `PtySession`'s
         /// queue.
         func closed() {
-            broker.main { [weak self] in
+            // Still hops (and still detaches) when the broker is already
+            // gone: `detach()` has local-grid restoration to do either way,
+            // and it must not run on a PtySession's own queue.
+            let hop: (@escaping () -> Void) -> Void
+            if let broker {
+                hop = broker.main
+            } else {
+                hop = { DispatchQueue.main.async(execute: $0) }
+            }
+            hop { [weak self] in
                 guard let self else { return }
                 self.detach()
-                self.broker.forget(self)
+                self.broker?.forget(self)
             }
         }
     }
