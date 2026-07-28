@@ -15,7 +15,7 @@ ifeq ($(strip $(CODESIGN_ID)),)
 CODESIGN_ID := -
 endif
 
-.PHONY: ghostty build app run test clean icon
+.PHONY: ghostty build app run test check-client clean icon
 
 # Regenerates Resources/AppIcon.icns from the drawing code (run after
 # changing Sources/QuikTermCore/App/AppIcon.swift).
@@ -35,6 +35,18 @@ build:
 
 test:
 	swift test
+
+# Syntax-checks and unit-tests the browser client.
+#
+# The loop is load-bearing: `node --check` parses only its FIRST file
+# argument and ignores the rest, so `node --check Resources/remote/*.js`
+# reports on addon-fit.js alone and exits 0 however broken the other twelve
+# files are. Resources/remote/package.json is the other half — without its
+# `"type": "module"` Node resolves these as CommonJS, "detects" the ESM
+# syntax, and exits 0 on files it never parsed as modules.
+check-client:
+	@set -e; for f in Resources/remote/*.js; do node --check "$$f" && echo "ok  $$f"; done
+	node --test 'Tests/client/*.test.js'
 
 app: build
 	rm -rf $(APP)

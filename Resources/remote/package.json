@@ -1,0 +1,6 @@
+{
+  "name": "quikterm-remote",
+  "private": true,
+  "type": "module",
+  "description": "Not an npm project. This file exists only so Node's module loader resolves the sibling *.js files as native ES modules, which is what makes `node --check Resources/remote/*.js` actually parse them as ESM instead of silently succeeding. Browsers ignore it; it is inert if copied into the app bundle."
+}
