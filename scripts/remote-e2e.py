@@ -108,6 +108,37 @@ CONFIG_PATH = HOME / ".config/quik-term/config.toml"
 TOKEN_PATH = HOME / ".config/quik-term/remote-token"
 APP_PROCESS_PATTERN = r"MacOS/QuikTerm$"
 
+# `sun_path` is 104 bytes on Darwin, so a bindable path is at most 103.
+# Mirrors QuikPaths.maxSocketPathLength / UnixSocketAddress.maxPathLength.
+MAX_SOCKET_PATH = 103
+CONTROL_SOCKET_SUFFIX = "/Library/Application Support/QuikTerm/control.sock"
+
+
+def home_rejection(home: Path) -> "str | None":
+    """Why `home` is unusable as a QUIKTERM_HOME, or None if it is fine.
+
+    Mirrors `QuikPaths.resolveHome`. Worth duplicating here because the
+    consequence of getting it wrong is otherwise invisible at the point it
+    matters: the control socket path overflows `sun_path`, `bind()` fails,
+    `AppDelegate.startControlServer` swallows it into an `NSLog`, and the
+    run carries on with a `quikterm` CLI that silently cannot reach the
+    instance — which this script now depends on for its split and `read`
+    checks. `QUIKTERM_HOME=$(mktemp -d)` is roughly 57 bytes against a
+    53-byte budget, so this is the obvious way to trip it.
+    """
+    if not os.environ.get("QUIKTERM_HOME", "").strip():
+        return None  # the real home: not ours to validate
+    if not str(home).startswith("/"):
+        return f"QUIKTERM_HOME={home} is not an absolute path"
+    socket_path = f"{home}{CONTROL_SOCKET_SUFFIX}"
+    if len(socket_path.encode()) > MAX_SOCKET_PATH:
+        budget = MAX_SOCKET_PATH - len(CONTROL_SOCKET_SUFFIX.encode())
+        return (f"QUIKTERM_HOME is too long: the control socket path would be "
+                f"{len(socket_path.encode())} bytes (limit {MAX_SOCKET_PATH}) "
+                f"— {socket_path}. Budget for QUIKTERM_HOME itself is "
+                f"{budget} bytes; try something short like /tmp/qt-e2e.")
+    return None
+
 PASS: list = []
 FAIL: list = []
 
@@ -1084,6 +1115,14 @@ def run_once(port: int, app_binary: Path) -> int:
     if not app_binary.exists():
         print(f"REFUSING TO RUN: app binary not found at {app_binary}. "
               f"Run `make app` first, or pass --app-binary.")
+        return 2
+
+    problem = home_rejection(HOME)
+    if problem:
+        print(f"REFUSING TO RUN: {problem}")
+        print("The app validates this too and refuses to start, but catching "
+              "it here means the failure is reported before anything has been "
+              "backed up or overwritten.")
         return 2
 
     timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")

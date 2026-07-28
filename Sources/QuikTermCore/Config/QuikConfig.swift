@@ -63,6 +63,14 @@ public struct QuikConfig: Equatable {
     /// Ghostty's config file: the macOS Application Support location
     /// when it already exists, else the XDG path
     /// (`$XDG_CONFIG_HOME`/ghostty/config, default ~/.config/…).
+    ///
+    /// Deliberately NOT routed through `QuikPaths`: this is another
+    /// application's file and we only ever read it, so it must resolve to
+    /// the real user's Ghostty config regardless of `QUIKTERM_HOME`. Both
+    /// branches use the real home so the two cannot disagree — the App
+    /// Support branch always did, and the XDG fallback used to follow the
+    /// override, which meant an isolated instance could pick a different
+    /// Ghostty config depending only on which branch it took.
     public static func ghosttyConfigURL(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
@@ -72,7 +80,8 @@ public struct QuikConfig: Equatable {
             .appendingPathComponent("com.mitchellh.ghostty/config")
         if fileExists(appSupport.path) { return appSupport }
         let base = environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? QuikPaths.home(environment: environment).appendingPathComponent(".config")
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".config")
         return base.appendingPathComponent("ghostty/config")
     }
 

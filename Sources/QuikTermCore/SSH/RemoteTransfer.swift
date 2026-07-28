@@ -1,4 +1,5 @@
 import Foundation
+import QuikTermControl
 
 /// Copies pasted/dropped files to an ssh session's remote host so the
 /// remote program can read them (a pty can only carry text, never file
@@ -13,16 +14,18 @@ enum RemoteTransfer {
 
     /// QuikTerm-private home for control sockets and the askpass helper.
     /// 0700 because control sockets grant connection access.
-    static var supportDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory,
-                                 in: .userDomainMask)[0]
-            .appendingPathComponent("QuikTerm/ssh", isDirectory: true)
-    }
+    ///
+    /// Routed through `QuikPaths` rather than resolving Application Support
+    /// itself: an instance rooted elsewhere by `QUIKTERM_HOME` would
+    /// otherwise rewrite the real user's `askpass.sh` and share their ssh
+    /// ControlMaster namespace, inheriting live authenticated connections it
+    /// has no business touching.
+    static var supportDir: URL { QuikPaths.sshSupport() }
 
     static func ensureControlDir() throws -> String {
         try FileManager.default.createDirectory(
             at: supportDir, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
+            attributes: [.posixPermissions: QuikPaths.directoryPermissions])
         return supportDir.path
     }
 

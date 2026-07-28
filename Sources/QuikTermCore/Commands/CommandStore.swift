@@ -20,9 +20,7 @@ public struct PaletteCommand: Codable, Equatable, Identifiable {
 public final class CommandStore {
     private let url: URL
 
-    public static var defaultURL: URL {
-        QuikPaths.applicationSupport().appendingPathComponent("commands.json")
-    }
+    public static var defaultURL: URL { QuikPaths.commandStore() }
 
     public init(url: URL) {
         self.url = url

@@ -377,8 +377,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router
         let socketURL = QuikPaths.controlSocket()
-        try? FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
+        // 0700: under the real home ~/Library shields this, but a scratch
+        // instance rooted somewhere like /tmp lands in a shared namespace
+        // where the default 0755 would expose session.json and commands.json
+        // — the user's working directories and command lines — to every
+        // account on the machine.
+        try? FileManager.default.createDirectory(
+            at: socketURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: QuikPaths.directoryPermissions])
         let server = ControlServer(socketPath: socketURL.path) {
             line, reply in
             // Socket thread → main thread: all facade work touches AppKit.

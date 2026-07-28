@@ -361,10 +361,14 @@ MIT-licensed [toml++](https://github.com/marzer/tomlplusplus)); see
   colours, edit commands/saved tabs, or transfer files. Existing splits
   render and `ctrl+shift+W` closes a pane; everything else is read-and-run.
 - Every path QuikTerm owns is rooted at `$QUIKTERM_HOME` when that is set
-  (config, session store, remote token, control socket). It exists so a
-  test or verification instance can run beside your real one without
-  touching it. Redirecting only `$HOME` does **not** work — the app
+  (config, session store, remote token, control socket, ssh support dir).
+  It exists so a test or verification instance can run beside your real one
+  without touching it. Redirecting only `$HOME` does **not** work — the app
   resolves its home through the directory service — and is worse than
   doing nothing, because such an instance reads your real session, re-runs
   your saved commands, and rebinds the control socket your `quikterm` CLI
-  talks to.
+  talks to. Keep the value short and absolute: the control socket path must
+  fit in `sun_path`, which leaves about **53 bytes** for `$QUIKTERM_HOME`
+  itself (`/tmp/qt-e2e` is fine; a bare `mktemp -d` is not). An unusable
+  value is refused at startup with the budget in the message rather than
+  degrading into an app whose CLI silently cannot connect.

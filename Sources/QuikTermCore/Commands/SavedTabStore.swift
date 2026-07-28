@@ -23,9 +23,7 @@ public struct SavedTab: Codable, Equatable, Identifiable {
 public final class SavedTabStore {
     private let url: URL
 
-    public static var defaultURL: URL {
-        QuikPaths.applicationSupport().appendingPathComponent("saved-tabs.json")
-    }
+    public static var defaultURL: URL { QuikPaths.savedTabStore() }
 
     public init(url: URL) {
         self.url = url
