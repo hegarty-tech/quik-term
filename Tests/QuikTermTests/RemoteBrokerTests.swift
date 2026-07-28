@@ -2,18 +2,30 @@ import XCTest
 import QuikTermControl
 @testable import QuikTermCore
 
-/// AppFacade stub: one real PtySession behind target "%1".
+/// AppFacade stub: three real PtySessions behind "%1", "%2" and "%3".
+/// Multi-stream routing is only observable against distinct sessions —
+/// several streams onto one session would echo the same bytes on every id.
 private final class RemoteFakeFacade: AppFacade {
     let session: PtySession
+    let session2: PtySession
+    let session3: PtySession
     var closedTargets: [String] = []
     var createdTabs = 0
-    init(session: PtySession) { self.session = session }
+    init(session: PtySession, session2: PtySession, session3: PtySession) {
+        self.session = session
+        self.session2 = session2
+        self.session3 = session3
+    }
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
         [TabInfo(id: "@1", position: 1, title: "t", active: true,
                  panes: [PaneInfo(id: "%1", name: nil, pwd: nil, busy: false,
-                                  focused: true, width: 100, height: 100)])]
+                                  focused: true, width: 100, height: 100),
+                         PaneInfo(id: "%2", name: nil, pwd: nil, busy: false,
+                                  focused: false, width: 100, height: 100),
+                         PaneInfo(id: "%3", name: nil, pwd: nil, busy: false,
+                                  focused: false, width: 100, height: 100)])]
     }
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) {
         createdTabs += 1
@@ -36,9 +48,12 @@ private final class RemoteFakeFacade: AppFacade {
     }
     func after(_ seconds: Double, _ work: @escaping () -> Void) { work() }
     func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
-        (target == nil || target == "%1")
-            ? .success(session)
-            : .failure(.init(code: .notFound, message: "no pane"))
+        switch target {
+        case nil, "%1": return .success(session)
+        case "%2": return .success(session2)
+        case "%3": return .success(session3)
+        default: return .failure(.init(code: .notFound, message: "no pane"))
+        }
     }
 }
 
@@ -46,26 +61,56 @@ final class RemoteBrokerTests: XCTestCase {
     private var tokenURL: URL!
     private var auth: RemoteAuth!
     private var session: PtySession!
+    private var session2: PtySession!
+    private var session3: PtySession!
     private var broker: RemoteBroker!
-    private var texts: [String] = []
-    private var binaries: [Data] = []
+    private var closeRequests = 0
     private var conn: RemoteBroker.Connection!
+
+    /// Sent frames are recorded under a lock and read as snapshots: sink
+    /// callbacks fire on each `PtySession`'s own private queue, so with
+    /// several sessions attached at once these arrays are genuinely written
+    /// from several threads while the test thread reads them.
+    private let logLock = NSLock()
+    private var textLog: [String] = []
+    /// Binary output as the wire carries it: (stream id, terminal bytes).
+    private var binaryLog: [(stream: UInt8, data: Data)] = []
+
+    private var texts: [String] {
+        logLock.lock()
+        defer { logLock.unlock() }
+        return textLog
+    }
 
     override func setUpWithError() throws {
         tokenURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qt-token-\(UUID().uuidString)")
         auth = RemoteAuth(tokenURL: tokenURL)
         session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
-        broker = RemoteBroker(facade: RemoteFakeFacade(session: session),
+        session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        session3 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        broker = RemoteBroker(facade: RemoteFakeFacade(session: session,
+                                                       session2: session2,
+                                                       session3: session3),
                               auth: auth, main: { $0() })
-        texts = []; binaries = []
-        conn = broker.open(host: "test",
-                           sendText: { self.texts.append($0) },
-                           sendBinary: { self.binaries.append($0) })
+        textLog = []; binaryLog = []; closeRequests = 0
+        conn = broker.open(
+            host: "test",
+            sendText: { [logLock] text in
+                logLock.lock(); self.textLog.append(text); logLock.unlock()
+            },
+            sendBinary: { [logLock] stream, data in
+                logLock.lock()
+                self.binaryLog.append((stream: stream, data: data))
+                logLock.unlock()
+            },
+            close: { self.closeRequests += 1 })
     }
 
     override func tearDown() {
         session.terminate()
+        session2.terminate()
+        session3.terminate()
         try? FileManager.default.removeItem(at: tokenURL)
     }
 
@@ -73,8 +118,35 @@ final class RemoteBrokerTests: XCTestCase {
         conn.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
     }
 
+    /// Bytes seen on `stream`, concatenated in arrival order.
+    private func output(on stream: UInt8) -> String {
+        logLock.lock()
+        let frames = binaryLog
+        logLock.unlock()
+        var out = Data()
+        for frame in frames where frame.stream == stream { out.append(frame.data) }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Pumps the run loop until `condition` holds or the deadline passes.
+    /// Pty output arrives on the session's private queue, so a bare loop
+    /// would spin without ever letting it land.
+    @discardableResult
+    private func waitUntil(_ what: String, timeout: TimeInterval = 5,
+                           file: StaticString = #filePath, line: UInt = #line,
+                           _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            usleep(20_000)
+            RunLoop.current.run(until: Date())
+        }
+        let met = condition()
+        XCTAssertTrue(met, "timed out waiting for \(what)", file: file, line: line)
+        return met
+    }
+
     func testHelloThenAuthGate() throws {
-        XCTAssertEqual(texts.first, #"{"type":"hello","version":1}"#)
+        XCTAssertEqual(texts.first, #"{"type":"hello","version":2}"#)
         conn.handleText(#"{"type":"list"}"#)
         XCTAssertTrue(texts.last!.contains(#""code":"unauthorized""#))
         try authGood()
@@ -90,23 +162,17 @@ final class RemoteBrokerTests: XCTestCase {
 
     func testAttachReplayInputOutput() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         XCTAssertTrue(texts.last!.contains(#""type":"attached""#))
         XCTAssertEqual(session.gridForTesting().cols, 90)
-        conn.handleBinary(Data("marco\n".utf8))
-        let deadline = Date().addingTimeInterval(5)
-        while !binaries.contains(where: {
-            String(decoding: $0, as: UTF8.self).contains("marco")
-        }), Date() < deadline { usleep(50_000); RunLoop.current.run(until: Date()) }
-        XCTAssertTrue(binaries.contains {
-            String(decoding: $0, as: UTF8.self).contains("marco")
-        })
+        conn.handleBinary(streamId: 0, Data("marco\n".utf8))
+        waitUntil("echo on stream 0") { self.output(on: 0).contains("marco") }
     }
 
     func testDetachRestoresLocalGrid() throws {
         session.setLocalGrid(cols: 200, rows: 50)
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         XCTAssertEqual(session.gridForTesting().cols, 90)
         conn.closed()
         XCTAssertEqual(session.gridForTesting().cols, 200)
@@ -120,19 +186,204 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
     }
 
+    // MARK: - Multi-stream attach
+
+    /// Up to 16 panes ride one connection, each addressed by its own stream
+    /// id. Input must reach the pane it names and output must come back on
+    /// that pane's id only — otherwise a split showing a build log beside a
+    /// shell would interleave the two on screen.
+    func testThreeStreamsEachCarryOnlyTheirOwnSessionsOutput() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+        conn.handleText(#"{"type":"attach","target":"%3","streamId":2,"cols":70,"rows":20}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+        XCTAssertEqual(session2.gridForTesting().cols, 80)
+        XCTAssertEqual(session3.gridForTesting().cols, 70)
+
+        conn.handleBinary(streamId: 0, Data("one-marco\n".utf8))
+        conn.handleBinary(streamId: 1, Data("two-marco\n".utf8))
+        conn.handleBinary(streamId: 2, Data("three-marco\n".utf8))
+
+        waitUntil("all three echoes") {
+            self.output(on: 0).contains("one-marco")
+                && self.output(on: 1).contains("two-marco")
+                && self.output(on: 2).contains("three-marco")
+        }
+        XCTAssertFalse(output(on: 0).contains("two-marco"))
+        XCTAssertFalse(output(on: 0).contains("three-marco"))
+        XCTAssertFalse(output(on: 1).contains("one-marco"))
+        XCTAssertFalse(output(on: 2).contains("one-marco"))
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
+    }
+
+    /// Re-using a live stream id is a protocol violation, not an implicit
+    /// re-attach: the client must `detach` first. Silently swapping the
+    /// session underneath a live id would leave the browser rendering one
+    /// pane's replay into another pane's terminal.
+    func testDuplicateStreamIdIsAProtocolErrorAndCloses() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":0,"cols":133,"rows":37}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
+        XCTAssertEqual(closeRequests, 1)
+        // The second pane was never attached — 133x37 is deliberately
+        // nothing like a pty's default grid.
+        XCTAssertNotEqual(session2.gridForTesting().cols, 133)
+        // ...and the stream the client already had is untouched.
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+    }
+
+    /// Stream ids are `0...15`. 16 is out of range at the decode boundary,
+    /// and the broker turns that into a protocol error + close rather than
+    /// leaving a client to guess why its pane never appeared.
+    func testOutOfRangeStreamIdIsAProtocolErrorAndCloses() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":16,"cols":90,"rows":30}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
+        XCTAssertEqual(closeRequests, 1)
+    }
+
+    /// All 16 stream ids are usable at once, and — since the id range and
+    /// the live-stream cap are both 16 — a 17th attach can only ever be a
+    /// duplicate or an out-of-range id, both covered by the tests either
+    /// side of this one. (The broker still guards the count directly; that
+    /// guard is unreachable through the wire protocol by construction.)
+    func testAllSixteenStreamIdsCanBeLiveAtOnce() throws {
+        try authGood()
+        for streamId in 0..<RemoteBroker.maxStreams {
+            conn.handleText(
+                #"{"type":"attach","target":"%1","streamId":\#(streamId),"cols":80,"rows":24}"#)
+        }
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) },
+                       "16 streams must all be accepted")
+        XCTAssertEqual(closeRequests, 0)
+        XCTAssertEqual(texts.filter { $0.contains(#""type":"attached""#) }.count,
+                       RemoteBroker.maxStreams)
+    }
+
+    /// `detach` is per stream: the others keep streaming.
+    func testDetachOfOneStreamLeavesTheOthersLive() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+
+        conn.handleText(#"{"type":"detach","streamId":0}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 200,
+                       "the detached stream's pane should be back on its local grid")
+        XCTAssertEqual(session2.gridForTesting().cols, 80,
+                       "the surviving stream's pane must keep the remote grid")
+
+        conn.handleBinary(streamId: 1, Data("still-here\n".utf8))
+        waitUntil("stream 1 still echoes") { self.output(on: 1).contains("still-here") }
+        XCTAssertEqual(closeRequests, 0)
+    }
+
+    /// Input for a stream that was never attached (or has been detached)
+    /// names no pane, so there is nothing safe to do with it.
+    func testInputOnAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleBinary(streamId: 5, Data("nowhere\n".utf8))
+        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
+        XCTAssertEqual(closeRequests, 1)
+    }
+
+    func testDetachOfAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+        try authGood()
+        conn.handleText(#"{"type":"detach","streamId":3}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
+        XCTAssertEqual(closeRequests, 1)
+    }
+
+    func testResizeOfAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+        try authGood()
+        conn.handleText(#"{"type":"resize","streamId":3,"cols":10,"rows":10}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
+        XCTAssertEqual(closeRequests, 1)
+    }
+
+    /// A socket dropping (phone locks, tab closes) must hand every pane it
+    /// held back to the local app — not just whichever stream happened to be
+    /// attached last.
+    func testClosedRestoresEveryStreamsLocalGrid() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        session2.setLocalGrid(cols: 201, rows: 51)
+        session3.setLocalGrid(cols: 202, rows: 52)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+        conn.handleText(#"{"type":"attach","target":"%3","streamId":2,"cols":70,"rows":20}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+        XCTAssertEqual(session2.gridForTesting().cols, 80)
+        XCTAssertEqual(session3.gridForTesting().cols, 70)
+
+        conn.closed()
+        XCTAssertEqual(session.gridForTesting().cols, 200)
+        XCTAssertEqual(session2.gridForTesting().cols, 201)
+        XCTAssertEqual(session3.gridForTesting().cols, 202)
+    }
+
+    /// A shell exiting closes exactly one pane, so exactly one stream is
+    /// told — the others are still live and must not be torn down in the
+    /// browser.
+    func testSessionExitNotifiesOnlyTheStreamsBoundToIt() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+
+        session2.terminate()
+        waitUntil("exited for stream 1") {
+            self.texts.contains { $0.contains(#""streamId":1"#) && $0.contains(#""type":"exited""#) }
+        }
+        XCTAssertFalse(texts.contains {
+            $0.contains(#""streamId":0"#) && $0.contains(#""type":"exited""#)
+        }, "a live pane's stream was told its shell exited")
+
+        // The surviving stream keeps working.
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
+    }
+
+    /// The same pane may be shown twice in one browser (e.g. two views of a
+    /// build log) as long as each view uses its own stream id.
+    func testSameSessionOnTwoStreamsOfOneConnection() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":1,"cols":80,"rows":24}"#)
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
+        // Most recent attach wins the grid, as with two connections.
+        XCTAssertEqual(session.gridForTesting().cols, 80)
+
+        // Detaching one view must NOT hand the pane back to the local app —
+        // the other view is still attached to it.
+        conn.handleText(#"{"type":"detach","streamId":1}"#)
+        XCTAssertNotEqual(session.gridForTesting().cols, 200,
+                          "the pane reverted to its local grid while a stream was still attached")
+        conn.handleBinary(streamId: 0, Data("two-views\n".utf8))
+        waitUntil("the surviving view still streams") {
+            self.output(on: 0).contains("two-views")
+        }
+
+        conn.handleText(#"{"type":"detach","streamId":0}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 200)
+    }
+
     /// Two clients attached to the same pane must not fight over the grid:
     /// only the most recent attacher's detach should revert it.
     func testLastWriterWinsOnDetach() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         XCTAssertEqual(session.gridForTesting().cols, 90)
 
         var texts2: [String] = []
         let conn2 = broker.open(host: "test2",
                                 sendText: { texts2.append($0) },
-                                sendBinary: { _ in })
+                                sendBinary: { _, _ in })
         conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":100,"rows":40}"#)
         XCTAssertEqual(session.gridForTesting().cols, 100)
 
         // conn (the earlier attacher) detaches: must NOT clobber conn2's grid.
@@ -150,15 +401,15 @@ final class RemoteBrokerTests: XCTestCase {
     /// still-attached connection's rendering.
     func testCurrentWriterDetachHandsOffToRemainingAttacher() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         XCTAssertEqual(session.gridForTesting().cols, 90)
 
         var texts2: [String] = []
         let conn2 = broker.open(host: "test2",
                                 sendText: { texts2.append($0) },
-                                sendBinary: { _ in })
+                                sendBinary: { _, _ in })
         conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":100,"rows":40}"#)
         XCTAssertEqual(session.gridForTesting().cols, 100)
 
         // conn2 (the current writer) detaches: ownership hands off to conn,
@@ -181,19 +432,19 @@ final class RemoteBrokerTests: XCTestCase {
     /// is left rendering into a pty sized for A.
     func testResizeTakesWriterOwnershipSoDetachRestoresTheRemainingClient() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
 
         var texts2: [String] = []
         let conn2 = broker.open(host: "test2",
                                 sendText: { texts2.append($0) },
-                                sendBinary: { _ in })
+                                sendBinary: { _, _ in })
         conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        conn2.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":100,"rows":40}"#)
         XCTAssertEqual(session.gridForTesting().cols, 100)
 
         // conn (the earlier attacher) resizes: the pty follows it, so conn
         // is now the writer.
-        conn.handleText(#"{"type":"resize","cols":70,"rows":20}"#)
+        conn.handleText(#"{"type":"resize","streamId":0,"cols":70,"rows":20}"#)
         XCTAssertEqual(session.gridForTesting().cols, 70)
 
         // conn detaches. conn2 is the only client left, so the pty must be
@@ -206,38 +457,28 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertNotEqual(session.gridForTesting().cols, 100)
     }
 
-    /// A resize from a connection that is not attached must not make it the
-    /// writer for someone else's session.
-    func testResizeFromUnattachedConnectionIsIgnored() throws {
-        try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
-
-        var texts2: [String] = []
-        let conn2 = broker.open(host: "test2",
-                                sendText: { texts2.append($0) },
-                                sendBinary: { _ in })
-        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        conn2.handleText(#"{"type":"resize","cols":10,"rows":10}"#) // never attached
-        XCTAssertEqual(session.gridForTesting().cols, 90)
-
-        conn.closed()
-        XCTAssertNotEqual(session.gridForTesting().cols, 10)
-    }
-
     /// Out-of-range grids from an authenticated but remote peer are clamped
     /// before they ever reach `TIOCSWINSZ`.
     func testGridDimensionsAreClamped() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":0,"rows":0}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":0,"rows":0}"#)
         XCTAssertEqual(session.gridForTesting().cols, 1)
         XCTAssertEqual(session.gridForTesting().rows, 1)
 
-        conn.handleText(#"{"type":"resize","cols":65535,"rows":65535}"#)
+        conn.handleText(#"{"type":"resize","streamId":0,"cols":65535,"rows":65535}"#)
         XCTAssertEqual(session.gridForTesting().cols, 1000)
         XCTAssertEqual(session.gridForTesting().rows, 1000)
     }
 
     // MARK: - attach ack / replay ordering
+
+    /// One ordered log of everything sent to a client — separate text and
+    /// binary arrays can't express interleaving, which is the whole property
+    /// under test.
+    private enum Frame {
+        case text(String)
+        case binary(stream: UInt8, data: Data)
+    }
 
     /// The `attached` ack MUST be sent before any replay bytes.
     ///
@@ -253,60 +494,93 @@ final class RemoteBrokerTests: XCTestCase {
         // Put something in the session's ring so there is a replay to order
         // against.
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#)
-        conn.handleBinary(Data("scrollback-marker\n".utf8))
-        let deadline = Date().addingTimeInterval(5)
-        while !binaries.contains(where: {
-            String(decoding: $0, as: UTF8.self).contains("scrollback-marker")
-        }), Date() < deadline { usleep(50_000); RunLoop.current.run(until: Date()) }
-        XCTAssertTrue(binaries.contains {
-            String(decoding: $0, as: UTF8.self).contains("scrollback-marker")
-        }, "precondition: the ring never received any output to replay")
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
+        conn.handleBinary(streamId: 0, Data("scrollback-marker\n".utf8))
+        waitUntil("the ring to receive output") {
+            self.output(on: 0).contains("scrollback-marker")
+        }
         conn.closed()
 
-        // Attach a second connection, recording text and binary frames in a
-        // SINGLE ordered log — separate arrays can't express interleaving,
-        // which is the whole property under test.
-        enum Frame {
-            case text(String)
-            case binary(Data)
-        }
         let lock = NSLock()
         var log: [Frame] = []
         let observer = broker.open(
             host: "observer",
             sendText: { lock.lock(); log.append(.text($0)); lock.unlock() },
-            sendBinary: { lock.lock(); log.append(.binary($0)); lock.unlock() })
+            sendBinary: { lock.lock(); log.append(.binary(stream: $0, data: $1)); lock.unlock() })
         observer.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        observer.handleText(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#)
+        observer.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
 
         lock.lock()
         let frames = log
         lock.unlock()
+        assertAckPrecedesReplay(frames, stream: 0, marker: "scrollback-marker")
+    }
 
+    /// The same ordering guarantee, per stream, on a connection that already
+    /// has a live stream: attaching a second pane must not let its replay
+    /// escape ahead of its own ack just because the connection was already
+    /// streaming. Each attach gets its own `ReplayGate`.
+    func testEachStreamsAckPrecedesItsOwnReplay() throws {
+        // Seed %2's ring through a throwaway connection.
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":0,"cols":80,"rows":24}"#)
+        conn.handleBinary(streamId: 0, Data("second-pane-marker\n".utf8))
+        waitUntil("%2's ring to receive output") {
+            self.output(on: 0).contains("second-pane-marker")
+        }
+        conn.closed()
+
+        let lock = NSLock()
+        var log: [Frame] = []
+        let observer = broker.open(
+            host: "observer",
+            sendText: { lock.lock(); log.append(.text($0)); lock.unlock() },
+            sendBinary: { lock.lock(); log.append(.binary(stream: $0, data: $1)); lock.unlock() })
+        observer.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        // Stream 0 first, so the connection is already live when stream 1
+        // attaches.
+        observer.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
+        observer.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+
+        lock.lock()
+        let frames = log
+        lock.unlock()
+        assertAckPrecedesReplay(frames, stream: 1, marker: "second-pane-marker")
+    }
+
+    private func assertAckPrecedesReplay(_ frames: [Frame], stream: UInt8, marker: String,
+                                         file: StaticString = #filePath, line: UInt = #line) {
         let ackIndex = frames.firstIndex {
-            if case .text(let text) = $0 { return text.contains(#""type":"attached""#) }
-            return false
-        }
-        let firstBinaryIndex = frames.firstIndex {
-            if case .binary = $0 { return true }
-            return false
-        }
-        XCTAssertNotNil(ackIndex, "no attached ack was sent")
-        XCTAssertNotNil(firstBinaryIndex, "no replay bytes were sent")
-        guard let ackIndex, let firstBinaryIndex else { return }
-        XCTAssertLessThan(ackIndex, firstBinaryIndex,
-                          "replay bytes preceded the attached ack — the client's "
-                            + "attach gate will discard the scrollback")
-
-        // And the replay itself must actually carry the ring contents.
-        let replayed = frames.contains {
-            if case .binary(let data) = $0 {
-                return String(decoding: data, as: UTF8.self).contains("scrollback-marker")
+            if case .text(let text) = $0 {
+                return text.contains(#""type":"attached""#)
+                    && text.contains(#""streamId":\#(stream)"#)
             }
             return false
         }
-        XCTAssertTrue(replayed, "attach did not replay the ring")
+        let firstBinaryIndex = frames.firstIndex {
+            if case .binary(let frameStream, _) = $0 { return frameStream == stream }
+            return false
+        }
+        XCTAssertNotNil(ackIndex, "no attached ack was sent for stream \(stream)",
+                        file: file, line: line)
+        XCTAssertNotNil(firstBinaryIndex, "no replay bytes were sent on stream \(stream)",
+                        file: file, line: line)
+        guard let ackIndex, let firstBinaryIndex else { return }
+        XCTAssertLessThan(ackIndex, firstBinaryIndex,
+                          "replay bytes preceded the attached ack — the client's "
+                            + "attach gate will discard the scrollback",
+                          file: file, line: line)
+
+        // And the replay itself must actually carry the ring contents.
+        let replayed = frames.contains {
+            if case .binary(let frameStream, let data) = $0 {
+                return frameStream == stream
+                    && String(decoding: data, as: UTF8.self).contains(marker)
+            }
+            return false
+        }
+        XCTAssertTrue(replayed, "attach did not replay stream \(stream)'s ring",
+                      file: file, line: line)
     }
 
     // MARK: - ReplayGate ordering
@@ -382,25 +656,23 @@ final class RemoteBrokerTests: XCTestCase {
     /// happened to be assigned last.
     func testExitedNotifiesAllAttachedConnections() throws {
         try authGood()
-        conn.handleText(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
 
         var texts2: [String] = []
         let conn2 = broker.open(host: "test2",
                                 sendText: { texts2.append($0) },
-                                sendBinary: { _ in })
+                                sendBinary: { _, _ in })
         conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
-        conn2.handleText(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        // A different stream id on the other connection: stream ids are
+        // per-connection, so the exit fan-out must address each one's own.
+        conn2.handleText(#"{"type":"attach","target":"%1","streamId":4,"cols":100,"rows":40}"#)
 
         session.terminate()
-        let deadline = Date().addingTimeInterval(5)
-        func bothExited() -> Bool {
-            texts.contains { $0.contains(#""type":"exited""#) } &&
-            texts2.contains { $0.contains(#""type":"exited""#) }
+        waitUntil("both connections told their pane exited") {
+            self.texts.contains { $0.contains(#""streamId":0"#) && $0.contains(#""type":"exited""#) }
+                && texts2.contains {
+                    $0.contains(#""streamId":4"#) && $0.contains(#""type":"exited""#)
+                }
         }
-        while !bothExited(), Date() < deadline {
-            usleep(50_000); RunLoop.current.run(until: Date())
-        }
-        XCTAssertTrue(texts.contains { $0.contains(#""type":"exited""#) })
-        XCTAssertTrue(texts2.contains { $0.contains(#""type":"exited""#) })
     }
 }

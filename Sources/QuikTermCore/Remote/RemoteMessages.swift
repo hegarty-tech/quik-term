@@ -1,25 +1,42 @@
 import Foundation
 import QuikTermControl
 
-/// JSON text frames on the remote WebSocket. Binary frames are raw
-/// terminal bytes (client→server: input; server→client: output) and
-/// never appear here.
+/// JSON text frames on the remote WebSocket. Binary frames are terminal
+/// data — a one-byte stream-id prefix followed by raw bytes, in both
+/// directions — and never appear here.
 enum RemoteClientMessage: Equatable {
     case auth(token: String)
     case list
-    case attach(target: String?, cols: UInt16, rows: UInt16)
-    case detach
-    case resize(cols: UInt16, rows: UInt16)
+    case attach(target: String?, streamId: UInt8, cols: UInt16, rows: UInt16)
+    case detach(streamId: UInt8)
+    case resize(streamId: UInt8, cols: UInt16, rows: UInt16)
     case createTab(cwd: String?)
     case closeTab(target: String)
+    case paletteList
+    case paletteRun(kind: String, id: String?, streamId: UInt8?, name: String?)
+    case fsList(path: String?)
+    case fsCd(streamId: UInt8, path: String)
+    case fsOpen(path: String)
 
     private struct Raw: Decodable {
         var type: String
         var token: String?
         var target: String?
+        /// Deliberately `Int`, not `UInt8`: a peer-supplied `300` or `-1`
+        /// would make `JSONDecoder` throw on a `UInt8` field and take the
+        /// whole message down as "malformed JSON", which is a different
+        /// (and more confusing) error than "that stream id is out of
+        /// range". Decoding wide and range-checking in `streamId(_:)` keeps
+        /// the rejection explicit — and, since the conversion happens after
+        /// the check, it can never trap.
+        var streamId: Int?
         var cols: UInt16?
         var rows: UInt16?
         var cwd: String?
+        var kind: String?
+        var id: String?
+        var name: String?
+        var path: String?
     }
 
     /// Grid dimensions arrive from an authenticated but still remote peer
@@ -30,6 +47,15 @@ enum RemoteClientMessage: Equatable {
     /// skip it.
     static func clampGrid(_ value: UInt16) -> UInt16 { min(max(value, 1), 1000) }
 
+    /// Streams are per-connection and capped at `maxStreams`, so a valid id
+    /// is `0...15`. Anything else — missing, negative, or past the cap — is
+    /// nil here, which the caller turns into `error{code:"protocol"}` and a
+    /// close.
+    static func streamId(_ raw: Int?) -> UInt8? {
+        guard let raw, raw >= 0, raw < RemoteBroker.maxStreams else { return nil }
+        return UInt8(raw)
+    }
+
     static func decode(_ text: String) -> RemoteClientMessage? {
         guard let raw = try? JSONDecoder()
             .decode(Raw.self, from: Data(text.utf8)) else { return nil }
@@ -39,35 +65,101 @@ enum RemoteClientMessage: Equatable {
             return .auth(token: token)
         case "list": return .list
         case "attach":
-            guard let cols = raw.cols, let rows = raw.rows else { return nil }
-            return .attach(target: raw.target,
+            guard let streamId = streamId(raw.streamId),
+                  let cols = raw.cols, let rows = raw.rows else { return nil }
+            return .attach(target: raw.target, streamId: streamId,
                            cols: clampGrid(cols), rows: clampGrid(rows))
-        case "detach": return .detach
+        case "detach":
+            guard let streamId = streamId(raw.streamId) else { return nil }
+            return .detach(streamId: streamId)
         case "resize":
-            guard let cols = raw.cols, let rows = raw.rows else { return nil }
-            return .resize(cols: clampGrid(cols), rows: clampGrid(rows))
+            guard let streamId = streamId(raw.streamId),
+                  let cols = raw.cols, let rows = raw.rows else { return nil }
+            return .resize(streamId: streamId,
+                           cols: clampGrid(cols), rows: clampGrid(rows))
         case "create-tab": return .createTab(cwd: raw.cwd)
         case "close-tab":
             guard let target = raw.target else { return nil }
             return .closeTab(target: target)
+        case "palette-list": return .paletteList
+        case "palette-run":
+            guard let kind = raw.kind else { return nil }
+            // The field is optional (only `kind:"command"` needs a target
+            // pane), but a *present* id still has to be in range — an
+            // out-of-range one is a protocol violation, not "unspecified".
+            var target: UInt8?
+            if raw.streamId != nil {
+                guard let streamId = streamId(raw.streamId) else { return nil }
+                target = streamId
+            }
+            return .paletteRun(kind: kind, id: raw.id, streamId: target, name: raw.name)
+        case "fs-list": return .fsList(path: raw.path)
+        case "fs-cd":
+            guard let streamId = streamId(raw.streamId),
+                  let path = raw.path else { return nil }
+            return .fsCd(streamId: streamId, path: path)
+        case "fs-open":
+            guard let path = raw.path else { return nil }
+            return .fsOpen(path: path)
         default: return nil
         }
     }
+}
+
+/// One palette row as the browser renders it. `color` is only set for
+/// saved tabs (the `TabColor` raw value).
+struct PaletteEntryInfo: Encodable, Equatable {
+    var id: String
+    var name: String
+    var detail: String
+    var color: String?
+}
+
+struct PalettePayload: Encodable, Equatable {
+    var commands: [PaletteEntryInfo]
+    var savedTabs: [PaletteEntryInfo]
+    var actions: [PaletteEntryInfo]
+}
+
+struct FsEntry: Encodable, Equatable {
+    var name: String
+    var dir: Bool
+}
+
+struct FsListing: Encodable, Equatable {
+    var path: String
+    /// Absent at the filesystem root.
+    var parent: String?
+    var entries: [FsEntry]
 }
 
 enum RemoteServerMessage {
     case hello(version: Int)
     case authed
     case sessions([TabInfo])
-    case attached(target: String)
-    case exited
+    case attached(target: String, streamId: UInt8)
+    case exited(streamId: UInt8)
+    case palette(PalettePayload)
+    case fsListing(FsListing)
     case error(code: String, message: String)
 
+    /// Every payload is flattened onto the message rather than nested under
+    /// an envelope key, matching `attached {target, streamId}` and the rest
+    /// of the protocol — the client reads `msg.entries`, not
+    /// `msg.listing.entries`. Optionals are omitted by the synthesized
+    /// `encodeIfPresent`, so each message carries only its own fields.
     private struct Raw: Encodable {
         var type: String
         var version: Int?
         var tabs: [TabInfo]?
         var target: String?
+        var streamId: UInt8?
+        var commands: [PaletteEntryInfo]?
+        var savedTabs: [PaletteEntryInfo]?
+        var actions: [PaletteEntryInfo]?
+        var path: String?
+        var parent: String?
+        var entries: [FsEntry]?
         var code: String?
         var message: String?
     }
@@ -78,8 +170,15 @@ enum RemoteServerMessage {
         case .hello(let version): raw = Raw(type: "hello", version: version)
         case .authed: raw = Raw(type: "authed")
         case .sessions(let tabs): raw = Raw(type: "sessions", tabs: tabs)
-        case .attached(let target): raw = Raw(type: "attached", target: target)
-        case .exited: raw = Raw(type: "exited")
+        case .attached(let target, let streamId):
+            raw = Raw(type: "attached", target: target, streamId: streamId)
+        case .exited(let streamId): raw = Raw(type: "exited", streamId: streamId)
+        case .palette(let payload):
+            raw = Raw(type: "palette", commands: payload.commands,
+                      savedTabs: payload.savedTabs, actions: payload.actions)
+        case .fsListing(let listing):
+            raw = Raw(type: "fs-listing", path: listing.path,
+                      parent: listing.parent, entries: listing.entries)
         case .error(let code, let message):
             raw = Raw(type: "error", code: code, message: message)
         }

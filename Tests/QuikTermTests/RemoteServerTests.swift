@@ -9,13 +9,22 @@ import QuikTermControl
 /// distinct name and a distinct file so the two test targets don't collide.
 private final class ServerFakeFacade: AppFacade {
     let session: PtySession
-    init(session: PtySession) { self.session = session }
+    /// A genuinely *different* pty behind "%2". Stream multiplexing is only
+    /// observable with two distinct sessions: two streams onto one session
+    /// would echo the same bytes on both ids and prove nothing.
+    let session2: PtySession
+    init(session: PtySession, session2: PtySession) {
+        self.session = session
+        self.session2 = session2
+    }
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
         [TabInfo(id: "@1", position: 1, title: "t", active: true,
                  panes: [PaneInfo(id: "%1", name: nil, pwd: nil, busy: false,
-                                  focused: true, width: 100, height: 100)])]
+                                  focused: true, width: 100, height: 100),
+                         PaneInfo(id: "%2", name: nil, pwd: nil, busy: false,
+                                  focused: false, width: 100, height: 100)])]
     }
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) {
         ("@2", "%2")
@@ -33,9 +42,11 @@ private final class ServerFakeFacade: AppFacade {
         .success("")
     }
     func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
-        (target == nil || target == "%1")
-            ? .success(session)
-            : .failure(.init(code: .notFound, message: "no pane"))
+        switch target {
+        case nil, "%1": return .success(session)
+        case "%2": return .success(session2)
+        default: return .failure(.init(code: .notFound, message: "no pane"))
+        }
     }
 }
 
@@ -229,6 +240,7 @@ private func upgradeRequest(host: String = "127.0.0.1", key: String = "dGhlIHNhb
 final class RemoteServerTests: XCTestCase {
     private var server: RemoteServer!
     private var session: PtySession!
+    private var session2: PtySession!
     private var tokenURL: URL!
     private var token = ""
     private var staticDir: URL!
@@ -244,8 +256,11 @@ final class RemoteServerTests: XCTestCase {
         let auth = RemoteAuth(tokenURL: tokenURL)
         token = try auth.token()
         session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
         server = RemoteServer(bind: "127.0.0.1", port: 0, staticDir: staticDir,
-                              facade: ServerFakeFacade(session: session), auth: auth)
+                              facade: ServerFakeFacade(session: session,
+                                                       session2: session2),
+                              auth: auth)
         try server.start()
         // NWListener readiness is async; boundPort appears when ready.
         let deadline = Date().addingTimeInterval(5)
@@ -256,6 +271,7 @@ final class RemoteServerTests: XCTestCase {
     override func tearDown() {
         server.stop()
         session.terminate()
+        session2.terminate()
         try? FileManager.default.removeItem(at: tokenURL)
         try? FileManager.default.removeItem(at: staticDir)
     }
@@ -304,8 +320,9 @@ final class RemoteServerTests: XCTestCase {
         }
         listen()
         task.send(.string(#"{"type":"auth","token":"\#(token)"}"#)) { _ in
-            task.send(.string(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#)) { _ in
-                task.send(.data(Data("polo\n".utf8))) { _ in }
+            task.send(.string(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)) { _ in
+                // Binary frames are stream-id prefixed in both directions.
+                task.send(.data(Data([0]) + Data("polo\n".utf8))) { _ in }
             }
         }
         wait(for: [sawEcho], timeout: 10)
@@ -335,6 +352,108 @@ final class RemoteServerTests: XCTestCase {
         return met
     }
 
+    // MARK: - Stream multiplexing (protocol v2)
+
+    /// Splits the server->client byte stream into WebSocket frames, skipping
+    /// the HTTP upgrade response that precedes them. Reuses the production
+    /// decoder rather than hand-rolling a second frame parser in the tests.
+    private func serverFrames(_ raw: Data) -> [WebSocketFrameDecoder.Frame] {
+        var body = raw
+        if let headerEnd = raw.range(of: Data("\r\n\r\n".utf8)) {
+            body = Data(raw.suffix(from: headerEnd.upperBound))
+        }
+        return WebSocketFrameDecoder().feed(body)
+    }
+
+    /// Protocol v2 multiplexes several panes over one socket by prefixing
+    /// every binary frame — in both directions — with a one-byte stream id.
+    /// Two panes attached on streams 0 and 1 must each get their own input
+    /// and see only their own output; a prefix that was dropped, ignored, or
+    /// applied to the wrong session would cross the two panes' bytes.
+    ///
+    /// Everything is written in ONE `write(2)`, so the two attaches and both
+    /// input frames land in a single server-side receive batch — the same
+    /// batching that exposed the original attach/binary ordering race.
+    func testBinaryFramesAreMultiplexedByStreamId() throws {
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+
+        var blob = upgradeRequest()
+        blob.append(maskedClientFrame(
+            opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
+        blob.append(maskedClientFrame(
+            opcode: 1,
+            payload: Data(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#.utf8)))
+        blob.append(maskedClientFrame(
+            opcode: 1,
+            payload: Data(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#.utf8)))
+        var inputA = Data([0])
+        inputA.append(Data("A-marco\n".utf8))
+        var inputB = Data([1])
+        inputB.append(Data("B-marco\n".utf8))
+        blob.append(maskedClientFrame(opcode: 2, payload: inputA))
+        blob.append(maskedClientFrame(opcode: 2, payload: inputB))
+
+        var received = Data()
+        runBlockingOnBackground(timeout: 25) {
+            client.writeAll(blob)
+            received = client.readUntil(timeout: 20) {
+                let text = String(decoding: $0, as: UTF8.self)
+                return text.contains("A-marco") && text.contains("B-marco")
+            }
+        }
+
+        var byStream: [UInt8: Data] = [:]
+        for frame in serverFrames(received) where frame.opcode == .binary {
+            guard let streamId = frame.payload.first else {
+                XCTFail("server sent a binary frame with no stream-id prefix")
+                continue
+            }
+            byStream[streamId, default: Data()].append(Data(frame.payload.dropFirst()))
+        }
+        let stream0 = String(decoding: byStream[0] ?? Data(), as: UTF8.self)
+        let stream1 = String(decoding: byStream[1] ?? Data(), as: UTF8.self)
+        XCTAssertTrue(stream0.contains("A-marco"),
+                      "pane %1's echo never came back on stream 0")
+        XCTAssertTrue(stream1.contains("B-marco"),
+                      "pane %2's echo never came back on stream 1")
+        XCTAssertFalse(stream0.contains("B-marco"), "pane %2's output leaked onto stream 0")
+        XCTAssertFalse(stream1.contains("A-marco"), "pane %1's output leaked onto stream 1")
+    }
+
+    /// The stream-id prefix is mandatory, so a binary frame with an empty
+    /// payload carries no addressable stream at all. Treated like any other
+    /// framing violation: `error{code:"protocol"}` and close, rather than
+    /// silently dropped (which would let a buggy client write into a pane it
+    /// never named).
+    func testEmptyBinaryFrameIsAProtocolError() throws {
+        guard let client = RawSocketClient(port: server.boundPort!) else {
+            XCTFail("could not open raw socket")
+            return
+        }
+        defer { client.close() }
+
+        var blob = upgradeRequest()
+        blob.append(maskedClientFrame(
+            opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
+        blob.append(maskedClientFrame(opcode: 2, payload: Data()))
+
+        var received = Data()
+        runBlockingOnBackground(timeout: 15) {
+            client.writeAll(blob)
+            received = client.readUntil(timeout: 10) {
+                String(decoding: $0, as: UTF8.self).contains(#""code":"protocol""#)
+            }
+        }
+        XCTAssertTrue(String(decoding: received, as: UTF8.self).contains(#""code":"protocol""#),
+                      "an unaddressed binary frame was accepted")
+        XCTAssertTrue(client.waitForClose(timeout: 5),
+                      "the connection was not closed after the protocol violation")
+    }
+
     // MARK: - Two real clients over the genuine async main hop
 
     /// Covers the writer-ownership rule end to end, through two real
@@ -355,18 +474,18 @@ final class RemoteServerTests: XCTestCase {
 
         clientA.send(#"{"type":"auth","token":"\#(token)"}"#)
         waitUntil("client A authed") { clientA.sawText(containing: #""type":"authed""#) }
-        clientA.send(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#)
+        clientA.send(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         waitUntil("client A attached") { clientA.sawText(containing: #""type":"attached""#) }
         waitUntil("pty at A's grid") { self.session.gridForTesting().cols == 90 }
 
         clientB.send(#"{"type":"auth","token":"\#(token)"}"#)
         waitUntil("client B authed") { clientB.sawText(containing: #""type":"authed""#) }
-        clientB.send(#"{"type":"attach","target":"%1","cols":100,"rows":40}"#)
+        clientB.send(#"{"type":"attach","target":"%1","streamId":0,"cols":100,"rows":40}"#)
         waitUntil("client B attached") { clientB.sawText(containing: #""type":"attached""#) }
         waitUntil("pty at B's grid") { self.session.gridForTesting().cols == 100 }
 
         // A resizes: the pty follows A, so A is now the writer.
-        clientA.send(#"{"type":"resize","cols":70,"rows":20}"#)
+        clientA.send(#"{"type":"resize","streamId":0,"cols":70,"rows":20}"#)
         waitUntil("pty at A's resized grid") { self.session.gridForTesting().cols == 70 }
 
         clientA.close()
@@ -404,7 +523,7 @@ final class RemoteServerTests: XCTestCase {
             opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
         blob.append(maskedClientFrame(
             opcode: 1,
-            payload: Data(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#.utf8)))
+            payload: Data(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#.utf8)))
 
         var received = Data()
         let done = expectation(description: "backpressure")
@@ -461,7 +580,7 @@ final class RemoteServerTests: XCTestCase {
             opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
         blob.append(maskedClientFrame(
             opcode: 1,
-            payload: Data(#"{"type":"attach","target":"%1","cols":90,"rows":30}"#.utf8)))
+            payload: Data(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#.utf8)))
 
         let attached = expectation(description: "attached")
         DispatchQueue.global().async {
@@ -553,8 +672,9 @@ final class RemoteServerTests: XCTestCase {
 
         var blob = upgradeRequest()
         blob.append(maskedClientFrame(opcode: 1, payload: Data(#"{"type":"auth","token":"\#(token)"}"#.utf8)))
-        blob.append(maskedClientFrame(opcode: 1, payload: Data(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#.utf8)))
-        blob.append(maskedClientFrame(opcode: 2, payload: Data("polo\n".utf8)))
+        blob.append(maskedClientFrame(opcode: 1, payload: Data(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#.utf8)))
+        blob.append(maskedClientFrame(opcode: 2,
+                                      payload: Data([0]) + Data("polo\n".utf8)))
 
         var received = Data()
         runBlockingOnBackground(timeout: 15) {

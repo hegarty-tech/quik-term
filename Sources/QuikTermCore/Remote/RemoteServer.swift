@@ -205,6 +205,12 @@ private final class ConnectionHandler {
     private var brokerConnection: RemoteBroker.Connection?
     private var finished = false
 
+    /// Set when a frame is well-formed WebSocket but violates *this*
+    /// protocol — currently a binary frame with no stream-id prefix.
+    /// Plays the same role as `WebSocketFrameDecoder.failed` one layer up:
+    /// once set, no further frames are processed. `queue` only.
+    private var protocolFailed = false
+
     /// Above this many buffered bytes without a complete `\r\n\r\n`, an
     /// unauthenticated peer is trickling a header to pin memory and make
     /// the repeated `range(of:)` header-terminator scan quadratic against
@@ -319,7 +325,7 @@ private final class ConnectionHandler {
             // already has this connection on its way down) — this also
             // means a byte-dripping peer can't make us re-enqueue another
             // close frame for every subsequent read.
-            guard !wsDecoder.failed else { return }
+            guard !wsDecoder.failed, !protocolFailed else { return }
             let frames = wsDecoder.feed(data)
             // Runs directly on `queue` (this method's own queue), not
             // main: RemoteBroker.Connection.handleText/handleBinary now
@@ -336,7 +342,14 @@ private final class ConnectionHandler {
             // deadlock against `stop()`'s `queue.sync`. Moving the hop into
             // `RemoteBroker.handleBinary` instead fixed the ordering at its
             // actual source.)
-            for frame in frames { handleFrame(frame) }
+            for frame in frames {
+                // Stop at the first frame-level protocol violation: the
+                // socket is already on its way down, and without this a peer
+                // could pipeline thousands of bad frames in one batch and
+                // get an error+close pair queued for every one.
+                if protocolFailed { break }
+                handleFrame(frame)
+            }
             if wsDecoder.failed {
                 // Protocol violation: stop feeding the decoder (guarded
                 // above) and tear the socket down only after the close
@@ -364,7 +377,26 @@ private final class ConnectionHandler {
         case .text:
             brokerConnection?.handleText(String(decoding: frame.payload, as: UTF8.self))
         case .binary:
-            brokerConnection?.handleBinary(frame.payload)
+            // Protocol v2: every binary frame is `<stream-id byte><terminal
+            // bytes>`. An empty payload names no stream at all, so there is
+            // no safe default — writing it to "the" attached pane is exactly
+            // the ambiguity stream ids exist to remove. Treated like any
+            // other framing violation (see the failed-decoder path in
+            // `consume`): error frame, close frame, then cancel.
+            guard let streamId = frame.payload.first else {
+                protocolFailed = true
+                let message = RemoteServerMessage
+                    .error(code: "protocol", message: "binary frame missing stream id")
+                    .encoded()
+                send(WebSocketCodec.encodeFrame(.text, Data(message.utf8)))
+                send(WebSocketCodec.encodeFrame(.close, Data()), thenClose: true)
+                return
+            }
+            // `Data(...)` re-bases the slice: `dropFirst()` leaves a
+            // non-zero `startIndex`, and everything downstream indexes
+            // payloads from 0.
+            brokerConnection?.handleBinary(streamId: streamId,
+                                           Data(frame.payload.dropFirst()))
         case .ping:
             send(WebSocketCodec.encodeFrame(.pong, frame.payload))
         case .close:
@@ -413,8 +445,30 @@ private final class ConnectionHandler {
                 sendText: { [weak self] text in
                     self?.enqueue(WebSocketCodec.encodeFrame(.text, Data(text.utf8)))
                 },
-                sendBinary: { [weak self] data in
-                    self?.enqueue(WebSocketCodec.encodeFrame(.binary, data))
+                sendBinary: { [weak self] streamId, data in
+                    // The prefix goes on here, at the one place frames are
+                    // built, so `enqueue`'s outstanding-bytes accounting
+                    // charges the full frame — prefix included — against the
+                    // per-connection lagging cap. Backpressure stays per
+                    // connection, not per stream: one runaway pane trips the
+                    // single 8 MB cap rather than needing 16 budgets.
+                    var framed = Data([streamId])
+                    framed.append(data)
+                    self?.enqueue(WebSocketCodec.encodeFrame(.binary, framed))
+                },
+                close: { [weak self] in
+                    // The broker asks for a close when the client commits a
+                    // protocol violation (unknown/duplicate stream id). It
+                    // runs on main, so hop back onto `queue` before touching
+                    // socket state — and go through the same
+                    // close-frame-then-cancel path as every other teardown,
+                    // letting the state handler drive `finish()` rather than
+                    // calling broker lifecycle methods from here.
+                    self?.queue.async {
+                        guard let self, !self.finished else { return }
+                        self.send(WebSocketCodec.encodeFrame(.close, Data()),
+                                  thenClose: true)
+                    }
                 })
             if !leftover.isEmpty { consume(Data(leftover)) }
             return

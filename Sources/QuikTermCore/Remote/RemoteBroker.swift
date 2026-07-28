@@ -18,6 +18,12 @@ final class RemoteBroker {
     /// pane" has to be tracked here.
     private var attachments: [ObjectIdentifier: SessionAttachment] = [:]
 
+    /// Streams per connection, and therefore also the valid stream-id range
+    /// (`0..<maxStreams`). A browser showing a tab of splits needs one
+    /// stream per visible pane; 16 is comfortably above any layout a person
+    /// can read, and it bounds how many sinks a single socket can register.
+    static let maxStreams = 16
+
     private final class SessionAttachment {
         /// Attach order, oldest first. The last element is the *current
         /// writer* — the most recently attached still-attached connection,
@@ -51,15 +57,22 @@ final class RemoteBroker {
     /// drives a tab change on main.
     func open(host: String,
               sendText: @escaping (String) -> Void,
-              sendBinary: @escaping (Data) -> Void) -> Connection {
+              sendBinary: @escaping (UInt8, Data) -> Void,
+              close: @escaping () -> Void = {}) -> Connection {
         let connection = Connection(broker: self, host: host,
-                                    sendText: sendText, sendBinary: sendBinary)
+                                    sendText: sendText, sendBinary: sendBinary,
+                                    requestClose: close)
         main { [weak self] in
             self?.connections[ObjectIdentifier(connection)] = connection
         }
-        connection.send(.hello(version: 1))
+        connection.send(.hello(version: Self.protocolVersion))
         return connection
     }
+
+    /// Protocol v2: stream-multiplexed binary frames, colours/layout in
+    /// `sessions`, palette and filesystem APIs. The client refuses to attach
+    /// against an unexpected version.
+    static let protocolVersion = 2
 
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {
@@ -169,10 +182,15 @@ final class RemoteBroker {
 
     /// `PtySession.onExit` fires on main already, so this runs on main too —
     /// no extra `main` hop needed.
+    ///
+    /// The key is passed on so each connection can work out *which of its
+    /// streams* was bound to the dead session: stream ids are per
+    /// connection, and one connection may have several panes open, only one
+    /// of which just died.
     private func sessionExited(_ key: ObjectIdentifier) {
         guard let attachment = attachments.removeValue(forKey: key) else { return }
         for connection in attachment.connections.values {
-            connection.notifyExited()
+            connection.notifyExited(session: key)
         }
     }
 
@@ -242,7 +260,12 @@ final class RemoteBroker {
         private weak var broker: RemoteBroker?
         private let host: String
         private let sendText: (String) -> Void
-        private let sendBinary: (Data) -> Void
+        private let sendBinary: (UInt8, Data) -> Void
+        /// Asks the transport to close this connection after a protocol
+        /// violation. The server implementation hops back onto its own queue
+        /// and takes the usual close-frame-then-cancel path, so this is
+        /// never a synchronous re-entry into broker lifecycle code.
+        private let requestClose: () -> Void
 
         /// Written on the server queue (`handleText`, which
         /// `ConnectionHandler.consume` calls directly there) and read from
@@ -269,27 +292,89 @@ final class RemoteBroker {
             authLock.unlock()
         }
 
-        private var attached: PtySession?
-        private var replayGate: ReplayGate?
-        private let sinkID = UUID()
+        /// One attached pane. What used to be a single `attached` session +
+        /// `replayGate` + `sinkID` on the connection, now one per stream id.
+        /// The sink id is per stream, not per connection: two streams onto
+        /// the same session must register two independent sinks, or removing
+        /// one would silently kill the other's output.
+        private struct Stream {
+            let session: PtySession
+            let sinkID: UUID
+            let gate: ReplayGate
+            var cols: UInt16
+            var rows: UInt16
+        }
+
+        /// Main thread only, exactly like the old single `attached` field —
+        /// every mutation happens inside a `broker.main` hop.
+        private var streams: [UInt8: Stream] = [:]
+
+        /// Set once this connection has committed a protocol violation and
+        /// been told to close. Mirrors `WebSocketFrameDecoder.failed`: the
+        /// close is asynchronous, so without this a client that pipelined
+        /// several bad messages would get an error frame (and a close
+        /// request) for each one.
+        ///
+        /// Lock-guarded for the same reason `authedStorage` is: it is
+        /// written from `handleText`, which the server calls straight from
+        /// its own queue, AND from `handleAuthed`/`handleBinary`, which run
+        /// on main. The broker's main-thread confinement does not cover it.
+        private let failLock = NSLock()
+        private var failedStorage = false
+
+        private var hasFailed: Bool {
+            failLock.lock()
+            defer { failLock.unlock() }
+            return failedStorage
+        }
+
+        /// Test-and-set: true only for the call that actually flipped the
+        /// flag, so exactly one error frame and one close request go out
+        /// however many threads race here.
+        private func markFailed() -> Bool {
+            failLock.lock()
+            defer { failLock.unlock() }
+            if failedStorage { return false }
+            failedStorage = true
+            return true
+        }
 
         fileprivate init(broker: RemoteBroker, host: String,
                          sendText: @escaping (String) -> Void,
-                         sendBinary: @escaping (Data) -> Void) {
+                         sendBinary: @escaping (UInt8, Data) -> Void,
+                         requestClose: @escaping () -> Void) {
             self.broker = broker
             self.host = host
             self.sendText = sendText
             self.sendBinary = sendBinary
+            self.requestClose = requestClose
         }
 
         fileprivate func send(_ message: RemoteServerMessage) {
             sendText(message.encoded())
         }
 
+        /// The client named a stream that is duplicate, unknown, or out of
+        /// range — or sent something this protocol version cannot express at
+        /// all. Per the design that is unrecoverable state (the two ends
+        /// disagree about what is attached where), so it is answered like a
+        /// framing violation: one error frame, then close.
+        private func protocolError(_ message: String) {
+            guard markFailed() else { return }
+            send(.error(code: "protocol", message: message))
+            requestClose()
+        }
+
         func handleText(_ text: String) {
-            guard let broker else { return }
+            guard let broker, !hasFailed else { return }
+            // A message that will not decode includes an out-of-range or
+            // missing `streamId` (see `RemoteClientMessage.streamId`), which
+            // the design defines as a protocol error. There is no way to
+            // answer such a frame usefully — the client and server no longer
+            // agree on the message set — so it closes rather than leaving
+            // the client waiting for an ack that will never come.
             guard let message = RemoteClientMessage.decode(text) else {
-                send(.error(code: "bad_request", message: "unrecognized message"))
+                protocolError("unrecognized message")
                 return
             }
             if case .auth(let token) = message {
@@ -314,61 +399,35 @@ final class RemoteBroker {
 
         /// Main thread: facade calls touch AppKit state.
         private func handleAuthed(_ message: RemoteClientMessage) {
-            guard let broker else { return }
+            guard let broker, !hasFailed else { return }
             let facade = broker.facade
             switch message {
             case .auth:
                 break // handled above
             case .list:
                 send(.sessions(facade.listTabs()))
-            case .attach(let target, let cols, let rows):
-                detach()
-                switch facade.muxSession(target: target) {
-                case .failure(let failure):
-                    send(.error(code: failure.code.rawValue, message: failure.message))
-                case .success(let session):
-                    attached = session
-                    broker.attach(self, to: session, cols: cols, rows: rows)
-                    // ORDERING INVARIANT — `attached` precedes the replay
-                    // bytes; the client uses it to open its gate.
-                    //
-                    // A client switching panes must discard binary frames
-                    // still in flight from the pane it just left, or they
-                    // land on top of the freshly reset terminal. The only
-                    // marker it has for "everything after this belongs to
-                    // the new pane" is this ack, so the ack has to come
-                    // first — sent before `addSink` is even called, so no
-                    // binary frame for this session can possibly precede it.
-                    // (Sending it last, as this did originally, meant the
-                    // client's gate swallowed the entire scrollback replay
-                    // and every attach rendered a blank terminal.)
-                    send(.attached(target: target ?? "focused"))
-                    // Replay first, THEN resize: the SIGWINCH-triggered
-                    // redraw cleans up replay artifacts (spec). The gate
-                    // ensures live output can't overtake the replay blob
-                    // (see ReplayGate). Only the ack moved above; this
-                    // replay/resize order is unchanged.
-                    let gate = ReplayGate()
-                    replayGate = gate
-                    let replay = session.addSink(id: sinkID) { [weak self, weak gate] data in
-                        guard let self, let gate else { return }
-                        gate.handle(data) { self.sendBinary($0) }
-                    }
-                    if !replay.isEmpty { sendBinary(replay) }
-                    gate.markReplaySent { [weak self] in self?.sendBinary($0) }
-                    session.setRemoteGrid(cols: cols, rows: rows)
+            case .attach(let target, let streamId, let cols, let rows):
+                attach(target: target, streamId: streamId, cols: cols, rows: rows)
+            case .detach(let streamId):
+                guard streams[streamId] != nil else {
+                    protocolError("detach on unknown stream \(streamId)")
+                    return
                 }
-            case .detach:
-                detach()
-            case .resize(let cols, let rows):
-                if let session = attached {
-                    session.setRemoteGrid(cols: cols, rows: rows)
-                    broker.updateGrid(self, session: session, cols: cols, rows: rows)
-                    // A resize applies to the pty right now, so per the
-                    // design's "most recent attach/resize sets the grid"
-                    // rule it also takes writer ownership — see makeWriter.
-                    broker.makeWriter(self, session: session)
+                detach(streamId)
+            case .resize(let streamId, let cols, let rows):
+                guard var stream = streams[streamId] else {
+                    protocolError("resize on unknown stream \(streamId)")
+                    return
                 }
+                stream.cols = cols
+                stream.rows = rows
+                streams[streamId] = stream
+                stream.session.setRemoteGrid(cols: cols, rows: rows)
+                broker.updateGrid(self, session: stream.session, cols: cols, rows: rows)
+                // A resize applies to the pty right now, so per the
+                // design's "most recent attach/resize sets the grid"
+                // rule it also takes writer ownership — see makeWriter.
+                broker.makeWriter(self, session: stream.session)
             case .createTab(let cwd):
                 _ = facade.newTab(cwd: cwd, title: nil)
                 broker.broadcastSessions()
@@ -378,6 +437,76 @@ final class RemoteBroker {
                 } else {
                     broker.broadcastSessions()
                 }
+            case .paletteList, .paletteRun, .fsList, .fsCd, .fsOpen:
+                // The message types exist so the protocol is settled in one
+                // place; the handlers land in Tasks 5 (palette) and 6
+                // (filesystem). Answered rather than ignored so a client
+                // built against them gets a definite response instead of
+                // hanging — and NOT a protocol error, since these are valid
+                // v2 messages that this build simply cannot serve yet.
+                send(.error(code: "unsupported",
+                            message: "this message is not implemented yet"))
+            }
+        }
+
+        /// Main thread. Binds `streamId` to a pane for the life of the
+        /// stream.
+        private func attach(target: String?, streamId: UInt8,
+                            cols: UInt16, rows: UInt16) {
+            guard let broker else { return }
+            // No implicit detach: re-using a live id would swap the session
+            // out from under a stream the client still believes in, and the
+            // replay for the new pane would render into the old pane's
+            // terminal. The client detaches first.
+            guard streams[streamId] == nil else {
+                protocolError("stream \(streamId) is already attached")
+                return
+            }
+            guard streams.count < RemoteBroker.maxStreams else {
+                protocolError("too many streams (max \(RemoteBroker.maxStreams))")
+                return
+            }
+            switch broker.facade.muxSession(target: target) {
+            case .failure(let failure):
+                // Not a protocol error: the client named a pane that has
+                // gone away, which is ordinary and recoverable — the next
+                // `sessions` push tells it the truth.
+                send(.error(code: failure.code.rawValue, message: failure.message))
+            case .success(let session):
+                let sinkID = UUID()
+                let gate = ReplayGate()
+                streams[streamId] = Stream(session: session, sinkID: sinkID,
+                                           gate: gate, cols: cols, rows: rows)
+                broker.attach(self, to: session, cols: cols, rows: rows)
+                // ORDERING INVARIANT — `attached` precedes the replay
+                // bytes; the client uses it to open its gate.
+                //
+                // A client switching panes must discard binary frames
+                // still in flight from the pane it just left, or they
+                // land on top of the freshly reset terminal. The only
+                // marker it has for "everything after this belongs to
+                // the new pane" is this ack, so the ack has to come
+                // first — sent before `addSink` is even called, so no
+                // binary frame for this session can possibly precede it.
+                // (Sending it last, as this did originally, meant the
+                // client's gate swallowed the entire scrollback replay
+                // and every attach rendered a blank terminal.) Now per
+                // stream: every attach re-runs this, so a second pane
+                // opening on a connection that is already streaming gets
+                // the same guarantee.
+                send(.attached(target: target ?? "focused", streamId: streamId))
+                // Replay first, THEN resize: the SIGWINCH-triggered
+                // redraw cleans up replay artifacts (spec). The gate
+                // ensures live output can't overtake the replay blob
+                // (see ReplayGate) — one gate per stream, since each
+                // stream has its own replay to order against.
+                let replay = session.addSink(id: sinkID) { [weak self, weak gate] data in
+                    guard let self, let gate else { return }
+                    gate.handle(data) { self.sendBinary(streamId, $0) }
+                }
+                if !replay.isEmpty { sendBinary(streamId, replay) }
+                gate.markReplaySent { [weak self] in self?.sendBinary(streamId, $0) }
+                session.setRemoteGrid(cols: cols, rows: rows)
             }
         }
 
@@ -393,27 +522,46 @@ final class RemoteBroker {
         /// caller's input. Taking the same hop puts both on the same FIFO
         /// main queue, so the attach's deferred work is guaranteed to run
         /// first (found during Task 14: RemoteServer review).
-        func handleBinary(_ data: Data) {
+        func handleBinary(streamId: UInt8, _ data: Data) {
             guard let broker else { return }
             broker.main { [weak self] in
-                guard let self else { return }
-                // Defense in depth: `attached` should already imply
-                // `authed` (it's only ever set from the authed-only
-                // `.attach` case), but an explicit check here means a
-                // future change that sets `attached` from elsewhere can't
-                // accidentally open a shell to an unauthenticated socket.
-                // Re-checked at hop-execution time, not call time, since
-                // the socket could have been detached/closed by the time
-                // this runs.
+                guard let self, !self.hasFailed else { return }
+                // Defense in depth: a live stream should already imply
+                // `authed` (streams are only ever created from the
+                // authed-only `.attach` case), but an explicit check here
+                // means a future change that populates `streams` from
+                // elsewhere can't accidentally open a shell to an
+                // unauthenticated socket. Re-checked at hop-execution time,
+                // not call time, since the socket could have been
+                // detached/closed by the time this runs.
                 guard self.isAuthenticated else { return }
-                self.attached?.write(data)
+                guard let stream = self.streams[streamId] else {
+                    // Input naming no pane has no safe destination — with
+                    // several panes on one socket, guessing would type into
+                    // the wrong shell.
+                    self.protocolError("input on unknown stream \(streamId)")
+                    return
+                }
+                stream.session.write(data)
             }
         }
 
-        private func detach() {
-            guard let session = attached else { return }
-            session.removeSink(id: sinkID)
-            replayGate = nil
+        /// Main thread. Tears down one stream, leaving every other stream on
+        /// this connection untouched.
+        private func detach(_ streamId: UInt8) {
+            guard let stream = streams.removeValue(forKey: streamId) else { return }
+            stream.session.removeSink(id: stream.sinkID)
+
+            // Per-*session* bookkeeping (writer ownership, grid handoff) is
+            // keyed by connection, so it must only be unwound once this
+            // connection has no stream left on that session at all —
+            // otherwise closing one of two views of the same pane would
+            // revert it to the local grid while the other view is still
+            // rendering it.
+            let key = ObjectIdentifier(stream.session)
+            guard !streams.values.contains(where: { ObjectIdentifier($0.session) == key })
+            else { return }
+
             // detachTracking() itself hands grid ownership to any
             // remaining attacher (see SessionAttachment.order); it only
             // tells us to revert to the local grid once no one is left.
@@ -422,20 +570,29 @@ final class RemoteBroker {
             // bookkeeping went with it and no other connection can still be
             // driving this pane, so restore the local grid rather than
             // leaving the pty stranded at a remote size.
-            let shouldRestoreLocalGrid = broker?.detachTracking(self, from: session) ?? true
+            let shouldRestoreLocalGrid = broker?.detachTracking(self, from: stream.session) ?? true
             if shouldRestoreLocalGrid {
-                session.clearRemoteGrid()
+                stream.session.clearRemoteGrid()
             }
-            attached = nil
         }
 
         /// Called by `RemoteBroker.sessionExited` (already on main) for
         /// every connection still attached when the session's shell exits.
-        fileprivate func notifyExited() {
-            attached?.removeSink(id: sinkID)
-            replayGate = nil
-            send(.exited)
-            attached = nil
+        ///
+        /// Only the streams bound to *that* session are told and removed:
+        /// one pane closing must not tear down the other panes this
+        /// connection is showing. The broker has already dropped its
+        /// attachment record for the session, so there is no tracking left
+        /// to unwind here — matching the pre-multi-stream behaviour, which
+        /// also skipped `detachTracking` on this path.
+        fileprivate func notifyExited(session key: ObjectIdentifier) {
+            // Snapshot first: the loop mutates `streams`.
+            let dead = streams.filter { ObjectIdentifier($0.value.session) == key }
+            for (streamId, stream) in dead {
+                stream.session.removeSink(id: stream.sinkID)
+                streams.removeValue(forKey: streamId)
+                send(.exited(streamId: streamId))
+            }
         }
 
         /// Main-thread contract: routed through `broker.main` because a
@@ -461,7 +618,11 @@ final class RemoteBroker {
             }
             hop { [weak self] in
                 guard let self else { return }
-                self.detach()
+                // EVERY stream, not just the last one attached: a dropped
+                // socket must hand all the panes it held back to the local
+                // app.
+                // Snapshot the ids: `detach` mutates `streams`.
+                for streamId in Array(self.streams.keys) { self.detach(streamId) }
                 self.broker?.forget(self)
             }
         }
