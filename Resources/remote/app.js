@@ -211,6 +211,23 @@ function closeFocused() {
 }
 
 /**
+ * Splits the focused pane. `sideBySide` true puts the new pane to the right
+ * (the desktop's cmd+d), false below it (cmd+shift+d).
+ *
+ * Addressed by stream id rather than pane id so the server splits the pane
+ * this client is actually looking at. A stream that isn't attached is answered
+ * with not_found and the connection survives, but there is nothing to split
+ * then anyway, so don't send.
+ *
+ * @param {boolean} sideBySide
+ */
+function splitFocused(sideBySide) {
+  const streamId = focusedStreamId();
+  if (streamId === null) return;
+  client.send({ type: "split", streamId, sideBySide });
+}
+
+/**
  * The focused pane's live stream id, or null if it has none right now (no
  * pane focused, or its stream is still gated/detached). Never guess here:
  * `fs-cd`/`palette-run{kind:"command"}` on a streamId that isn't attached
@@ -683,6 +700,12 @@ window.addEventListener("keydown", (event) => {
     "next-tab": () => cycleTab(1),
     "prev-tab": () => cycleTab(-1),
     "next-pane": cycleFocusedPane,
+    // The desktop's cmd+d / cmd+shift+d, which the browser reserves for
+    // bookmarking. The new pane isn't rendered from here: the server splits
+    // and broadcasts `sessions`, and the layout re-renders from that, so the
+    // remote and the desktop agree about the tree.
+    "split-right": () => splitFocused(true),
+    "split-down": () => splitFocused(false),
     // The tmux rule: leader twice types one real leader into the shell.
     "literal": (data) => manager.sendInput(data),
   });

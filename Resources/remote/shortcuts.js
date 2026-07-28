@@ -38,17 +38,29 @@ export const LEADER_TIMEOUT_MS = 2000;
  * The digit row is a single entry here — one line in the help overlay — but
  * `matchBinding` expands it to a concrete `tab-1`..`tab-9` action.
  */
+// Keys mirror QuikTerm's own desktop mnemonics rather than tmux's window
+// keys: `t` for a new tab like cmd+t, `p` for the palette like cmd+shift+p,
+// `[`/`]` for the tab either side. The first release copied tmux (`c`/`n`/`p`
+// with the palette pushed onto a spare `,`), which meant the two halves of the
+// same app disagreed about what `p` meant. `c`, `n` and `,` still work as
+// unadvertised aliases so that muscle memory isn't punished; they are absent
+// from `display`, so help lists one key per action.
+//
+// `exact: true` marks a row whose key is case-significant — `d` and `D` are
+// different splits, and `matchBinding` lowercases everything else.
 export const SHORTCUTS = [
-  { action: "new-tab",   display: "c",     keys: ["c"], label: "New tab",         desktop: "cmd+t" },
-  { action: "close",     display: "x",     keys: ["x"], label: "Close pane/tab",  desktop: "cmd+w" },
-  { action: "tab",       display: "1..9",  keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+  { action: "new-tab",     display: "t",     keys: ["t", "c"], label: "New tab",        desktop: "cmd+t" },
+  { action: "close",       display: "x",     keys: ["x"], label: "Close pane/tab",      desktop: "cmd+w" },
+  { action: "tab",         display: "1..9",  keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
     label: "Tab 1..9", desktop: "cmd+1..9", expand: (key) => `tab-${key}` },
-  { action: "next-tab",  display: "n",     keys: ["n"], label: "Next tab",        desktop: "ctrl+tab" },
-  { action: "prev-tab",  display: "p",     keys: ["p"], label: "Previous tab",    desktop: "ctrl+shift+tab" },
-  { action: "next-pane", display: "o",     keys: ["o"], label: "Next pane",       desktop: "—" },
-  { action: "palette",   display: ",",     keys: [","], label: "Palette",         desktop: "cmd+shift+p" },
-  { action: "files",     display: "f",     keys: ["f"], label: "File browser",    desktop: "cmd+shift+f" },
-  { action: "help",      display: "?",     keys: ["?"], label: "Help",            desktop: "cmd+h" },
+  { action: "next-tab",    display: "]",     keys: ["]", "n"], label: "Next tab",       desktop: "ctrl+tab" },
+  { action: "prev-tab",    display: "[",     keys: ["["], label: "Previous tab",        desktop: "ctrl+shift+tab" },
+  { action: "next-pane",   display: "o",     keys: ["o"], label: "Next pane",           desktop: "—" },
+  { action: "split-right", display: "d",     keys: ["d"], label: "Split right",         desktop: "cmd+d", exact: true },
+  { action: "split-down",  display: "D",     keys: ["D"], label: "Split down",          desktop: "cmd+shift+d", exact: true },
+  { action: "palette",     display: "p",     keys: ["p", ","], label: "Palette",        desktop: "cmd+shift+p" },
+  { action: "files",       display: "f",     keys: ["f"], label: "File browser",        desktop: "cmd+shift+f" },
+  { action: "help",        display: "?",     keys: ["?"], label: "Help",                desktop: "cmd+h" },
 ];
 
 /**
@@ -180,8 +192,14 @@ export function matchBinding(event) {
   if (!event || event.ctrlKey || event.altKey || event.metaKey) return null;
   const raw = typeof event.key === "string" ? event.key : "";
   if (raw.length !== 1) return null; // "Enter", "ArrowUp", …: not a binding
+  // Case-significant rows first, against the character as typed: `D` would
+  // otherwise lowercase to `d` and both splits would collapse onto one key.
+  for (const row of SHORTCUTS) {
+    if (row.exact && row.keys.includes(raw)) return row.action;
+  }
   const key = raw.toLowerCase();
   for (const row of SHORTCUTS) {
+    if (row.exact) continue;
     if (row.keys.includes(key)) return row.expand ? row.expand(key) : row.action;
   }
   return null;

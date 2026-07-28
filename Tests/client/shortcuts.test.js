@@ -38,10 +38,10 @@ function plain(key, over = {}) {
 test("SHORTCUTS is the leader binding table, in the order the design lists", () => {
   assert.deepStrictEqual(SHORTCUTS.map((s) => s.action), [
     "new-tab", "close", "tab", "next-tab", "prev-tab",
-    "next-pane", "palette", "files", "help",
+    "next-pane", "split-right", "split-down", "palette", "files", "help",
   ]);
   assert.deepStrictEqual(SHORTCUTS.map((s) => s.display), [
-    "c", "x", "1..9", "n", "p", "o", ",", "f", "?",
+    "t", "x", "1..9", "]", "[", "o", "d", "D", "p", "f", "?",
   ]);
   for (const row of SHORTCUTS) {
     assert.ok(Array.isArray(row.keys) && row.keys.length > 0, `${row.action} needs keys`);
@@ -59,7 +59,7 @@ test("no binding is a bare ctrl+shift chord any more — the table is single key
 });
 
 test("webLabel reads 'leader then <key>' for every row", () => {
-  assert.strictEqual(webLabel(SHORTCUTS[0]), "leader then c");
+  assert.strictEqual(webLabel(SHORTCUTS[0]), "leader then t");
   assert.strictEqual(webLabel(SHORTCUTS.find((s) => s.action === "tab")), "leader then 1..9");
   for (const row of SHORTCUTS) assert.match(webLabel(row), /^leader then /);
 });
@@ -108,12 +108,30 @@ test("leaderBytes is the control byte the shell would have seen", () => {
 
 test("matchBinding maps a follow key to its action", () => {
   const cases = [
-    ["c", "new-tab"], ["x", "close"], ["n", "next-tab"], ["p", "prev-tab"],
-    ["o", "next-pane"], [",", "palette"], ["f", "files"], ["?", "help"],
+    ["t", "new-tab"], ["x", "close"], ["]", "next-tab"], ["[", "prev-tab"],
+    ["o", "next-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
   ];
   for (const [key, action] of cases) {
     assert.strictEqual(matchBinding(ev({ key })), action, `${key} -> ${action}`);
   }
+});
+
+test("the tmux-era keys still work as unadvertised aliases", () => {
+  for (const [key, action] of [["c", "new-tab"], ["n", "next-tab"], [",", "palette"]]) {
+    assert.strictEqual(matchBinding(ev({ key })), action, `alias ${key} -> ${action}`);
+  }
+  // …but `p` was reclaimed by the palette, so it must no longer step back a tab.
+  assert.notStrictEqual(matchBinding(ev({ key: "p" })), "prev-tab");
+  // Aliases stay out of help: one key per action is displayed.
+  const displays = SHORTCUTS.map((s) => s.display);
+  for (const alias of ["c", "n", ","]) assert.ok(!displays.includes(alias), `${alias} shown`);
+});
+
+test("split keys are case-significant: d splits right, shift+d splits down", () => {
+  assert.strictEqual(matchBinding(ev({ key: "d" })), "split-right");
+  assert.strictEqual(matchBinding(ev({ key: "D", shiftKey: true })), "split-down");
+  // The lowercase pass must not swallow `D` into split-right.
+  assert.notStrictEqual(matchBinding(ev({ key: "D", shiftKey: true })), "split-right");
 });
 
 test("digits 1..9 expand to tab-1..tab-9; 0 is unbound", () => {
@@ -176,8 +194,9 @@ test("leader then , opens the palette, consumes the key and disarms", () => {
 
 test("every binding fires through the leader", () => {
   const cases = [
-    ["c", "new-tab"], ["x", "close"], ["n", "next-tab"], ["p", "prev-tab"],
-    ["o", "next-pane"], [",", "palette"], ["f", "files"], ["?", "help"],
+    ["t", "new-tab"], ["x", "close"], ["]", "next-tab"], ["[", "prev-tab"],
+    ["o", "next-pane"], ["p", "palette"], ["f", "files"], ["?", "help"],
+    ["d", "split-right"], ["D", "split-down"],
     ["1", "tab-1"], ["9", "tab-9"],
   ];
   for (const [key, action] of cases) {
