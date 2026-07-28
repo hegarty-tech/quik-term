@@ -42,14 +42,53 @@ Toggling `enabled` and using "Reload Config" takes effect immediately, no
 relaunch needed.
 
 **Transport security is your responsibility, not this server's** — it
-speaks plain HTTP/WS with a bearer token, no TLS. Two supported setups:
+speaks plain HTTP/WS with a bearer token, no TLS of its own.
 
-- Bind to a [Tailscale](https://tailscale.com) tailnet IP (`bind =
-  "100.x.y.z"`) and rely on the tailnet's own encryption — the simplest
-  option, no separate proxy.
-- Keep `bind = "127.0.0.1"` and run `tailscale serve 7677` in front of it,
-  which gets you HTTPS (and the clipboard/other browser APIs that require
-  a secure context) at the cost of an extra hop.
+### Recommended: `tailscale serve`
+
+Keep the server on loopback and let [Tailscale](https://tailscale.com)
+terminate TLS in front of it:
+
+    # config.toml
+    [remote]
+    enabled = true
+    bind = "127.0.0.1"
+    port = 7677
+
+    tailscale serve --bg --https=443 http://127.0.0.1:7677
+
+This is the recommended setup for three concrete reasons:
+
+- **A real certificate.** You get `https://<machine>.<tailnet>.ts.net`
+  with a genuine Let's Encrypt certificate, so no browser warnings and no
+  certificate to install on every phone.
+- **Works beyond the LAN.** Any device on your tailnet reaches it from
+  anywhere — coffee shop, phone on cellular — without exposing a port to
+  the internet. Nothing but loopback is ever listening locally.
+- **Enables the clipboard.** `navigator.clipboard` (and other browser APIs)
+  only exist in a *secure context*. Over plain HTTP to a LAN IP, they are
+  simply absent, so copy-on-select in the browser terminal silently does
+  nothing. Over HTTPS it works.
+
+Then open `https://<machine>.<tailnet>.ts.net/#<token>`, taking the token
+from `~/.config/quik-term/remote-token`.
+
+### Alternative: plain LAN
+
+Binding directly to a LAN or tailnet address also works:
+
+    [remote]
+    enabled = true
+    bind = "192.168.1.20"   # or a 100.x.y.z tailnet IP
+    port = 7677
+
+**Caveat: this is plaintext.** Everything — keystrokes, terminal output,
+and the bearer token in the WebSocket handshake — crosses the network
+unencrypted, readable by anything else on that network. A tailnet address
+is a reasonable middle ground (WireGuard encrypts the hop even though the
+server speaks HTTP), but it is still not a secure context, so the browser
+clipboard stays unavailable. A LAN IP has neither property; use it only on
+a network you trust, and prefer `tailscale serve`.
 
 Don't bind to `0.0.0.0` or a public interface — the auth token is the only
 thing standing between anyone who can reach the port and your shells.
@@ -59,15 +98,59 @@ true) copies a `http://bind:port/#token` link — paste it straight into a
 browser. The token rides in the URL fragment, so it's never sent in a
 request line, log, or Referer header.
 
-What works from the browser: the tab strip mirrors the panel's tabs;
-clicking one attaches with full scrollback replay; typing, scrolling, and
-the "+"/"×" tab controls all work and stay in sync with the desktop app;
-an on-screen accessory row on iOS gives you Esc/Ctrl/arrow keys that a
-software keyboard doesn't have. Resize is tmux-style "remote wins": the
-pane's real grid follows whichever attached client (desktop panel or a
-browser tab) last reported its size, and the others reflow to match while
-attached, recovering their own size once nothing remote is looking at
-that pane.
+### The browser UI
+
+The browser client is a full mirror of the panel, not a single terminal:
+
+- **Tab strip** — one button per *tab* (not per pane), labelled with the
+  tab's name and accented with its colour, plus a badge showing the pane
+  count on split tabs. Internal pane ids never appear in the UI.
+- **Splits** — a split tab renders as real side-by-side (or stacked)
+  terminals in the browser, at the same ratios the desktop is showing, and
+  **every visible pane streams live at once**: a build log next to a shell
+  updates in both. Dividers drag to re-balance the browser's view only —
+  a remote drag never restructures the desktop layout.
+- **Narrow screens** — below ~700px the split collapses to one full-width
+  pane plus a pane switcher under the tab strip, because a terminal under
+  ~40 columns is unusable. Tap a pane's name to bring it forward.
+- **Command palette** — your saved commands, saved tabs, "Save Tab As…",
+  and Reload Config. Destructive app actions (Quit, Hide Panel, Edit
+  Config) are deliberately not exposed remotely.
+- **File browser** — walk the Mac's filesystem; Return on a folder `cd`s
+  the focused pane, Return on a file opens it in the Mac's default app
+  (honouring `[open_with]`). File *contents* never cross the network.
+- **Help overlay** — the binding table below, generated from the same
+  source as the shortcut handler so the two can't drift.
+
+Typing, scrolling, and the "+"/"×" tab controls stay in sync with the
+desktop app. An on-screen accessory row on iOS supplies Esc/Ctrl/arrow
+keys a software keyboard lacks, plus buttons for the palette, files and
+help — those chords can't be typed on a phone.
+
+Resize is tmux-style "remote wins": the pane's real grid follows whichever
+attached client (desktop panel or a browser tab) last reported its size,
+and the others reflow to match while attached, recovering their own size
+once nothing remote is looking at that pane.
+
+### Keyboard shortcuts (browser)
+
+The desktop's `cmd+…` chords are taken by the browser itself, so the web
+client uses `ctrl+shift+…` instead. Anything not listed falls through to
+the terminal.
+
+| Action | Web | Desktop equivalent |
+|---|---|---|
+| New tab | `ctrl+shift+T` | `cmd+t` |
+| Close pane/tab | `ctrl+shift+W` | `cmd+w` |
+| Select tab 1..9 | `ctrl+shift+1..9` | `cmd+1..9` |
+| Cycle tab | `ctrl+shift+Tab` | `ctrl+tab` |
+| Next pane | `ctrl+shift+]` | — |
+| Command palette | `ctrl+shift+P` | `cmd+shift+p` |
+| File browser | `ctrl+shift+F` | `cmd+shift+f` |
+| Help overlay | `ctrl+shift+H` | `cmd+h` |
+
+`Esc` closes whichever overlay is open and returns focus to the pane you
+were typing in.
 
 ## Build
 
@@ -274,3 +357,14 @@ MIT-licensed [toml++](https://github.com/marzer/tomlplusplus)); see
   had little real-world testing — report issues.
 - No scrollback restore.
 - Session state: `~/Library/Application Support/QuikTerm/session.json`.
+- The browser cannot *create* or *close* splits, reorder tabs, edit tab
+  colours, edit commands/saved tabs, or transfer files. Existing splits
+  render and `ctrl+shift+W` closes a pane; everything else is read-and-run.
+- Every path QuikTerm owns is rooted at `$QUIKTERM_HOME` when that is set
+  (config, session store, remote token, control socket). It exists so a
+  test or verification instance can run beside your real one without
+  touching it. Redirecting only `$HOME` does **not** work — the app
+  resolves its home through the directory service — and is worse than
+  doing nothing, because such an instance reads your real session, re-runs
+  your saved commands, and rebinds the control socket your `quikterm` CLI
+  talks to.

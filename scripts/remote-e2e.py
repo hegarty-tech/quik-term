@@ -12,8 +12,10 @@ each tab's saved `command`, which can mean re-executing arbitrary CLIs
 project directories with no confirmation prompt. This script protects
 against that by:
 
-  1. Refusing to run at all if a QuikTerm instance is already running (it
-     would otherwise attach to and tear down the user's live session).
+  1. Refusing to run at all if a QuikTerm instance is already using the
+     same home (it would otherwise attach to and tear down a live
+     session). Instances rooted at a DIFFERENT home are left strictly
+     alone — never signalled, never counted as orphans.
   2. Backing up session.json, config.toml, and the remote-token file to
      timestamped copies BEFORE writing anything.
   3. Writing a minimal empty session (no tabs, no saved commands) and a
@@ -29,6 +31,17 @@ installed) — mirrors the framing RemoteServerTests already exercises
 against WebSocketCodec/WebSocketFrameDecoder in
 Sources/QuikTermCore/Remote/WebSocketCodec.swift.
 
+ISOLATION: set QUIKTERM_HOME to run against a scratch directory instead of
+the real `~`, leaving a live QuikTerm untouched. Both this script and the
+app it launches honour it (see `quikterm_home` and QuikPaths.swift).
+Redirecting only $HOME is NOT enough and is actively dangerous: the app
+resolves its home through the directory service, so it would read the real
+user's session, re-run their saved commands, and rebind the control socket
+their `quikterm` CLI depends on, while this script dutifully backed up a
+scratch directory nothing ever touched.
+
+    QUIKTERM_HOME=/tmp/qt-e2e python3 scripts/remote-e2e.py
+
 Usage:
     python3 scripts/remote-e2e.py [--port 47677] [--app-binary PATH]
 
@@ -42,6 +55,7 @@ import filecmp
 import hashlib
 import json
 import os
+import pwd
 import shutil
 import signal
 import socket
@@ -55,9 +69,43 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_PORT = 47677
-SESSION_PATH = Path.home() / "Library/Application Support/QuikTerm/session.json"
-CONFIG_PATH = Path.home() / ".config/quik-term/config.toml"
-TOKEN_PATH = Path.home() / ".config/quik-term/remote-token"
+
+
+def passwd_home() -> Path:
+    """The real home from the directory service, ignoring `$HOME`.
+
+    This — not `Path.home()` — is what a QuikTerm instance with no
+    `QUIKTERM_HOME` resolves to, because the Swift side goes through
+    `FileManager.homeDirectoryForCurrentUser`/`getpwuid` and never reads the
+    environment. Using `Path.home()` here instead would make this script
+    conclude that the user's real instance lives at whatever `$HOME` this
+    script happens to have been given, and refuse to run because it looked
+    like a collision with itself.
+    """
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def quikterm_home() -> Path:
+    """The home QuikTerm roots its files at — `$QUIKTERM_HOME` when set.
+
+    Must agree with `QuikPaths` on the Swift side (see
+    Sources/QuikTermControl/QuikPaths.swift), because this script both
+    backs up those files and launches the app that reads them. Note that
+    `$HOME` alone is NOT enough on the Swift side: the app resolves its
+    home through the directory service, so an app launched with only
+    `$HOME` redirected happily reads — and rebinds the control socket of —
+    the real user's instance while this script backs up a scratch
+    directory that nothing ever touches. `QUIKTERM_HOME` is the override
+    both sides honour.
+    """
+    override = os.environ.get("QUIKTERM_HOME", "").strip()
+    return Path(override).expanduser() if override else passwd_home()
+
+
+HOME = quikterm_home()
+SESSION_PATH = HOME / "Library/Application Support/QuikTerm/session.json"
+CONFIG_PATH = HOME / ".config/quik-term/config.toml"
+TOKEN_PATH = HOME / ".config/quik-term/remote-token"
 APP_PROCESS_PATTERN = r"MacOS/QuikTerm$"
 
 PASS: list = []
@@ -192,43 +240,104 @@ def print_restore_report(results: list[dict]) -> bool:
 # Process management
 # --------------------------------------------------------------------------
 
-def already_running() -> bool:
-    result = subprocess.run(["pgrep", "-f", APP_PROCESS_PATTERN],
+def pids_matching(pattern: str) -> "list[int]":
+    result = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    if result.returncode != 0:
+        return []
+    return [int(p) for p in result.stdout.split() if p.strip().isdigit()]
+
+
+def process_home(pid: int) -> "Path | None":
+    """The home `pid` is rooted at, read from its actual environment.
+
+    `ps -Eww` prints a process's environment for processes owned by the
+    same user, which is what lets this script tell "an instance sharing my
+    files" apart from "the user's real instance, which I must not touch".
+    Returns None when the environment can't be read (a foreign or exited
+    process) — treated by callers as "not mine", the safe direction.
+    """
+    result = subprocess.run(["ps", "-Eww", "-p", str(pid), "-o", "command="],
                             capture_output=True, text=True)
-    return result.returncode == 0 and result.stdout.strip() != ""
+    if result.returncode != 0:
+        return None
+    for token in result.stdout.split():
+        if token.startswith("QUIKTERM_HOME="):
+            value = token.split("=", 1)[1].strip()
+            return Path(value).expanduser() if value else None
+    # No override in its environment: that instance resolves the passwd
+    # home, whatever $HOME it was launched with.
+    return passwd_home()
 
 
-def force_kill_stray_processes() -> None:
+def instances_sharing_our_home() -> "list[int]":
+    """QuikTerm pids rooted at the same home as this run.
+
+    Only these matter. The original check refused to run whenever ANY
+    QuikTerm process existed, which is right when this script operates on
+    the real `~` (it would tear down live work) but wrong under
+    `QUIKTERM_HOME`: an instance rooted elsewhere shares no config, no
+    session store, no token and no control socket with us, and killing or
+    refusing because of it would be a false positive. Comparing resolved
+    homes keeps the original protection exactly where it applied before —
+    with no override set, `process_home` returns the real home for every
+    instance and this behaves identically to the old check.
+    """
+    ours = HOME.resolve()
+    shared = []
+    for pid in pids_matching(APP_PROCESS_PATTERN):
+        home = process_home(pid)
+        if home is not None and home.resolve() == ours:
+            shared.append(pid)
+    return shared
+
+
+def already_running() -> bool:
+    return len(instances_sharing_our_home()) > 0
+
+
+def force_kill_stray_processes(baseline_relays: "set[int]") -> None:
     """Self-test-only safety net: the `quit_app` injection mode means
     `run_once()` never actually signals the real process it launched (the
     injected exception fires before `proc.send_signal(...)` runs at all).
     Bypasses `quit_app` entirely and kills by pattern so a self-test run
     never leaves a live QuikTerm/QuikTermRelay process behind between
-    iterations — cheap no-op when nothing matches."""
-    for pattern in (APP_PROCESS_PATTERN, "QuikTermRelay"):
-        result = subprocess.run(["pgrep", "-f", pattern],
-                                capture_output=True, text=True)
-        if result.returncode != 0:
-            continue
-        for pid_str in result.stdout.strip().splitlines():
-            if not pid_str:
-                continue
-            try:
-                os.kill(int(pid_str), signal.SIGKILL)
-            except (ValueError, ProcessLookupError):
-                pass
+    iterations — cheap no-op when nothing matches.
+
+    Scoped to instances rooted at OUR home, and to relays spawned after
+    `baseline_relays` was captured. It used to kill every QuikTerm and
+    every QuikTermRelay on the machine by pattern, which under
+    `QUIKTERM_HOME` would kill the user's real session — including every
+    shell running in it — as a side effect of a test tidying up."""
+    for pid in instances_sharing_our_home():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ValueError, ProcessLookupError):
+            pass
+    for pid in find_relay_pids(baseline_relays):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ValueError, ProcessLookupError):
+            pass
     time.sleep(1)
 
 
-def find_relay_pids() -> list[str]:
-    result = subprocess.run(["pgrep", "-f", "QuikTermRelay"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        return []
-    return [p for p in result.stdout.strip().splitlines() if p]
+def find_relay_pids(baseline: "set[int] | None" = None) -> "list[int]":
+    """Relay pids that appeared after `baseline` was captured.
+
+    Relays are re-parented to launchd once the app that spawned them dies,
+    so "is it a descendant of the app we launched?" stops being answerable
+    at exactly the moment the orphan check needs it. A pid snapshot taken
+    before launch does stay answerable, and it also keeps the user's own
+    long-running relays (20 of them, on a machine with a live instance)
+    from being counted as orphans of this run."""
+    current = set(pids_matching("QuikTermRelay"))
+    if baseline is not None:
+        current -= baseline
+    return sorted(current)
 
 
-def quit_app(proc: "subprocess.Popen | None", timeout: float = 10.0) -> None:
+def quit_app(proc: "subprocess.Popen | None", baseline_relays: "set[int]",
+             timeout: float = 10.0) -> None:
     if _INJECT_FAILURE == "quit_app":
         # Simulates the real TOCTOU hazard this guards against: the app
         # exits on its own (crash, user quit) between our poll() check and
@@ -257,7 +366,7 @@ def quit_app(proc: "subprocess.Popen | None", timeout: float = 10.0) -> None:
         proc.kill()
         proc.wait(timeout=5)
     time.sleep(1)  # let async pty/relay teardown finish
-    relay_pids = find_relay_pids()
+    relay_pids = find_relay_pids(baseline_relays)
     check("7. quikterm process exited", proc.poll() is not None,
           f"poll()={proc.poll()}")
     check("7. no orphan QuikTermRelay processes after quit",
@@ -298,9 +407,16 @@ class WS:
         ).decode()
         assert expected_accept.encode() in header, "Sec-WebSocket-Accept mismatch"
         self._buf = bytearray(rest)
+        # Terminal bytes seen while waiting for a control reply, kept per
+        # stream instead of dropped. Waiting for stream 1's `attached` means
+        # reading past stream 0's replay, and discarding it there would make
+        # "did stream 0 replay its scrollback?" unanswerable a moment later —
+        # the frames are gone. `collect_streams` drains this first.
+        self.spill: "dict[int, bytes]" = {}
         # Server sends a `hello` text frame immediately on open
-        # (RemoteBroker.open -> connection.send(.hello(version: 1))) —
-        # consume it here so callers don't have to special-case it.
+        # (RemoteBroker.open -> connection.send(.hello(version: 2))) —
+        # consume it here so callers don't have to special-case it. Kept on
+        # the instance so a check can assert the advertised version.
         self.hello = self.recv_text()
 
     def send_frame(self, opcode: int, payload: bytes) -> None:
@@ -415,6 +531,7 @@ class WS:
         `self._buf`, and the next `recv_frame` re-parses from the start of
         that buffer."""
         drained = 0
+        self.spill = {}  # an explicit fence discards spill too, by definition
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -424,11 +541,126 @@ class WS:
                 return drained
         return drained
 
+    # --- protocol v2: binary frames carry a one-byte stream id prefix ------
+    #
+    # Both directions. Everything after that first byte is terminal data, so
+    # a single socket carries every pane of a split tab at once and the
+    # prefix is what says which pane a byte belongs to. Sending an
+    # unprefixed frame (what v1 did) silently addresses whichever stream
+    # happens to match its first byte.
+
+    def send_stream(self, stream_id: int, data: bytes) -> None:
+        self.send_binary(bytes([stream_id]) + data)
+
+    def collect_streams(self, markers: "dict[int, bytes]",
+                        timeout: float = 20.0) -> "dict[int, bytes]":
+        """Reads until every stream in `markers` has shown its marker.
+
+        Returns the bytes accumulated PER STREAM, demultiplexed by the
+        prefix — so a caller can assert both that a marker arrived on the
+        stream it was typed into and that it did NOT arrive on any other,
+        which is the whole point of multiplexing and is invisible to a test
+        that only concatenates everything it receives.
+        """
+        collected: "dict[int, bytes]" = {sid: b"" for sid in markers}
+        for sid, data in self.spill.items():
+            collected[sid] = collected.get(sid, b"") + data
+        self.spill = {}
+        if all(markers[s] in collected.get(s, b"") for s in markers):
+            return collected
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            remaining = deadline - time.time()
+            try:
+                opcode, payload = self.recv_frame(timeout=max(0.05, remaining))
+            except (socket.timeout, OSError):
+                break
+            if opcode != 0x2 or not payload:
+                continue
+            sid, data = payload[0], payload[1:]
+            collected.setdefault(sid, b"")
+            collected[sid] += data
+            if all(markers[s] in collected.get(s, b"") for s in markers):
+                break
+        return collected
+
+    def attach_stream(self, stream_id: int, target: str,
+                      cols: int = 80, rows: int = 24) -> "tuple[bool, int]":
+        """Attaches `target` on `stream_id` and reports whether the
+        `attached` ack arrived before any binary frame for that stream.
+
+        The ordering is load-bearing: panes.js opens each stream gated and
+        drops bytes until its own ack, so a replay that beats the ack is
+        discarded and the pane renders blank forever (a shell sitting at a
+        prompt emits nothing further). Counted PER STREAM — a shared counter
+        would let stream 1's replay excuse stream 0's ordering bug.
+
+        @returns (ack_seen, binary_frames_for_this_stream_before_the_ack)
+        """
+        self.send_text({"type": "attach", "target": target, "streamId": stream_id,
+                        "cols": cols, "rows": rows})
+        early = 0
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                opcode, payload = self.recv_frame(timeout=max(0.05, deadline - time.time()))
+            except (socket.timeout, OSError):
+                break
+            if opcode == 0x1:
+                obj = json.loads(payload.decode())
+                if obj.get("type") == "attached" and obj.get("streamId") == stream_id:
+                    return True, early
+                continue  # `sessions` broadcasts and other streams' acks interleave
+            if opcode == 0x2 and payload:
+                if payload[0] == stream_id:
+                    early += 1
+                # Kept, not dropped: this is another stream's replay landing
+                # while we wait, and it is exactly what the caller checks next.
+                self.spill[payload[0]] = self.spill.get(payload[0], b"") + payload[1:]
+        return False, early
+
     def close(self) -> None:
         try:
             self.sock.close()
         except OSError:
             pass
+
+
+def control_cli(app_binary: Path, *args: str) -> "tuple[int, str]":
+    """Runs the bundled `QuikTermCLI` against the instance rooted at HOME.
+
+    QUIKTERM_HOME is passed explicitly so the CLI finds the scratch
+    instance's control socket rather than the real user's — see
+    QuikPaths.controlSocket.
+    """
+    cli = app_binary.parent / "QuikTermCLI"
+    env = dict(os.environ)
+    env["QUIKTERM_HOME"] = str(HOME)
+    result = subprocess.run([str(cli), *args], capture_output=True, text=True,
+                            env=env, timeout=20)
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
+def find_split(node: "dict | None") -> "dict | None":
+    """The first `split` node anywhere in a layout tree, or None."""
+    if not isinstance(node, dict):
+        return None
+    if "split" in node:
+        return node["split"]
+    return None
+
+
+def layout_leaves(node: "dict | None") -> "list[str]":
+    """Every leaf's pane id, left-to-right / top-to-bottom."""
+    if not isinstance(node, dict):
+        return []
+    if "leaf" in node:
+        pane = node["leaf"].get("pane")
+        return [pane] if pane else []
+    split = node.get("split")
+    if not isinstance(split, dict):
+        return []
+    return layout_leaves(split.get("first")) + layout_leaves(split.get("second"))
 
 
 # --------------------------------------------------------------------------
@@ -448,7 +680,7 @@ def wait_for_http_ready(host: str, port: int, timeout: float = 20.0) -> bool:
     return False
 
 
-def run_protocol_checks(host: str, port: int) -> None:
+def run_protocol_checks(host: str, port: int, app_binary: Path) -> None:
     if _INJECT_FAILURE == "protocol_checks":
         # Simulates the checks themselves blowing up mid-run (bad
         # response, protocol assertion, network hiccup) AFTER the app is
@@ -487,7 +719,7 @@ def run_protocol_checks(host: str, port: int) -> None:
     msg = boot.recv_text()
     check("6a. bootstrap wrong-token auth rejected (error frame)",
           msg.get("type") == "error", f"got {msg}")
-    boot.send_text({"type": "attach", "cols": 80, "rows": 24})
+    boot.send_text({"type": "attach", "streamId": 0, "cols": 80, "rows": 24})
     msg2 = boot.recv_text()
     check("6a. attach on unauthenticated connection rejected",
           msg2.get("type") == "error" and msg2.get("code") == "unauthorized", f"got {msg2}")
@@ -528,73 +760,179 @@ def run_protocol_checks(host: str, port: int) -> None:
             break
     check("3. found a pane id in sessions", pane_id is not None, f"tabs={tabs}")
 
-    # --- Step 4: attach + input/output roundtrip (THE core proof) ---
-    ws.send_text({"type": "attach", "target": pane_id, "cols": 80, "rows": 24})
-    # ORDERING INVARIANT: RemoteBroker.Connection sends the "attached" text
-    # ack BEFORE the scrollback-replay binary frame(s) (see handleAuthed's
-    # .attach case). The web client resets its terminal on attach and drops
-    # binary frames until the ack arrives — frames still in flight from the
-    # pane it just left would otherwise land on the new pane's screen — so
-    # the ack is its only marker for "everything after this is the new
-    # session". With the replay first, the client discards the whole
-    # scrollback and shows a blank terminal. Step 4c below pins this order
-    # explicitly; recv_message here skips binary frames, and also any
-    # unsolicited `sessions` broadcast that happens to race the ack (see
-    # note above — this raced in practice on a real run of this script).
-    attached_msg = ws.recv_message("attached", timeout=10)
-    check("4. attach -> attached", attached_msg is not None, f"got {attached_msg}")
+    check("3. hello advertises protocol version 2",
+          ws.hello.get("version") == 2, f"hello={ws.hello}")
 
-    marker = f"remote-e2e-{os.getpid()}-{int(time.time())}"
-    cmd = f"echo {marker}\n"
-    ws.send_binary(cmd.encode())
-    found = ws.recv_binary_containing(marker.encode(), timeout=15)
-    check("4. echoed marker returned on binary frame (browser->server->broker->pty->shell->back)",
-          found is not None, f"marker={marker!r} not seen")
+    # --- Step 3b: split a tab via the control CLI, then read the layout back --
+    # The `layout` tree is what the browser renders splits from; before v2 it
+    # did not exist on the wire at all and every pane showed up as a flat
+    # button. Splitting through the CLI (rather than fabricating a session
+    # file) means the tree is produced by the live PaneSplitView the desktop
+    # is actually showing, ratio included.
+    rc, out = control_cli(app_binary, "split", pane_id, "right", "--name", "watcher")
+    check("3b. control CLI split succeeded", rc == 0, f"rc={rc} out={out!r}")
 
-    # --- Step 4c: re-attach ordering — `attached` MUST precede replay bytes ---
-    # This is the exact invariant app.js depends on: it resets the terminal
-    # in attach() and gates binary frames until the ack, so any replay byte
-    # arriving before the ack is silently discarded and the pane renders
-    # blank. A shell sitting at a prompt emits nothing more, so it stays
-    # blank. This also covers reconnect-after-drop, which is how a client
-    # dropped for lagging is supposed to recover. Asserted on a RE-attach
-    # so the pane is guaranteed to have produced output already (the marker
-    # echoed in step 4 is in the ring).
+    ws.send_text({"type": "list"})
+    split_sessions = ws.recv_message(
+        "sessions", timeout=10,
+        predicate=lambda obj: any(find_split(t.get("layout")) for t in obj.get("tabs", [])))
+    check("3b. sessions carries a split layout after the split",
+          split_sessions is not None, f"got {split_sessions}")
+
+    split_tab = None
+    for tab in (split_sessions or {}).get("tabs", []):
+        if find_split(tab.get("layout")):
+            split_tab = tab
+            break
+    split = find_split((split_tab or {}).get("layout"))
+    check("3b. the split node names both children", split is not None
+          and isinstance(split.get("first"), dict) and isinstance(split.get("second"), dict),
+          f"split={split}")
+    check("3b. `right` produces a side-by-side split",
+          bool((split or {}).get("sideBySide")), f"split={split}")
+    ratio = (split or {}).get("ratio")
+    check("3b. the split carries a live ratio strictly between 0 and 1",
+          isinstance(ratio, (int, float)) and 0 < ratio < 1, f"ratio={ratio}")
+
+    leaves = layout_leaves((split_tab or {}).get("layout"))
+    check("3b. the layout tree has exactly two leaves", len(leaves) == 2, f"leaves={leaves}")
+    pane_ids = {p["id"] for p in (split_tab or {}).get("panes", [])}
+    check("3b. every layout leaf names a pane that `sessions` also lists",
+          set(leaves) <= pane_ids and len(leaves) == 2, f"leaves={leaves} panes={pane_ids}")
+    titles = {p.get("title") for p in (split_tab or {}).get("panes", [])}
+    check("3b. the named pane's custom title reaches the client",
+          "watcher" in titles, f"titles={titles}")
+
+    pane_a, pane_b = (leaves + [None, None])[:2]
+
+    # --- Step 4: TWO panes of one tab, one socket, streams 0 and 1 ----------
+    # The v2 headline: a split tab streams both panes live over a single
+    # connection, addressed by a one-byte prefix. Attaching both here and
+    # asserting each marker comes back on its own stream — and on no other —
+    # is what distinguishes real multiplexing from "the last attach wins",
+    # which is what v1 did and what a single-stream test cannot tell apart.
+    ack_a, early_a = ws.attach_stream(0, pane_a)
+    ack_b, early_b = ws.attach_stream(1, pane_b)
+    check("4. first pane attached on stream 0", ack_a)
+    check("4. second pane attached on stream 1 over the SAME socket", ack_b)
+    check("4. stream 0's ack precedes every binary frame for stream 0",
+          early_a == 0, f"{early_a} early frame(s)")
+    check("4. stream 1's ack precedes every binary frame for stream 1",
+          early_b == 0, f"{early_b} early frame(s)")
+
+    stamp = f"{os.getpid()}-{int(time.time())}"
+    marker_a = f"remote-e2e-A-{stamp}"
+    marker_b = f"remote-e2e-B-{stamp}"
+    ws.send_stream(0, f"echo {marker_a}\n".encode())
+    ws.send_stream(1, f"echo {marker_b}\n".encode())
+    streams = ws.collect_streams({0: marker_a.encode(), 1: marker_b.encode()}, timeout=25)
+
+    check("4. stream 0 echoed its own marker (browser->server->broker->pty->shell->back)",
+          marker_a.encode() in streams.get(0, b""), f"marker={marker_a!r} not seen on stream 0")
+    check("4. stream 1 echoed its own marker independently",
+          marker_b.encode() in streams.get(1, b""), f"marker={marker_b!r} not seen on stream 1")
+    check("4. stream 0 never carried the other pane's output",
+          marker_b.encode() not in streams.get(0, b""),
+          "pane B's marker leaked onto stream 0")
+    check("4. stream 1 never carried the other pane's output",
+          marker_a.encode() not in streams.get(1, b""),
+          "pane A's marker leaked onto stream 1")
+
+    # A marker typed into pane A must also not have reached pane B's shell —
+    # stream isolation on the wire would still be wrong if both writes landed
+    # on the same pty. `read` asks the desktop what each pane's screen holds.
+    rc_a, screen_a = control_cli(app_binary, "read", pane_a)
+    rc_b, screen_b = control_cli(app_binary, "read", pane_b)
+    check("4. each pane's own shell ran only its own command",
+          rc_a == 0 and rc_b == 0 and marker_a in screen_a and marker_b in screen_b
+          and marker_b not in screen_a and marker_a not in screen_b,
+          f"A-has-B={marker_b in screen_b} B-has-A={marker_a in screen_a}")
+
+    # --- Step 4c: per-stream re-attach ordering ----------------------------
+    # `attached` MUST precede that stream's replay: panes.js opens each
+    # stream gated and drops bytes until its own ack, so a replay arriving
+    # first is discarded and the pane renders blank forever (a shell at a
+    # prompt emits nothing further). Asserted per stream and on a RE-attach,
+    # so both panes are guaranteed to have output in their rings already.
     #
-    # Fence first: step 4 stopped reading the moment it saw its marker, so
-    # the tail of that command's output (prompt redraw, etc.) is still on the
+    # Fence first: step 4 stopped reading the moment it had both markers, so
+    # the tail of those commands (prompt redraw, etc.) is still on the
     # socket. Those frames predate the detach and say nothing about attach
     # ordering — counting them would just re-measure the known, pre-existing
     # trailing-sink-callback residual (PtySession.removeSink is async).
     ws.drain_until_quiet()
-    ws.send_text({"type": "detach"})
-    ws.send_text({"type": "attach", "target": pane_id, "cols": 80, "rows": 24})
-    ack_seen = False
-    binary_before_ack = 0
-    deadline = time.time() + 10
-    try:
-        while time.time() < deadline:
-            opcode, payload = ws.recv_frame(timeout=max(0.05, deadline - time.time()))
-            if opcode == 0x1:
-                obj = json.loads(payload.decode())
-                if obj.get("type") == "attached":
-                    ack_seen = True
-                    break
-                continue  # unsolicited `sessions` broadcasts may interleave
-            if opcode == 0x2:
-                binary_before_ack += 1
-    except (socket.timeout, OSError):
-        pass
-    check("4c. re-attach -> attached ack received", ack_seen)
-    check("4c. attached ack precedes every replay binary frame "
-          "(app.js's attach gate would discard the scrollback otherwise)",
-          binary_before_ack == 0,
-          f"{binary_before_ack} binary frame(s) arrived before the ack")
+    ws.send_text({"type": "detach", "streamId": 0})
+    ws.send_text({"type": "detach", "streamId": 1})
+    ws.drain_until_quiet()
 
-    replay = ws.recv_binary_containing(marker.encode(), timeout=10)
-    check("4c. replay after the ack is non-empty and carries the pane's scrollback",
-          replay is not None and len(replay) > 0,
-          f"marker={marker!r} not found in the replay for a pane that has produced output")
+    re_ack_a, re_early_a = ws.attach_stream(0, pane_a)
+    check("4c. stream 0 re-attach -> attached ack received", re_ack_a)
+    check("4c. stream 0's ack precedes its replay "
+          "(panes.js's per-stream gate would discard the scrollback otherwise)",
+          re_early_a == 0, f"{re_early_a} binary frame(s) arrived before the ack")
+
+    re_ack_b, re_early_b = ws.attach_stream(1, pane_b)
+    check("4c. stream 1 re-attach -> attached ack received", re_ack_b)
+    check("4c. stream 1's ack precedes its OWN replay, independently of stream 0",
+          re_early_b == 0, f"{re_early_b} binary frame(s) arrived before the ack")
+
+    replayed = ws.collect_streams({0: marker_a.encode(), 1: marker_b.encode()}, timeout=20)
+    check("4c. each stream's replay carries that pane's own scrollback",
+          marker_a.encode() in replayed.get(0, b"")
+          and marker_b.encode() in replayed.get(1, b""),
+          "a pane that has produced output replayed without its marker")
+
+    # --- Step 4d: palette-list returns the three groups --------------------
+    ws.send_text({"type": "palette-list"})
+    palette = ws.recv_message("palette", timeout=10)
+    check("4d. palette-list -> palette frame", palette is not None, f"got {palette}")
+    for group in ("commands", "savedTabs", "actions"):
+        check(f"4d. palette payload carries a `{group}` group",
+              isinstance((palette or {}).get(group), list), f"got {(palette or {}).get(group)!r}")
+    action_ids = {a.get("id") for a in (palette or {}).get("actions", [])}
+    check("4d. Reload Config is offered as an action",
+          "reload-config" in action_ids, f"actions={action_ids}")
+    # Destructive app actions are deliberately not exposed remotely.
+    check("4d. quit/hide/edit-config are NOT exposed remotely",
+          not (action_ids & {"quit", "hide-panel", "edit-config"}), f"actions={action_ids}")
+
+    # --- Step 4e: fs-list ordering -----------------------------------------
+    # Directories first, then case-insensitively by name — the desktop tree's
+    # order. Case matters: a plain sort would put "Zeta" before "alpha".
+    fixture = HOME / "fs-list-fixture"
+    shutil.rmtree(fixture, ignore_errors=True)
+    (fixture / "alpha").mkdir(parents=True)
+    (fixture / "Zeta").mkdir()
+    (fixture / "apple.txt").write_text("a")
+    (fixture / "Beta.txt").write_text("b")
+    try:
+        ws.send_text({"type": "fs-list", "path": str(fixture)})
+        listing = ws.recv_message("fs-listing", timeout=10)
+        check("4e. fs-list -> fs-listing frame", listing is not None, f"got {listing}")
+        entries = (listing or {}).get("entries", [])
+        check("4e. fs-listing names the directory it listed",
+              (listing or {}).get("path") == str(fixture), f"path={(listing or {}).get('path')!r}")
+        check("4e. fs-listing reports a parent to navigate up to",
+              (listing or {}).get("parent") == str(HOME), f"parent={(listing or {}).get('parent')!r}")
+        check("4e. fs-list returns directories first, then case-insensitively by name",
+              [e.get("name") for e in entries] == ["alpha", "Zeta", "apple.txt", "Beta.txt"],
+              f"entries={[e.get('name') for e in entries]}")
+        check("4e. fs-listing flags which entries are directories",
+              [e.get("dir") for e in entries] == [True, True, False, False],
+              f"dirs={[e.get('dir') for e in entries]}")
+
+        ws.send_text({"type": "fs-list", "path": str(fixture / "no-such-dir")})
+        fs_err = ws.recv_message("error", timeout=10)
+        check("4e. fs-list on a missing path answers error{code:fs}",
+              (fs_err or {}).get("code") == "fs", f"got {fs_err}")
+        # The connection must survive it — the overlay shows the message and
+        # stays usable rather than the whole client being dropped.
+        ws.send_text({"type": "fs-list", "path": str(fixture)})
+        after_err = ws.recv_message("fs-listing", timeout=10)
+        check("4e. the connection survives an fs error", after_err is not None,
+              f"got {after_err}")
+    finally:
+        shutil.rmtree(fixture, ignore_errors=True)
 
     # --- Step 5: create-tab -> new sessions broadcast with one more tab ---
     before_count = len(tabs)
@@ -616,7 +954,8 @@ def run_protocol_checks(host: str, port: int) -> None:
     err = ws2.recv_text()
     check("6b. fresh connection, garbage token -> error frame",
           err.get("type") == "error", f"got {err}")
-    ws2.send_text({"type": "attach", "target": pane_id, "cols": 80, "rows": 24})
+    ws2.send_text({"type": "attach", "target": pane_a, "streamId": 0,
+                   "cols": 80, "rows": 24})
     err2 = ws2.recv_text()
     check("6b. attach after failed auth is rejected, not attached",
           err2.get("type") == "error" and err2.get("code") == "unauthorized", f"got {err2}")
@@ -734,11 +1073,12 @@ def run_once(port: int, app_binary: Path) -> int:
     FAIL.clear()
 
     if already_running():
-        print("REFUSING TO RUN: a QuikTerm instance is already running.")
+        print(f"REFUSING TO RUN: a QuikTerm instance is already using {HOME}.")
         print("This script quits whatever QuikTerm process it launches, and "
-              "reuses the single real session.json/config.toml/remote-token "
-              "paths — running it against your live session would attach to "
-              "and tear down real work. Quit QuikTerm first, then re-run.")
+              "reuses that home's session.json/config.toml/remote-token "
+              "paths — running it against a live session would attach to "
+              "and tear down real work. Quit that instance first, then "
+              "re-run, or set QUIKTERM_HOME to an unused directory.")
         return 2
 
     if not app_binary.exists():
@@ -799,6 +1139,11 @@ def run_once(port: int, app_binary: Path) -> int:
     proc: "subprocess.Popen | None" = None
     log_path = Path(f"/tmp/quikterm-e2e-{timestamp}.log")
     restore_ok = False
+    # Captured before the try, because the `finally` below runs `quit_app`
+    # on every path — including one where the try raised before ever
+    # reaching the launch. Every relay alive at this instant belongs to
+    # somebody else; only ones appearing later can be orphans of our run.
+    baseline_relays = set(pids_matching("QuikTermRelay"))
     try:
         # Both mutations of the user's real files happen HERE, inside the
         # try — not before it. If either raises (disk full, permission
@@ -808,16 +1153,26 @@ def run_once(port: int, app_binary: Path) -> int:
         write_temp_session()
         write_temp_config(port, config_existed, original_config_text)
 
+        # QUIKTERM_HOME is passed explicitly rather than inherited, so the
+        # launched app roots its config, session store, remote token and
+        # control socket at exactly the files this script backed up. With
+        # only $HOME set the app would resolve the real home instead (see
+        # `quikterm_home`), read the user's session and rebind the user's
+        # control socket.
+        env = dict(os.environ)
+        env["QUIKTERM_HOME"] = str(HOME)
         with open(log_path, "wb") as log_file:
-            proc = subprocess.Popen([str(app_binary)], stdout=log_file, stderr=log_file)
-        print(f"Launched QuikTerm (pid {proc.pid}), log at {log_path}")
+            proc = subprocess.Popen([str(app_binary)], stdout=log_file,
+                                    stderr=log_file, env=env)
+        print(f"Launched QuikTerm (pid {proc.pid}) with QUIKTERM_HOME={HOME}, "
+              f"log at {log_path}")
 
         if not wait_for_http_ready("127.0.0.1", port, timeout=20):
             check("0. app became ready (HTTP 200) within 20s", False,
                   f"see {log_path}")
         else:
             check("0. app became ready (HTTP 200) within 20s", True)
-            run_protocol_checks("127.0.0.1", port)
+            run_protocol_checks("127.0.0.1", port, app_binary)
     except Exception as exc:  # noqa: BLE001 - report, don't hide, restore either way
         check("0. run completed without raising", False, repr(exc))
     finally:
@@ -837,7 +1192,7 @@ def run_once(port: int, app_binary: Path) -> int:
         # down the handlers, and is then re-raised so the exit status
         # still reflects it instead of looking like a normal finish.
         try:
-            quit_app(proc)
+            quit_app(proc, baseline_relays)
         except BaseException as exc:  # noqa: BLE001
             print(f"WARNING: quit_app raised {exc!r} — restoring files anyway")
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
@@ -897,6 +1252,10 @@ def self_test_restore(port: int, app_binary: Path) -> int:
 
         pre = {p.name: (p.read_bytes() if p.exists() else None)
                for p in (SESSION_PATH, CONFIG_PATH, TOKEN_PATH)}
+        # Re-captured per iteration: the tidy-up below must only ever kill
+        # relays this iteration spawned, never the ones a real instance
+        # running elsewhere on the machine owns.
+        baseline_relays = set(pids_matching("QuikTermRelay"))
 
         _INJECT_FAILURE = mode
         buf = io.StringIO()
@@ -922,7 +1281,7 @@ def self_test_restore(port: int, app_binary: Path) -> int:
             # cheap no-op for `write_temp_config`/`protocol_checks`, and
             # guarantees the next loop iteration's `already_running()`
             # check is never a false positive left over from this one.
-            force_kill_stray_processes()
+            force_kill_stray_processes(baseline_relays)
         output = buf.getvalue()
         print(output)
         if raised is not None:
