@@ -6,6 +6,7 @@
 //   layout.js    a tab's split tree as nested flexboxes
 //   panes.js     one terminal per visible leaf, each on its own stream
 //   shortcuts.js the ctrl+shift+ chord table and matcher
+//   help.js      the static shortcuts overlay, generated from shortcuts.js
 //
 // See RemoteMessages.swift for the wire protocol.
 "use strict";
@@ -16,6 +17,7 @@ import { buildTabModel, renderTabStrip } from "./tabstrip.js";
 import { renderLayout, layoutToBoxes, COLLAPSE_BELOW_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
 import { handleShortcut } from "./shortcuts.js";
+import { renderHelp } from "./help.js";
 
 const token = readToken();
 
@@ -330,7 +332,7 @@ function toggleOverlay(name, openFn) {
 }
 
 function fillHelp(root) {
-  root.textContent = "Help — coming soon.";
+  renderHelp(root, { onClose: closeOverlay });
 }
 function openHelp() { openOverlay("help", fillHelp); }
 
