@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderHelp } from "../../Resources/remote/help.js";
-import { SHORTCUTS } from "../../Resources/remote/shortcuts.js";
+import { SHORTCUTS, webLabel } from "../../Resources/remote/shortcuts.js";
 import { makeElement } from "./fakedom.js";
 
 test("renderHelp renders exactly one row per SHORTCUTS entry, in order", () => {
@@ -16,22 +16,47 @@ test("renderHelp renders exactly one row per SHORTCUTS entry, in order", () => {
   assert.deepStrictEqual(rows.map((r) => r.dataset.action), SHORTCUTS.map((s) => s.action));
 });
 
-test("each row shows the action's label plus its web and desktop chords", () => {
+test("each row shows the action's label plus its leader binding and desktop chord", () => {
   const root = makeElement("div");
   renderHelp(root);
   const rows = root.querySelectorAll(".help-row");
   for (const [row, spec] of rows.map((r, i) => [r, SHORTCUTS[i]])) {
     assert.ok(row.textContent.includes(spec.label), `missing label ${spec.label}`);
-    assert.ok(row.textContent.includes(spec.web), `missing web chord ${spec.web}`);
+    assert.ok(row.textContent.includes(webLabel(spec)), `missing binding ${webLabel(spec)}`);
     assert.ok(row.textContent.includes(spec.desktop), `missing desktop chord ${spec.desktop}`);
   }
+});
+
+test("every web binding reads 'leader then <key>' — no ctrl+shift chord survives", () => {
+  const root = makeElement("div");
+  renderHelp(root);
+  for (const cell of root.querySelectorAll(".help-web")) {
+    assert.match(cell.textContent, /^leader then /);
+  }
+});
+
+test("the note names the configured leader and explains the double press", () => {
+  const root = makeElement("div");
+  renderHelp(root);
+  const note = root.querySelector(".help-note");
+  assert.ok(note, "expected a .help-note element");
+  assert.match(note.textContent, /ctrl\+b/, "the default leader must be named");
+  assert.match(note.textContent, /twice/i, "the literal-leader rule must be stated");
+});
+
+test("a custom leader is named in the note instead of the default", () => {
+  const root = makeElement("div");
+  renderHelp(root, { leader: "ctrl+a" });
+  const note = root.querySelector(".help-note");
+  assert.match(note.textContent, /ctrl\+a/);
+  assert.doesNotMatch(note.textContent, /ctrl\+b/);
 });
 
 test("renders a note that desktop cmd+... equivalents differ", () => {
   const root = makeElement("div");
   renderHelp(root);
-  const note = root.querySelector(".help-note");
-  assert.ok(note, "expected a .help-note element");
+  const note = root.querySelector(".help-desktop-note");
+  assert.ok(note, "expected a .help-desktop-note element");
   assert.match(note.textContent, /desktop/i);
   assert.match(note.textContent, /cmd/i);
 });

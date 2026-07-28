@@ -37,9 +37,22 @@ Mac's own panel.
     enabled = false     # true: serve the browser client + WebSocket API
     bind = "127.0.0.1"  # interface to listen on
     port = 7677         # TCP port (one port serves both HTTP and /ws)
+    resize_policy = "hidden_only"  # who owns the terminal size
+    leader_key = "ctrl+b"          # browser client's prefix key
 
 Toggling `enabled` and using "Reload Config" takes effect immediately, no
 relaunch needed.
+
+`resize_policy` decides what happens when a remote client with a different
+window size attaches to a pane:
+
+- `hidden_only` (default) — the remote sets the size only while the panel
+  is hidden. Showing the panel restores the desktop's own size
+  immediately, so attaching from a phone never reflows what you are
+  reading at your desk.
+- `local_wins` — the desktop always sets the size; the remote client
+  letterboxes itself.
+- `remote_wins` — the most recent remote client always sets the size.
 
 **Transport security is your responsibility, not this server's** — it
 speaks plain HTTP/WS with a bearer token, no TLS of its own.

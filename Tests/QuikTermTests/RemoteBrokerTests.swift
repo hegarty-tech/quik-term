@@ -760,4 +760,53 @@ final class RemoteBrokerTests: XCTestCase {
                 }
         }
     }
+
+    // MARK: - Grid suppression (resize policy)
+
+    /// Showing the panel must hand every attached pane back to the desk at
+    /// once — a per-session hop, but one call from the app.
+    func testSuppressionFansOutToEveryAttachedSession() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        session2.setLocalGrid(cols: 201, rows: 51)
+        session3.setLocalGrid(cols: 202, rows: 52)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":1,"cols":80,"rows":24}"#)
+        conn.handleText(#"{"type":"attach","target":"%3","streamId":2,"cols":70,"rows":20}"#)
+
+        broker.setRemoteGridSuppressed(true)
+        XCTAssertEqual(session.gridForTesting().cols, 200)
+        XCTAssertEqual(session2.gridForTesting().cols, 201)
+        XCTAssertEqual(session3.gridForTesting().cols, 202)
+
+        broker.setRemoteGridSuppressed(false)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+        XCTAssertEqual(session2.gridForTesting().cols, 80)
+        XCTAssertEqual(session3.gridForTesting().cols, 70)
+    }
+
+    /// The iPad attaching while the user is at the desk is the whole bug:
+    /// the attach must not reflow a pane he is looking at.
+    func testAttachWhileSuppressedDoesNotReflowThePane() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        broker.setRemoteGridSuppressed(true)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 200)
+        // …and the grid it asked for is honoured once the panel hides.
+        broker.setRemoteGridSuppressed(false)
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+    }
+
+    /// A `resize` arriving while the panel is up is recorded, not applied.
+    func testResizeWhileSuppressedIsHeldUntilThePanelHides() throws {
+        session.setLocalGrid(cols: 200, rows: 50)
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        broker.setRemoteGridSuppressed(true)
+        conn.handleText(#"{"type":"resize","streamId":0,"cols":60,"rows":20}"#)
+        XCTAssertEqual(session.gridForTesting().cols, 200)
+        broker.setRemoteGridSuppressed(false)
+        XCTAssertEqual(session.gridForTesting().cols, 60)
+    }
 }

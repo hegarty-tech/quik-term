@@ -194,6 +194,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         panelController.onVisibilityChanged = { [weak self] visible in
             guard let self else { return }
+            // The one place both show paths (hotkey/menu toggle and the
+            // auto-hide on focus loss) funnel through, so the resize policy
+            // is applied here rather than at each caller.
+            self.applyRemoteResizePolicy(panelVisible: visible)
             if !visible {
                 self.commandPalette?.dismiss()
                 self.fileBrowser?.dismiss()
@@ -433,6 +437,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 tabID: nil)
         }
         remoteServer = server
+        // Seed the policy from the panel's current state, so a server
+        // started (or restarted by a config reload) while the panel is up
+        // does not let the first client that attaches reflow it.
+        applyRemoteResizePolicy(panelVisible: panelController?.isShown ?? false)
         do {
             try server.start()
         } catch {
@@ -446,6 +454,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 tabID: nil)
             remoteServer = nil
         }
+    }
+
+    /// Tells the remote server whether attached sessions should currently
+    /// ignore the browser's grid, per `[remote] resize_policy`.
+    ///
+    /// The default (`hidden_only`) makes the remote the grid's owner only
+    /// while the panel is off-screen: attaching from a phone must not
+    /// reflow the terminals the user is reading at his desk, and showing
+    /// the panel snaps them back before the slide-in finishes.
+    func applyRemoteResizePolicy(panelVisible: Bool) {
+        remoteServer?.setRemoteGridSuppressed(
+            config.remote.resizePolicy.suppressesRemoteGrid(panelVisible: panelVisible))
     }
 
     /// Foreground commands change without any QuikTerm session event —

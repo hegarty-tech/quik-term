@@ -131,6 +131,14 @@ final class RemoteServer {
         DispatchQueue.main.async { [broker] in broker.broadcastSessions() }
     }
 
+    /// Called from AppDelegate on every panel show/hide, with the
+    /// `resize_policy`'s verdict for the new visibility. Forwards straight
+    /// to the broker, which takes its own `main` hop before touching any
+    /// session (see `RemoteBroker.setRemoteGridSuppressed`).
+    func setRemoteGridSuppressed(_ suppressed: Bool) {
+        broker.setRemoteGridSuppressed(suppressed)
+    }
+
     /// Runs on `queue` (see the listener's `newConnectionHandler`, started
     /// with `queue: queue`).
     private func accept(_ connection: NWConnection) {

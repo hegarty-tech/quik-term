@@ -37,4 +37,50 @@ final class PtySessionWinsizeTests: XCTestCase {
         session.clearRemoteGrid()
         assertGrid(session, cols: 190, rows: 55)
     }
+
+    /// The panel sliding in must snap the pty back to what the user is
+    /// looking at, without the remote having to say anything.
+    func testSuppressionIgnoresTheRemoteGridAndReAppliesOnEveryTransition() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate() }
+        session.setLocalGrid(cols: 200, rows: 60)
+        session.setRemoteGrid(cols: 81, rows: 25)
+        assertGrid(session, cols: 81, rows: 25)
+
+        // Panel shown: local wins immediately, no further remote traffic.
+        session.setRemoteGridSuppressed(true)
+        assertGrid(session, cols: 200, rows: 60)
+
+        // Panel hidden again: the remote grid it never forgot comes back.
+        session.setRemoteGridSuppressed(false)
+        assertGrid(session, cols: 81, rows: 25)
+
+        // And again, so this is a transition rule and not a one-shot.
+        session.setRemoteGridSuppressed(true)
+        assertGrid(session, cols: 200, rows: 60)
+    }
+
+    /// While suppressed the remote may still resize (the browser is a live
+    /// client); it just doesn't reach the pty until suppression lifts.
+    func testRemoteResizeWhileSuppressedIsRememberedNotApplied() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate() }
+        session.setLocalGrid(cols: 200, rows: 60)
+        session.setRemoteGridSuppressed(true)
+        session.setRemoteGrid(cols: 81, rows: 25)
+        assertGrid(session, cols: 200, rows: 60)
+        session.setRemoteGridSuppressed(false)
+        assertGrid(session, cols: 81, rows: 25)
+    }
+
+    /// Suppression with nothing attached is a no-op, not a resize.
+    func testSuppressionWithoutARemoteGridKeepsTheLocalGrid() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate() }
+        session.setLocalGrid(cols: 120, rows: 40)
+        session.setRemoteGridSuppressed(true)
+        assertGrid(session, cols: 120, rows: 40)
+        session.setLocalGrid(cols: 130, rows: 45)
+        assertGrid(session, cols: 130, rows: 45)
+    }
 }

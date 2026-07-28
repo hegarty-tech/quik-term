@@ -34,6 +34,11 @@ final class RemoteBroker {
         /// the local grid the moment the writer that superseded it leaves.
         var order: [ObjectIdentifier] = []
         var connections: [ObjectIdentifier: Connection] = [:]
+        /// The session this attachment is about, so a policy change can
+        /// reach it without a connection to route through. `weak`: the pane
+        /// owns its session, and a broker that outlived a closed pane must
+        /// not keep its pty alive.
+        weak var session: PtySession?
         /// Each attached connection's most recently requested grid (set on
         /// attach, kept current on resize), so a handoff has something to
         /// re-apply.
@@ -86,6 +91,35 @@ final class RemoteBroker {
         connections.removeValue(forKey: ObjectIdentifier(connection))
     }
 
+    // MARK: - Resize policy
+
+    /// Whether attached sessions currently ignore their remote grid. Main
+    /// thread only, like the rest of the attachment bookkeeping. Remembered
+    /// so a session attached *later* starts out in the same state — without
+    /// this, attaching from the iPad while the panel is up would reflow the
+    /// pane on the desk before the next visibility change fixed it.
+    private var remoteGridSuppressed = false
+
+    /// Applies the resize policy's current verdict to every attached
+    /// session (see `PtySession.setRemoteGridSuppressed`). Called by
+    /// `AppDelegate` on every panel show/hide.
+    ///
+    /// Takes the usual `main` hop and only then touches each session, which
+    /// `queue.sync`s onto its own private queue. That ordering is what keeps
+    /// the fan-out deadlock-free: main never blocks on a session queue that
+    /// is itself waiting on main, and this is never reached from inside a
+    /// sink callback (which runs on a session's queue) — exactly the rule
+    /// `Connection.closed()` documents for `clearRemoteGrid`.
+    func setRemoteGridSuppressed(_ suppressed: Bool) {
+        main { [weak self] in
+            guard let self else { return }
+            self.remoteGridSuppressed = suppressed
+            for attachment in self.attachments.values {
+                attachment.session?.setRemoteGridSuppressed(suppressed)
+            }
+        }
+    }
+
     // MARK: - Per-session attach bookkeeping (main thread only)
 
     /// Records `connection` as attached to `session` with its requested
@@ -111,7 +145,12 @@ final class RemoteBroker {
         attachment.order.append(connectionID)
         attachment.connections[connectionID] = connection
         attachment.grids[connectionID] = (cols, rows)
+        attachment.session = session
         attachments[key] = attachment
+        // A session that has never been attached starts unsuppressed, so a
+        // pane picked up while the policy says "local wins" has to be told
+        // before the caller applies the client's grid to it.
+        session.setRemoteGridSuppressed(remoteGridSuppressed)
         if isFirstAttach {
             // Capture the key, not `session` itself — capturing `session`
             // here would create session -> onExit closure -> session, a

@@ -36,6 +36,17 @@ public struct RemoteConfig: Equatable {
         case localWins = "local_wins"
         /// The remote grid always wins while attached (pre-policy behaviour).
         case remoteWins = "remote_wins"
+
+        /// Whether attached sessions should ignore their remote grid right
+        /// now. The single place the policy is interpreted: `AppDelegate`
+        /// feeds the answer to the remote server on every panel show/hide.
+        public func suppressesRemoteGrid(panelVisible: Bool) -> Bool {
+            switch self {
+            case .hiddenOnly: return panelVisible
+            case .localWins: return true
+            case .remoteWins: return false
+            }
+        }
     }
 
     public var enabled: Bool = false

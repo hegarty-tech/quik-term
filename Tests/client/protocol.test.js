@@ -255,6 +255,36 @@ test("hello with the matching version is swallowed (not forwarded) and does not 
   assert.strictEqual(created.closed, false);
 });
 
+test("a matching hello is delivered to onHello, which is how leaderKey reaches the client", () => {
+  let created;
+  const hellos = [];
+  connect({
+    url: "ws://host/ws",
+    token: "t",
+    onHello: (m) => hellos.push(m),
+    wsFactory: (url) => (created = new FakeSocket(url)),
+  });
+  created.triggerOpen();
+  created.triggerMessage(JSON.stringify({ type: "hello", version: PROTOCOL_VERSION, leaderKey: "ctrl+a" }));
+  assert.deepStrictEqual(hellos, [{ type: "hello", version: PROTOCOL_VERSION, leaderKey: "ctrl+a" }]);
+});
+
+test("a mismatched hello is not delivered to onHello", () => {
+  withFakeTimer(() => {
+    let created;
+    const hellos = [];
+    connect({
+      url: "ws://host/ws",
+      token: "t",
+      onHello: (m) => hellos.push(m),
+      wsFactory: (url) => (created = new FakeSocket(url)),
+    });
+    created.triggerOpen();
+    created.triggerMessage(JSON.stringify({ type: "hello", version: 1 }));
+    assert.deepStrictEqual(hellos, []);
+  });
+});
+
 test("close() is a clean shutdown: no further reconnect is scheduled", () => {
   withFakeTimer((scheduled) => {
     let created;

@@ -644,10 +644,16 @@ public final class PtySession {
         cacheLock.unlock()
     }
 
-    // MARK: - Winsize policy (remote wins while attached)
+    // MARK: - Winsize policy (remote wins while attached, unless suppressed)
 
     private var localGrid: (cols: UInt16, rows: UInt16) = (80, 24)
     private var remoteGrid: (cols: UInt16, rows: UInt16)?
+    /// While true the remote grid is remembered but not applied — the pty
+    /// follows the local grid. Set by `RemoteBroker` from the `[remote]
+    /// resize_policy`: with the default `hidden_only` this is true whenever
+    /// the panel is on-screen, so a remote client attaching from elsewhere
+    /// cannot reflow the panes the user is looking at.
+    private var remoteGridSuppressed = false
 
     /// Must not be called from queue-confined contexts (sink callbacks,
     /// relay handling) — they queue.sync.
@@ -682,12 +688,27 @@ public final class PtySession {
         }
     }
 
-    /// Remote wins while attached (spec: tmux-style). TIOCSWINSZ makes the
-    /// kernel deliver SIGWINCH to the foreground process group. Must run on
-    /// `queue`.
+    /// Must not be called from queue-confined contexts (sink callbacks,
+    /// relay handling) — they queue.sync.
+    ///
+    /// Panel shown/hidden under the `resize_policy` (see
+    /// `remoteGridSuppressed`). Always re-applies, even when the flag is
+    /// unchanged, so the pty snaps to the winning grid on the transition
+    /// itself rather than waiting for the next resize from either side.
+    public func setRemoteGridSuppressed(_ suppressed: Bool) {
+        queue.sync {
+            remoteGridSuppressed = suppressed
+            applyEffectiveGrid()
+        }
+    }
+
+    /// Remote wins while attached (spec: tmux-style) unless suppressed by
+    /// the resize policy, in which case the remote grid is remembered but
+    /// the local one is programmed. TIOCSWINSZ makes the kernel deliver
+    /// SIGWINCH to the foreground process group. Must run on `queue`.
     private func applyEffectiveGrid() {
         guard !terminated else { return }
-        let grid = remoteGrid ?? localGrid
+        let grid = (remoteGridSuppressed ? nil : remoteGrid) ?? localGrid
         var ws = winsize(ws_row: grid.rows, ws_col: grid.cols, ws_xpixel: 0, ws_ypixel: 0)
         _ = ioctl(masterFD, TIOCSWINSZ, &ws)
     }

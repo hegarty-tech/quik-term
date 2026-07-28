@@ -208,6 +208,20 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertFalse(toml.contains("leader_key"))
     }
 
+    /// The whole point of `hidden_only`: the remote owns the grid only
+    /// while the panel is off-screen.
+    func testPolicyMapsToSuppression() {
+        typealias Policy = RemoteConfig.ResizePolicy
+        XCTAssertTrue(Policy.hiddenOnly.suppressesRemoteGrid(panelVisible: true))
+        XCTAssertFalse(Policy.hiddenOnly.suppressesRemoteGrid(panelVisible: false))
+
+        XCTAssertTrue(Policy.localWins.suppressesRemoteGrid(panelVisible: true))
+        XCTAssertTrue(Policy.localWins.suppressesRemoteGrid(panelVisible: false))
+
+        XCTAssertFalse(Policy.remoteWins.suppressesRemoteGrid(panelVisible: true))
+        XCTAssertFalse(Policy.remoteWins.suppressesRemoteGrid(panelVisible: false))
+    }
+
     func testNonDefaultResizePolicyAndLeaderKeyRoundTrip() throws {
         var modified = QuikConfig.default
         modified.remote.resizePolicy = .remoteWins
