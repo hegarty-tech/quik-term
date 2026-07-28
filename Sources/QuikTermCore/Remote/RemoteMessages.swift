@@ -17,6 +17,7 @@ enum RemoteClientMessage: Equatable {
     case fsList(path: String?)
     case fsCd(streamId: UInt8, path: String)
     case fsOpen(path: String)
+    case split(streamId: UInt8, sideBySide: Bool)
 
     private struct Raw: Decodable {
         var type: String
@@ -37,6 +38,7 @@ enum RemoteClientMessage: Equatable {
         var id: String?
         var name: String?
         var path: String?
+        var sideBySide: Bool?
     }
 
     /// Grid dimensions arrive from an authenticated but still remote peer
@@ -101,6 +103,10 @@ enum RemoteClientMessage: Equatable {
         case "fs-open":
             guard let path = raw.path else { return nil }
             return .fsOpen(path: path)
+        case "split":
+            guard let streamId = streamId(raw.streamId),
+                  let sideBySide = raw.sideBySide else { return nil }
+            return .split(streamId: streamId, sideBySide: sideBySide)
         default: return nil
         }
     }

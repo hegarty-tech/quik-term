@@ -530,6 +530,36 @@ final class RemoteBroker {
                 if let failure = facade.openPath(path) {
                     sendFsError(failure)
                 }
+            case .split(let streamId, let sideBySide):
+                handleSplit(streamId: streamId, sideBySide: sideBySide)
+            }
+        }
+
+        /// Splits the pane a stream is showing. Mirrors the desktop's
+        /// cmd+d / cmd+shift+d through the same `facade.split` the CLI
+        /// uses, keyed off the stream's original `attach` target so the new
+        /// pane lands next to whatever this stream is actually displaying —
+        /// not necessarily the app's locally-focused pane.
+        ///
+        /// An unknown stream id is recoverable, exactly like `fs-cd`: the
+        /// client may be holding an id whose attach failed, so this answers
+        /// `error{code:"not_found"}` rather than closing. A facade failure
+        /// (pane vanished between the last `sessions` push and this request)
+        /// is reported the same way, from `ControlFailure.code` — which for
+        /// `split` is always `not_found` in practice — and the connection
+        /// stays usable either way.
+        private func handleSplit(streamId: UInt8, sideBySide: Bool) {
+            guard let broker else { return }
+            guard let stream = streams[streamId] else {
+                send(.error(code: "not_found",
+                            message: "split on unknown stream \(streamId)"))
+                return
+            }
+            switch broker.facade.split(pane: stream.target, sideBySide: sideBySide, name: nil) {
+            case .success:
+                broker.broadcastSessions()
+            case .failure(let failure):
+                send(.error(code: failure.code.rawValue, message: failure.message))
             }
         }
 

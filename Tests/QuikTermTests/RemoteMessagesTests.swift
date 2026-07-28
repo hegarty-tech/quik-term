@@ -99,6 +99,25 @@ final class RemoteMessagesTests: XCTestCase {
         XCTAssertNil(RemoteClientMessage.decode(#"{"type":"fs-open"}"#))
     }
 
+    /// `split` mirrors the desktop's cmd+d / cmd+shift+d: both `streamId`
+    /// and `sideBySide` are mandatory, and — like every other stream-naming
+    /// message — an out-of-range `streamId` fails to decode at all.
+    func testDecodeSplitMessage() {
+        XCTAssertEqual(
+            RemoteClientMessage.decode(#"{"type":"split","streamId":2,"sideBySide":true}"#),
+            .split(streamId: 2, sideBySide: true))
+        XCTAssertEqual(
+            RemoteClientMessage.decode(#"{"type":"split","streamId":0,"sideBySide":false}"#),
+            .split(streamId: 0, sideBySide: false))
+        // Missing `sideBySide`.
+        XCTAssertNil(RemoteClientMessage.decode(#"{"type":"split","streamId":2}"#))
+        // Missing `streamId`.
+        XCTAssertNil(RemoteClientMessage.decode(#"{"type":"split","sideBySide":true}"#))
+        // Out-of-range `streamId`.
+        XCTAssertNil(
+            RemoteClientMessage.decode(#"{"type":"split","streamId":16,"sideBySide":true}"#))
+    }
+
     func testEncodeServerMessages() {
         XCTAssertEqual(RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b").encoded(),
                        #"{"leaderKey":"ctrl+b","type":"hello","version":2}"#)

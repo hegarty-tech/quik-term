@@ -11,6 +11,11 @@ private final class RemoteFakeFacade: AppFacade {
     let session3: PtySession
     var closedTargets: [String] = []
     var createdTabs = 0
+    /// Calls the broker made through `split(pane:sideBySide:name:)`, so a
+    /// test can assert the resolved pane and orientation reached the facade
+    /// without going through a real `TabManager`.
+    var splitCalls: [(pane: String?, sideBySide: Bool)] = []
+    var splitResult: Result<String, ControlFailure> = .success("%9")
     init(session: PtySession, session2: PtySession, session3: PtySession) {
         self.session = session
         self.session2 = session2
@@ -32,7 +37,8 @@ private final class RemoteFakeFacade: AppFacade {
         return ("@2", "%2")
     }
     func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure> {
-        .failure(.init(code: .badRequest, message: "unused"))
+        splitCalls.append((pane: pane, sideBySide: sideBySide))
+        return splitResult
     }
     func focus(target: String) -> ControlFailure? { nil }
     func close(target: String) -> ControlFailure? {
@@ -85,6 +91,7 @@ final class RemoteBrokerTests: XCTestCase {
     private var session: PtySession!
     private var session2: PtySession!
     private var session3: PtySession!
+    private var facade: RemoteFakeFacade!
     private var broker: RemoteBroker!
     private var closeRequests = 0
     private var conn: RemoteBroker.Connection!
@@ -111,10 +118,8 @@ final class RemoteBrokerTests: XCTestCase {
         session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
         session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
         session3 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
-        broker = RemoteBroker(facade: RemoteFakeFacade(session: session,
-                                                       session2: session2,
-                                                       session3: session3),
-                              auth: auth, main: { $0() })
+        facade = RemoteFakeFacade(session: session, session2: session2, session3: session3)
+        broker = RemoteBroker(facade: facade, auth: auth, main: { $0() })
         textLog = []; binaryLog = []; closeRequests = 0
         conn = broker.open(
             host: "test",
@@ -207,6 +212,69 @@ final class RemoteBrokerTests: XCTestCase {
         conn.handleText(#"{"type":"close-tab","target":"@1"}"#)
         // both answered with a sessions push (no error frames)
         XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
+    }
+
+    // MARK: - split
+
+    /// `split` resolves the stream's `attach` target and hands it, together
+    /// with the requested orientation, straight to `facade.split` — the same
+    /// call the CLI's `quikterm split` makes — then broadcasts the updated
+    /// tab tree so every connection (including this one) sees the new pane.
+    func testSplitReachesFacadeWithPaneAndOrientationThenBroadcastsSessions() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%2","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"split","streamId":0,"sideBySide":true}"#)
+
+        XCTAssertEqual(facade.splitCalls.count, 1)
+        XCTAssertEqual(facade.splitCalls.first?.pane, "%2")
+        XCTAssertEqual(facade.splitCalls.first?.sideBySide, true)
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
+        // The tab tree push that follows a successful split.
+        XCTAssertTrue(texts.last!.contains(#""type":"sessions""#))
+    }
+
+    /// The stacked orientation (cmd+shift+d on the desktop) must reach the
+    /// facade as `sideBySide: false`, not just the default.
+    func testSplitStackedOrientationReachesFacade() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"split","streamId":0,"sideBySide":false}"#)
+
+        XCTAssertEqual(facade.splitCalls.first?.sideBySide, false)
+    }
+
+    /// `split` names a stream too, sourced from whatever pane the client
+    /// thinks is focused — which may be one whose attach failed. Recoverable
+    /// like `fs-cd`: `not_found`, no close, and the facade is never called.
+    func testSplitOnAnUnknownStreamIsNotFoundAndKeepsTheConnection() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"split","streamId":3,"sideBySide":true}"#)
+
+        XCTAssertTrue(texts.last!.contains(#""code":"not_found""#))
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+        XCTAssertTrue(facade.splitCalls.isEmpty)
+
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
+    }
+
+    /// A facade failure (the pane vanished between the last `sessions` push
+    /// and this request) is reported as an error, not a protocol violation —
+    /// the connection, and every other stream on it, must stay usable.
+    func testSplitFacadeFailureReportsErrorAndKeepsTheConnection() throws {
+        facade.splitResult = .failure(.init(code: .notFound, message: "pane vanished"))
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"split","streamId":0,"sideBySide":true}"#)
+
+        XCTAssertTrue(texts.last!.contains(#""code":"not_found""#))
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
     }
 
     // MARK: - Multi-stream attach
