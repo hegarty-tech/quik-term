@@ -133,14 +133,12 @@
   "131": ".render",
   "132": "NotificationPoster.swift",
   "133": "TabBarPlacement",
+  "134": ".brokerWithFacts",
   "135": "Mode",
   "136": ".draw",
+  "137": "Package.swift",
   "138": "package.json",
-  "140": "ManualScheduler",
-  "141": "AppControlFacade.swift",
-  "143": "palette.test.js",
-  "147": "render",
-  "148": "resize",
-  "149": "ResizeHandleView",
-  "151": "RemoteFilesBrokerTests"
+  "139": "remote/package.json",
+  "140": "NSBitmapImageRep",
+  "141": "NotificationPoster.swift"
 }
