@@ -104,7 +104,11 @@ final class AppControlFacade: AppFacade {
                         // "Terminal"), so the two strips always agree.
                         // `name` stays custom-only for the CLI.
                         title: paneDisplayTitle(customTitle: paneCustomTitle(pane),
-                                                cwd: surface?.currentPwd))
+                                                cwd: surface?.currentPwd),
+                        // The pane's own accent, not the tab's: the desktop
+                        // colours panes individually, so sending the tab's
+                        // colour made every header in a split the same shade.
+                        color: (pane as? PaneContainer)?.color?.rawValue)
                 },
                 color: tab.color?.rawValue,
                 layout: tab.view.subviews.first.flatMap {

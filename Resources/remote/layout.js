@@ -251,7 +251,13 @@ function makeHeaderElement(doc, box, opts) {
 
   const dot = doc.createElement("span");
   dot.className = "pane-dot";
-  if (opts.dotColor) dot.style.background = opts.dotColor;
+  // Per pane, like `paneTitle`: panes are coloured individually on the
+  // desktop, so one colour for the whole tab would flatten a split's headers
+  // to a single shade. A plain string is still accepted.
+  const color = typeof opts.dotColor === "function"
+    ? opts.dotColor(box.paneId)
+    : opts.dotColor;
+  if (color) dot.style.background = color;
   header.appendChild(dot);
 
   const title = doc.createElement("span");
@@ -323,10 +329,10 @@ function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx) {
  * @param {{width?: number, height?: number, collapseBelow?: number,
  *   focusedPane?: ?string, onFocus?: (paneId: string) => void,
  *   headerPx?: number, paneTitle?: (paneId: string) => string,
- *   dotColor?: ?string}} [opts] - omit `width`/`height` to measure
+ *   dotColor?: (?string|function(string): ?string)}} [opts] - omit `width`/`height` to measure
  *   `container` itself. `headerPx` turns pane headers on (see
  *   `PANE_HEADER_PX`); `paneTitle` supplies each one's text and `dotColor`
- *   its accent, which the caller takes from the tab.
+ *   its accent, per pane id (a bare string colours them all alike).
  * @returns {Map<string, HTMLElement>} the element hosting each *visible*
  *   leaf, keyed by pane id, in visual order. Callers mount one terminal per
  *   entry; `dataset.width`/`dataset.height` carry the box's pixel size, with

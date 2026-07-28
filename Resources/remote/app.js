@@ -271,6 +271,24 @@ function paneLabel(tab, paneId, index) {
 }
 
 /**
+ * The accent for one pane's header dot.
+ *
+ * A pane carries its own colour on the desktop — colouring one pane of a
+ * split doesn't colour its neighbour — so the pane's own is used when it has
+ * one, and the tab's only as a fallback for panes the user never coloured.
+ * Reading the tab's colour for every pane, as this first did, painted every
+ * header in a split the same shade and disagreed with the desktop.
+ *
+ * @param {{color?: ?string, panes?: Array<{id: string, color?: ?string}>}} tab
+ * @param {string} paneId
+ * @returns {?string} a hex colour, or null when neither is set.
+ */
+function paneAccentHex(tab, paneId) {
+  const pane = (tab.panes || []).find((p) => p.id === paneId);
+  return tabColorHex(pane && pane.color ? pane.color : tab.color);
+}
+
+/**
  * Pushes the current titles and accent onto already-mounted pane headers.
  * Titles track the pane's cwd and so change on essentially every shell
  * prompt, while the mounted signature deliberately ignores them — without
@@ -278,7 +296,6 @@ function paneLabel(tab, paneId, index) {
  * rendered. Same reasoning as `markFocus`.
  */
 function updatePaneHeaders(tab, boxes) {
-  const colorHex = tabColorHex(tab.color);
   for (const [paneId, el] of paneElements) {
     const header = el.children[0];
     if (!header || !header.classList.contains("pane-header")) continue;
@@ -288,6 +305,7 @@ function updatePaneHeaders(tab, boxes) {
     if (title) title.textContent = label;
     header.title = label;
     const dot = header.querySelector(".pane-dot");
+    const colorHex = paneAccentHex(tab, paneId);
     if (dot && colorHex) dot.style.background = colorHex;
   }
 }
@@ -390,7 +408,7 @@ function render() {
     ...boxOpts,
     paneTitle: (paneId) => paneLabel(
       tab, paneId, Math.max(0, boxes.findIndex((b) => b.paneId === paneId))),
-    dotColor: tabColorHex(tab.color),
+    dotColor: (paneId) => paneAccentHex(tab, paneId),
     onFocus: (paneId) => {
       manager.focus(paneId);
       focusOverride = paneId;

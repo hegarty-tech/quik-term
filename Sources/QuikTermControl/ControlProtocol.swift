@@ -52,6 +52,11 @@ public struct PaneInfo: Codable, Equatable {
     public var focused: Bool
     public var width: Int
     public var height: Int
+    /// This pane's own accent (a `TabColor` raw value), as the desktop's
+    /// title strip draws it. Panes are coloured independently of their tab,
+    /// so a remote client that accented every pane with the tab's colour
+    /// showed one colour where the desktop showed two.
+    public var color: String?
     /// The label the desktop's pane title strip shows: the user's custom
     /// title when set, else the cwd's basename, else "Terminal" (see
     /// `paneDisplayTitle`). Distinct from `name`, which stays nil unless
@@ -59,10 +64,11 @@ public struct PaneInfo: Codable, Equatable {
     public var title: String?
 
     public init(id: String, name: String?, pwd: String?, busy: Bool,
-                focused: Bool, width: Int, height: Int, title: String? = nil) {
+                focused: Bool, width: Int, height: Int, title: String? = nil,
+                color: String? = nil) {
         self.id = id; self.name = name; self.pwd = pwd; self.busy = busy
         self.focused = focused; self.width = width; self.height = height
-        self.title = title
+        self.title = title; self.color = color
     }
 }
 
