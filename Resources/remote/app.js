@@ -7,6 +7,7 @@
 //   panes.js     one terminal per visible leaf, each on its own stream
 //   shortcuts.js the ctrl+shift+ chord table and matcher
 //   help.js      the static shortcuts overlay, generated from shortcuts.js
+//   palette.js   the command palette overlay: filter, keyboard nav, run
 //
 // See RemoteMessages.swift for the wire protocol.
 "use strict";
@@ -18,6 +19,7 @@ import { renderLayout, layoutToBoxes, COLLAPSE_BELOW_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
 import { handleShortcut } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
+import { renderPalette, paletteRunMessage } from "./palette.js";
 
 const token = readToken();
 
@@ -186,6 +188,18 @@ function closeFocused() {
   client.send({ type: "close-tab", target: paneId });
 }
 
+/**
+ * The focused pane's live stream id, or null if it has none right now (no
+ * pane focused, or its stream is still gated/detached). Never guess here:
+ * `fs-cd`/`palette-run{kind:"command"}` on a streamId that isn't attached
+ * is a protocol error and disconnects the client.
+ */
+function focusedStreamId() {
+  const paneId = manager.focusedPaneId();
+  const pane = manager.panes().find((p) => p.paneId === paneId);
+  return pane && !pane.dead ? pane.streamId : null;
+}
+
 function markFocus(paneId) {
   for (const [id, el] of paneElements) el.classList.toggle("focused", id === paneId);
   for (const button of switcherEl.children) {
@@ -336,8 +350,69 @@ function fillHelp(root) {
 }
 function openHelp() { openOverlay("help", fillHelp); }
 
+// palette-list is asked for fresh every time the overlay opens — the list
+// (commands, saved tabs) can change between opens and there is no push
+// update for it, unlike `sessions`.
+let paletteState = {
+  payload: { commands: [], savedTabs: [], actions: [] },
+  query: "", selectedIndex: 0, prompting: false, promptValue: "", error: null,
+};
+
+function renderPaletteOverlay() {
+  renderPalette(overlays.palette, paletteState, {
+    onQueryChange: (query) => {
+      paletteState = { ...paletteState, query, selectedIndex: 0, error: null };
+      renderPaletteOverlay();
+    },
+    onSelectIndex: (selectedIndex) => {
+      paletteState = { ...paletteState, selectedIndex };
+      renderPaletteOverlay();
+    },
+    onPromptChange: (promptValue) => {
+      paletteState = { ...paletteState, promptValue };
+      renderPaletteOverlay();
+    },
+    onSubmitPrompt: () => runPaletteEntry({ kind: "save-tab" }),
+    onCancelPrompt: () => {
+      paletteState = { ...paletteState, prompting: false, promptValue: "" };
+      renderPaletteOverlay();
+    },
+    onRun: runPaletteEntry,
+    onClose: closeOverlay,
+  });
+}
+
+/** Running "Save Tab As…" the first time switches into the inline prompt. */
+function runPaletteEntry(entry) {
+  if (entry.kind === "save-tab" && !paletteState.prompting) {
+    paletteState = { ...paletteState, prompting: true, promptValue: "", error: null };
+    renderPaletteOverlay();
+    return;
+  }
+  const streamId = entry.kind === "command" ? focusedStreamId() : undefined;
+  if (entry.kind === "command" && streamId === null) {
+    paletteState = { ...paletteState, error: "no focused pane to run this in" };
+    renderPaletteOverlay();
+    return;
+  }
+  const message = paletteRunMessage(entry, { streamId, promptedName: paletteState.promptValue });
+  if (!message) return; // save-tab submitted with a blank name: stay in the prompt
+  client.send(message);
+  if (entry.kind === "save-tab") {
+    paletteState = { ...paletteState, prompting: false, promptValue: "" };
+    renderPaletteOverlay();
+  } else {
+    closeOverlay();
+  }
+}
+
 function fillPalette(root) {
-  root.textContent = "Command palette — coming soon.";
+  paletteState = {
+    payload: { commands: [], savedTabs: [], actions: [] },
+    query: "", selectedIndex: 0, prompting: false, promptValue: "", error: null,
+  };
+  client.send({ type: "palette-list" });
+  renderPalette(root, paletteState, { onClose: closeOverlay });
 }
 function openPalette() { openOverlay("palette", fillPalette); }
 
@@ -360,9 +435,22 @@ function handleMessage(msg) {
     tabs = parseSessions(msg).tabs;
     render();
     fitAll();
+  } else if (msg.type === "palette") {
+    paletteState = {
+      ...paletteState,
+      payload: { commands: msg.commands || [], savedTabs: msg.savedTabs || [], actions: msg.actions || [] },
+    };
+    if (openOverlayName === "palette") renderPaletteOverlay();
   } else if (msg.type === "error") {
     // auth/unauthorized and hello-version errors are handled inside
-    // protocol.js and never reach here.
+    // protocol.js and never reach here. A stale palette entry answers
+    // `error{code:"not_found"}` — render it in the overlay, not the
+    // terminal, and leave the palette open and usable.
+    if (msg.code === "not_found" && openOverlayName === "palette") {
+      paletteState = { ...paletteState, error: msg.message };
+      renderPaletteOverlay();
+      return;
+    }
     const focused = manager.panes().find((p) => p.paneId === manager.focusedPaneId());
     if (focused) focused.terminal.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
   }

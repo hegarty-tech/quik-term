@@ -69,6 +69,21 @@
   .help-label { flex: 1; }
   .help-chord { flex: none; width: 130px; color: #aaa; font: 12px Menlo, monospace; }
   .help-desktop { color: #777; }
+  .palette-filter, .palette-prompt-input { width: 100%; box-sizing: border-box;
+    padding: 8px 10px; margin-bottom: 8px; border-radius: 6px; border: none;
+    background: #2a2a2a; color: #eee; font: inherit; }
+  .palette-error { background: #3a1f1f; color: #ff8a8a; border-radius: 6px;
+    padding: 6px 10px; margin-bottom: 8px; font-size: 12px; }
+  .palette-prompt { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .palette-prompt label { color: #999; font-size: 12px; flex: none; }
+  .palette-section-header { color: #888; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.04em; padding: 8px 2px 4px; }
+  .palette-row { display: flex; gap: 10px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+  .palette-row.selected, .palette-row:hover { background: #333; }
+  .palette-name { flex: 1; }
+  .palette-detail { color: #888; font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; max-width: 55%; }
+  .palette-empty { color: #888; padding: 8px 2px; font-size: 12px; }
 </style>
 </head>
 <body>
