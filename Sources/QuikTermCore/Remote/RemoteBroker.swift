@@ -329,10 +329,25 @@ final class RemoteBroker {
                 case .success(let session):
                     attached = session
                     broker.attach(self, to: session, cols: cols, rows: rows)
+                    // ORDERING INVARIANT — `attached` precedes the replay
+                    // bytes; the client uses it to open its gate.
+                    //
+                    // A client switching panes must discard binary frames
+                    // still in flight from the pane it just left, or they
+                    // land on top of the freshly reset terminal. The only
+                    // marker it has for "everything after this belongs to
+                    // the new pane" is this ack, so the ack has to come
+                    // first — sent before `addSink` is even called, so no
+                    // binary frame for this session can possibly precede it.
+                    // (Sending it last, as this did originally, meant the
+                    // client's gate swallowed the entire scrollback replay
+                    // and every attach rendered a blank terminal.)
+                    send(.attached(target: target ?? "focused"))
                     // Replay first, THEN resize: the SIGWINCH-triggered
                     // redraw cleans up replay artifacts (spec). The gate
                     // ensures live output can't overtake the replay blob
-                    // (see ReplayGate).
+                    // (see ReplayGate). Only the ack moved above; this
+                    // replay/resize order is unchanged.
                     let gate = ReplayGate()
                     replayGate = gate
                     let replay = session.addSink(id: sinkID) { [weak self, weak gate] data in
@@ -342,7 +357,6 @@ final class RemoteBroker {
                     if !replay.isEmpty { sendBinary(replay) }
                     gate.markReplaySent { [weak self] in self?.sendBinary($0) }
                     session.setRemoteGrid(cols: cols, rows: rows)
-                    send(.attached(target: target ?? "focused"))
                 }
             case .detach:
                 detach()

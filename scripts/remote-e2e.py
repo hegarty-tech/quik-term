@@ -401,6 +401,29 @@ class WS:
                     return collected
         return collected if marker in collected else None
 
+    def drain_until_quiet(self, quiet: float = 1.5, timeout: float = 15.0) -> int:
+        """Reads and discards frames until none arrive for `quiet` seconds.
+
+        A fence for the ordering check in step 4c. Terminal output for a
+        command arrives as several frames (echo, output, prompt redraw), and
+        `recv_binary_containing` returns as soon as it spots its marker — so
+        the rest are still queued on the socket. Without this fence, those
+        leftovers get counted as "binary frames that preceded the ack" on the
+        NEXT attach, which measures nothing about ordering.
+
+        Safe to time out mid-frame: `_fill` leaves whatever it read in
+        `self._buf`, and the next `recv_frame` re-parses from the start of
+        that buffer."""
+        drained = 0
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                self.recv_frame(timeout=quiet)
+                drained += 1
+            except (socket.timeout, OSError):
+                return drained
+        return drained
+
     def close(self) -> None:
         try:
             self.sock.close()
@@ -507,12 +530,17 @@ def run_protocol_checks(host: str, port: int) -> None:
 
     # --- Step 4: attach + input/output roundtrip (THE core proof) ---
     ws.send_text({"type": "attach", "target": pane_id, "cols": 80, "rows": 24})
-    # RemoteBroker.Connection sends the scrollback-replay binary frame(s)
-    # BEFORE the "attached" text ack (see handleAuthed's .attach case:
-    # sendBinary(replay) happens, then send(.attached(...))) — recv_message
-    # already skips binary frames; it also now skips any unsolicited
-    # `sessions` broadcast that happens to race the ack (see note above —
-    # this raced in practice on a real run of this exact script).
+    # ORDERING INVARIANT: RemoteBroker.Connection sends the "attached" text
+    # ack BEFORE the scrollback-replay binary frame(s) (see handleAuthed's
+    # .attach case). The web client resets its terminal on attach and drops
+    # binary frames until the ack arrives — frames still in flight from the
+    # pane it just left would otherwise land on the new pane's screen — so
+    # the ack is its only marker for "everything after this is the new
+    # session". With the replay first, the client discards the whole
+    # scrollback and shows a blank terminal. Step 4c below pins this order
+    # explicitly; recv_message here skips binary frames, and also any
+    # unsolicited `sessions` broadcast that happens to race the ack (see
+    # note above — this raced in practice on a real run of this script).
     attached_msg = ws.recv_message("attached", timeout=10)
     check("4. attach -> attached", attached_msg is not None, f"got {attached_msg}")
 
@@ -522,6 +550,51 @@ def run_protocol_checks(host: str, port: int) -> None:
     found = ws.recv_binary_containing(marker.encode(), timeout=15)
     check("4. echoed marker returned on binary frame (browser->server->broker->pty->shell->back)",
           found is not None, f"marker={marker!r} not seen")
+
+    # --- Step 4c: re-attach ordering — `attached` MUST precede replay bytes ---
+    # This is the exact invariant app.js depends on: it resets the terminal
+    # in attach() and gates binary frames until the ack, so any replay byte
+    # arriving before the ack is silently discarded and the pane renders
+    # blank. A shell sitting at a prompt emits nothing more, so it stays
+    # blank. This also covers reconnect-after-drop, which is how a client
+    # dropped for lagging is supposed to recover. Asserted on a RE-attach
+    # so the pane is guaranteed to have produced output already (the marker
+    # echoed in step 4 is in the ring).
+    #
+    # Fence first: step 4 stopped reading the moment it saw its marker, so
+    # the tail of that command's output (prompt redraw, etc.) is still on the
+    # socket. Those frames predate the detach and say nothing about attach
+    # ordering — counting them would just re-measure the known, pre-existing
+    # trailing-sink-callback residual (PtySession.removeSink is async).
+    ws.drain_until_quiet()
+    ws.send_text({"type": "detach"})
+    ws.send_text({"type": "attach", "target": pane_id, "cols": 80, "rows": 24})
+    ack_seen = False
+    binary_before_ack = 0
+    deadline = time.time() + 10
+    try:
+        while time.time() < deadline:
+            opcode, payload = ws.recv_frame(timeout=max(0.05, deadline - time.time()))
+            if opcode == 0x1:
+                obj = json.loads(payload.decode())
+                if obj.get("type") == "attached":
+                    ack_seen = True
+                    break
+                continue  # unsolicited `sessions` broadcasts may interleave
+            if opcode == 0x2:
+                binary_before_ack += 1
+    except (socket.timeout, OSError):
+        pass
+    check("4c. re-attach -> attached ack received", ack_seen)
+    check("4c. attached ack precedes every replay binary frame "
+          "(app.js's attach gate would discard the scrollback otherwise)",
+          binary_before_ack == 0,
+          f"{binary_before_ack} binary frame(s) arrived before the ack")
+
+    replay = ws.recv_binary_containing(marker.encode(), timeout=10)
+    check("4c. replay after the ack is non-empty and carries the pane's scrollback",
+          replay is not None and len(replay) > 0,
+          f"marker={marker!r} not found in the replay for a pane that has produced output")
 
     # --- Step 5: create-tab -> new sessions broadcast with one more tab ---
     before_count = len(tabs)

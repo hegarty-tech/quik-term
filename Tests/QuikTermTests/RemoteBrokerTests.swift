@@ -237,6 +237,78 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertEqual(session.gridForTesting().rows, 1000)
     }
 
+    // MARK: - attach ack / replay ordering
+
+    /// The `attached` ack MUST be sent before any replay bytes.
+    ///
+    /// The web client resets its terminal on attach and drops binary frames
+    /// until the ack arrives, because frames still in flight from the pane
+    /// it just left would otherwise land on the new pane's screen. The ack
+    /// is its only marker for "everything after this is the new session", so
+    /// if the replay blob goes out first the client throws away the entire
+    /// scrollback and renders a blank terminal — a shell sitting at a prompt
+    /// emits nothing further, so the pane just looks dead. Pinned here so a
+    /// reorder fails in `swift test` rather than only in the E2E script.
+    func testAttachedAckIsSentBeforeReplayBytes() throws {
+        // Put something in the session's ring so there is a replay to order
+        // against.
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#)
+        conn.handleBinary(Data("scrollback-marker\n".utf8))
+        let deadline = Date().addingTimeInterval(5)
+        while !binaries.contains(where: {
+            String(decoding: $0, as: UTF8.self).contains("scrollback-marker")
+        }), Date() < deadline { usleep(50_000); RunLoop.current.run(until: Date()) }
+        XCTAssertTrue(binaries.contains {
+            String(decoding: $0, as: UTF8.self).contains("scrollback-marker")
+        }, "precondition: the ring never received any output to replay")
+        conn.closed()
+
+        // Attach a second connection, recording text and binary frames in a
+        // SINGLE ordered log — separate arrays can't express interleaving,
+        // which is the whole property under test.
+        enum Frame {
+            case text(String)
+            case binary(Data)
+        }
+        let lock = NSLock()
+        var log: [Frame] = []
+        let observer = broker.open(
+            host: "observer",
+            sendText: { lock.lock(); log.append(.text($0)); lock.unlock() },
+            sendBinary: { lock.lock(); log.append(.binary($0)); lock.unlock() })
+        observer.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        observer.handleText(#"{"type":"attach","target":"%1","cols":80,"rows":24}"#)
+
+        lock.lock()
+        let frames = log
+        lock.unlock()
+
+        let ackIndex = frames.firstIndex {
+            if case .text(let text) = $0 { return text.contains(#""type":"attached""#) }
+            return false
+        }
+        let firstBinaryIndex = frames.firstIndex {
+            if case .binary = $0 { return true }
+            return false
+        }
+        XCTAssertNotNil(ackIndex, "no attached ack was sent")
+        XCTAssertNotNil(firstBinaryIndex, "no replay bytes were sent")
+        guard let ackIndex, let firstBinaryIndex else { return }
+        XCTAssertLessThan(ackIndex, firstBinaryIndex,
+                          "replay bytes preceded the attached ack — the client's "
+                            + "attach gate will discard the scrollback")
+
+        // And the replay itself must actually carry the ring contents.
+        let replayed = frames.contains {
+            if case .binary(let data) = $0 {
+                return String(decoding: data, as: UTF8.self).contains("scrollback-marker")
+            }
+            return false
+        }
+        XCTAssertTrue(replayed, "attach did not replay the ring")
+    }
+
     // MARK: - ReplayGate ordering
 
     /// The gate exists so live sink output produced between `addSink`
