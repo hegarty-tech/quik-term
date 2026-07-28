@@ -5,8 +5,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785233112.475638,
-    "ast_hash": "a610f29abebb12eb8ab3e0a13fa93725",
+    "mtime": 1785244977.4792151,
+    "ast_hash": "55d4f1ffc2caa0ebcb98492979ab347e",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -20,8 +20,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Config/QuikConfig.swift": {
-    "mtime": 1785233112.4744549,
-    "ast_hash": "49c0de76c3aad418f5aee1bbcd462742",
+    "mtime": 1785244977.47958,
+    "ast_hash": "fd7bda8af322f74f5c2ebcfa393fbd13",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
@@ -125,8 +125,8 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1785234508.181185,
-    "ast_hash": "d5a94ab79f6a72e2b9b6631b8e947cc2",
+    "mtime": 1785245263.8731787,
+    "ast_hash": "2fccff7abb74d0a61d935d601101c82e",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-11-quikterm.md": {
@@ -175,8 +175,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Commands/CommandStore.swift": {
-    "mtime": 1785233112.4749677,
-    "ast_hash": "c4ffde4669756db4d89e64af37f86fda",
+    "mtime": 1785244977.4797056,
+    "ast_hash": "eb31f16219f485ff30aa5fcd0faf2ca1",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/CommandPaletteTests.swift": {
@@ -200,8 +200,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Commands/SavedTabStore.swift": {
-    "mtime": 1785233112.4752045,
-    "ast_hash": "0e7459b88ccda46d4e67a03687e7550d",
+    "mtime": 1785244977.4798217,
+    "ast_hash": "06ebc1f41dedafc5cb88a4298f3d86a6",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SavedTabTests.swift": {
@@ -285,8 +285,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/RemoteTransfer.swift": {
-    "mtime": 1785228544.9133615,
-    "ast_hash": "467bd8973f814ef0f1f405c08e98ed82",
+    "mtime": 1785244977.4788222,
+    "ast_hash": "5192c9af7783faf08c7953ff378084c9",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/SSH/SSHDestination.swift": {
@@ -630,8 +630,8 @@
     "semantic_hash": ""
   },
   "scripts/remote-e2e.py": {
-    "mtime": 1785234438.2063723,
-    "ast_hash": "ebf71313cdfd79117b9e32ac61f8ee7a",
+    "mtime": 1785245234.4375002,
+    "ast_hash": "3e5b770df8d1d10fa3527441c8fb4cce",
     "semantic_hash": ""
   },
   "Resources/remote/index.html": {
@@ -810,18 +810,23 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermControl/QuikPaths.swift": {
-    "mtime": 1785233086.3770494,
-    "ast_hash": "c3d2c88b71ee2fc41a52e37eddd58116",
+    "mtime": 1785245182.89315,
+    "ast_hash": "c9154de090e2f3a40149202407a6ea81",
     "semantic_hash": ""
   },
   "Tests/QuikTermControlTests/QuikPathsTests.swift": {
-    "mtime": 1785233129.907301,
-    "ast_hash": "336034980fcf0bdc43a60d1f82ce9bc9",
+    "mtime": 1785245092.7958305,
+    "ast_hash": "bd156836574f5e496a7a1d4b67227009",
     "semantic_hash": ""
   },
   "Tests/client/overlay-focus.test.js": {
     "mtime": 1785233965.1470048,
     "ast_hash": "7eb287a68b7be03b08561e95686f13df",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/QuikPathsWiringTests.swift": {
+    "mtime": 1785245123.4031863,
+    "ast_hash": "17112ddb3ae734233421f83b1463721f",
     "semantic_hash": ""
   }
 }
