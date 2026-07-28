@@ -52,8 +52,10 @@ public struct PaneInfo: Codable, Equatable {
     public var focused: Bool
     public var width: Int
     public var height: Int
-    /// Custom pane title (browser parity with the desktop title strip);
-    /// additive/optional so the CLI's golden output is unaffected.
+    /// The label the desktop's pane title strip shows: the user's custom
+    /// title when set, else the cwd's basename, else "Terminal" (see
+    /// `paneDisplayTitle`). Distinct from `name`, which stays nil unless
+    /// the pane was explicitly named. Additive/optional.
     public var title: String?
 
     public init(id: String, name: String?, pwd: String?, busy: Bool,

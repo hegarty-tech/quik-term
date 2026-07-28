@@ -100,8 +100,8 @@ final class RemoteMessagesTests: XCTestCase {
     }
 
     func testEncodeServerMessages() {
-        XCTAssertEqual(RemoteServerMessage.hello(version: 2).encoded(),
-                       #"{"type":"hello","version":2}"#)
+        XCTAssertEqual(RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b").encoded(),
+                       #"{"leaderKey":"ctrl+b","type":"hello","version":2}"#)
         XCTAssertEqual(RemoteServerMessage.authed.encoded(), #"{"type":"authed"}"#)
         XCTAssertEqual(RemoteServerMessage.attached(target: "%1", streamId: 3).encoded(),
                        #"{"streamId":3,"target":"%1","type":"attached"}"#)
@@ -114,9 +114,13 @@ final class RemoteMessagesTests: XCTestCase {
                             panes: [PaneInfo(id: "%1", name: nil, pwd: "/tmp",
                                              busy: false, focused: true,
                                              width: 800, height: 600)])]
-        let encoded = RemoteServerMessage.sessions(tabs).encoded()
+        let encoded = RemoteServerMessage.sessions(tabs, edge: "left").encoded()
         XCTAssertTrue(encoded.contains(#""type":"sessions""#))
         XCTAssertTrue(encoded.contains(#""id":"%1""#))
+        XCTAssertTrue(encoded.contains(#""edge":"left""#))
+        // Optional, and omitted rather than sent as null when unknown.
+        XCTAssertFalse(RemoteServerMessage.sessions(tabs, edge: nil).encoded()
+            .contains("edge"))
     }
 
     /// Palette and fs payloads are flat on the message, matching every other

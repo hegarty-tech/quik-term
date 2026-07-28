@@ -110,10 +110,30 @@ final class RemoteSessionsPayloadTests: XCTestCase {
         XCTAssertEqual(pane.name, "Build") // pre-existing field stays in sync
     }
 
-    func testPaneWithoutCustomTitleHasNilTitle() {
+    /// `title` used to be nil unless the user had named the pane, which
+    /// left the browser's title strip blank for every ordinary pane. It now
+    /// carries the same label the desktop's `PaneTitleBar` shows — via the
+    /// one shared `paneDisplayTitle` rule, so the two cannot drift — while
+    /// `name` stays custom-only for the CLI.
+    func testPaneWithoutCustomTitleFallsBackLikeTheDesktopTitleBar() {
         let m = TabManager(viewFactory: { _ in FakeTitledView() })
         _ = m.newTab(cwd: nil)
-        XCTAssertNil(makeFacade(m).listTabs()[0].panes[0].title)
+        let pane = makeFacade(m).listTabs()[0].panes[0]
+        XCTAssertNil(pane.name)
+        XCTAssertEqual(pane.title, paneDisplayTitle(customTitle: nil, cwd: pane.pwd))
+        XCTAssertEqual(pane.title, "Terminal") // no surface in a unit test => no pwd
+    }
+
+    /// Every pane on the wire, named or not, agrees with the desktop rule.
+    func testEveryPaneTitleMatchesTheSharedRule() {
+        let m = TabManager(viewFactory: { _ in FakeTitledView() })
+        let tab = m.newTab(cwd: "/tmp")
+        (tab.panes[0] as? FakeTitledView)?.customTitle = "Build"
+        for pane in makeFacade(m).listTabs()[0].panes {
+            XCTAssertEqual(pane.title,
+                           paneDisplayTitle(customTitle: pane.name, cwd: pane.pwd),
+                           "pane \(pane.id)")
+        }
     }
 
     // MARK: - paneCustomTitle helper, in isolation

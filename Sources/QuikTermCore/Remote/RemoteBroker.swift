@@ -8,6 +8,11 @@ final class RemoteBroker {
     private let facade: AppFacade
     private let auth: RemoteAuth
     private let main: (@escaping () -> Void) -> Void
+    /// Desktop config the client mirrors, fixed for this broker's life: the
+    /// server is torn down and rebuilt on every config reload, so there is
+    /// no live-update path to keep in sync.
+    private let leaderKey: String
+    private let edge: String
     private var connections: [ObjectIdentifier: Connection] = [:]
 
     /// Per-session bookkeeping for connections currently attached to that
@@ -47,10 +52,14 @@ final class RemoteBroker {
 
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
-            = { DispatchQueue.main.async(execute: $0) }) {
+            = { DispatchQueue.main.async(execute: $0) },
+         leaderKey: String = RemoteConfig().leaderKey,
+         edge: String = QuikConfig.default.edge.rawValue) {
         self.facade = facade
         self.auth = auth
         self.main = main
+        self.leaderKey = leaderKey
+        self.edge = edge
     }
 
     /// Main-thread contract: the insert into `connections` is dispatched via
@@ -70,8 +79,15 @@ final class RemoteBroker {
         main { [weak self] in
             self?.connections[ObjectIdentifier(connection)] = connection
         }
-        connection.send(.hello(version: Self.protocolVersion))
+        connection.send(.hello(version: Self.protocolVersion, leaderKey: leaderKey))
         return connection
+    }
+
+    /// The one place `sessions` is built, so every push — the post-auth
+    /// one, an explicit `list`, and the broadcast — carries the same
+    /// `edge`.
+    fileprivate func sessionsMessage() -> RemoteServerMessage {
+        .sessions(facade.listTabs(), edge: edge)
     }
 
     /// Protocol v2: stream-multiplexed binary frames, colours/layout in
@@ -81,9 +97,9 @@ final class RemoteBroker {
 
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {
-        let tabs = facade.listTabs()
+        let message = sessionsMessage()
         for connection in connections.values where connection.isAuthenticated {
-            connection.send(.sessions(tabs))
+            connection.send(message)
         }
     }
 
@@ -439,7 +455,7 @@ final class RemoteBroker {
                     send(.authed)
                     broker.main { [weak self] in
                         guard let self, let broker = self.broker else { return }
-                        self.send(.sessions(broker.facade.listTabs()))
+                        self.send(broker.sessionsMessage())
                     }
                 } else {
                     send(.error(code: "auth", message: "invalid token"))
@@ -461,7 +477,7 @@ final class RemoteBroker {
             case .auth:
                 break // handled above
             case .list:
-                send(.sessions(facade.listTabs()))
+                send(broker.sessionsMessage())
             case .attach(let target, let streamId, let cols, let rows):
                 attach(target: target, streamId: streamId, cols: cols, rows: rows)
             case .detach(let streamId):

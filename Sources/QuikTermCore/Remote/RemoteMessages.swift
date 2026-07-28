@@ -134,9 +134,14 @@ struct FsListing: Encodable, Equatable {
 }
 
 enum RemoteServerMessage {
-    case hello(version: Int)
+    /// `leaderKey` is the client's configured prefix key (`[remote]
+    /// leader_key`), shipped in the first frame so the browser binds the
+    /// same chord the desktop's config names.
+    case hello(version: Int, leaderKey: String)
     case authed
-    case sessions([TabInfo])
+    /// `edge` is the desktop panel's screen edge, so the client can place
+    /// its tab strip the way the desktop does.
+    case sessions([TabInfo], edge: String?)
     case attached(target: String, streamId: UInt8)
     case exited(streamId: UInt8)
     case palette(PalettePayload)
@@ -151,6 +156,8 @@ enum RemoteServerMessage {
     private struct Raw: Encodable {
         var type: String
         var version: Int?
+        var leaderKey: String?
+        var edge: String?
         var tabs: [TabInfo]?
         var target: String?
         var streamId: UInt8?
@@ -167,9 +174,11 @@ enum RemoteServerMessage {
     func encoded() -> String {
         let raw: Raw
         switch self {
-        case .hello(let version): raw = Raw(type: "hello", version: version)
+        case .hello(let version, let leaderKey):
+            raw = Raw(type: "hello", version: version, leaderKey: leaderKey)
         case .authed: raw = Raw(type: "authed")
-        case .sessions(let tabs): raw = Raw(type: "sessions", tabs: tabs)
+        case .sessions(let tabs, let edge):
+            raw = Raw(type: "sessions", edge: edge, tabs: tabs)
         case .attached(let target, let streamId):
             raw = Raw(type: "attached", target: target, streamId: streamId)
         case .exited(let streamId): raw = Raw(type: "exited", streamId: streamId)

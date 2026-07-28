@@ -423,7 +423,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
         let staticDir = Bundle.main.resourceURL?.appendingPathComponent("remote")
         let server = RemoteServer(bind: config.remote.bind, port: config.remote.port,
-                                  staticDir: staticDir, facade: facade, auth: auth)
+                                  staticDir: staticDir, facade: facade, auth: auth,
+                                  leaderKey: config.remote.leaderKey,
+                                  edge: config.edge.rawValue)
         // Must be set before start(): a taken port does NOT throw
         // synchronously from start() — NWListener reports it asynchronously
         // via .failed, which only reaches the app through this callback.

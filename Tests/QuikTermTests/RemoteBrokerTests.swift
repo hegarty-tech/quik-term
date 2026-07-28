@@ -162,7 +162,8 @@ final class RemoteBrokerTests: XCTestCase {
     }
 
     func testHelloThenAuthGate() throws {
-        XCTAssertEqual(texts.first, #"{"type":"hello","version":2}"#)
+        XCTAssertEqual(texts.first,
+                       #"{"leaderKey":"ctrl+b","type":"hello","version":2}"#)
         conn.handleText(#"{"type":"list"}"#)
         XCTAssertTrue(texts.last!.contains(#""code":"unauthorized""#))
         try authGood()
@@ -759,6 +760,47 @@ final class RemoteBrokerTests: XCTestCase {
                     $0.contains(#""streamId":4"#) && $0.contains(#""type":"exited""#)
                 }
         }
+    }
+
+    // MARK: - Client facts (leader key, edge)
+
+    /// A broker configured like a differently-configured app would be, so
+    /// the facts it ships can be told apart from the defaults. Nothing
+    /// attaches to these, so their frames all arrive on the test thread
+    /// (`main: { $0() }`) and need no lock.
+    private func brokerWithFacts(leaderKey: String, edge: String) -> RemoteBroker {
+        RemoteBroker(
+            facade: RemoteFakeFacade(session: session, session2: session2, session3: session3),
+            auth: auth, main: { $0() }, leaderKey: leaderKey, edge: edge)
+    }
+
+    func testHelloCarriesTheConfiguredLeaderKey() {
+        var log: [String] = []
+        let configured = brokerWithFacts(leaderKey: "ctrl+a", edge: "top")
+        _ = configured.open(host: "facts", sendText: { log.append($0) },
+                            sendBinary: { _, _ in })
+        XCTAssertEqual(log.first,
+                       #"{"leaderKey":"ctrl+a","type":"hello","version":2}"#)
+    }
+
+    func testSessionsCarriesTheConfiguredEdge() throws {
+        var log: [String] = []
+        let configured = brokerWithFacts(leaderKey: "ctrl+b", edge: "bottom")
+        let conn2 = configured.open(host: "facts", sendText: { log.append($0) },
+                                    sendBinary: { _, _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        guard let sessions = log.last(where: { $0.contains(#""type":"sessions""#) }) else {
+            return XCTFail("no sessions push, got \(log)")
+        }
+        XCTAssertTrue(sessions.contains(#""edge":"bottom""#), sessions)
+    }
+
+    func testSessionsCarriesTheDefaultEdge() throws {
+        try authGood()
+        guard let sessions = texts.last(where: { $0.contains(#""type":"sessions""#) }) else {
+            return XCTFail("no sessions push")
+        }
+        XCTAssertTrue(sessions.contains(#""edge":"top""#), sessions)
     }
 
     // MARK: - Grid suppression (resize policy)

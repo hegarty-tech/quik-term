@@ -45,12 +45,18 @@ final class RemoteServer {
     /// handler instead. Task 15 wires this up to surface the error in the UI.
     var onStartFailure: ((Error) -> Void)?
 
+    /// `leaderKey`/`edge` are the desktop config facts the client mirrors.
+    /// Passed at construction because `AppDelegate` rebuilds the server on
+    /// every config reload, so there is no stale-value window.
     init(bind: String, port: UInt16, staticDir: URL?,
-         facade: AppFacade, auth: RemoteAuth) {
+         facade: AppFacade, auth: RemoteAuth,
+         leaderKey: String = RemoteConfig().leaderKey,
+         edge: String = QuikConfig.default.edge.rawValue) {
         self.bind = bind
         self.port = port
         self.staticDir = staticDir
-        self.broker = RemoteBroker(facade: facade, auth: auth)
+        self.broker = RemoteBroker(facade: facade, auth: auth,
+                                   leaderKey: leaderKey, edge: edge)
     }
 
     func start() throws {

@@ -81,7 +81,15 @@ final class AppControlFacade: AppFacade {
                         focused: index == tabManager.activeIndex && pane === tab.activePane,
                         width: Int(pane.frame.width),
                         height: Int(pane.frame.height),
-                        title: paneCustomTitle(pane))
+                        // Not `paneCustomTitle`: that is nil unless the user
+                        // named the pane, which left every ordinary pane
+                        // untitled in the browser. `paneDisplayTitle` is the
+                        // same rule the desktop's `PaneTitleBar` renders
+                        // (custom title, else the cwd's basename, else
+                        // "Terminal"), so the two strips always agree.
+                        // `name` stays custom-only for the CLI.
+                        title: paneDisplayTitle(customTitle: paneCustomTitle(pane),
+                                                cwd: surface?.currentPwd))
                 },
                 color: tab.color?.rawValue,
                 layout: tab.view.subviews.first.flatMap {
