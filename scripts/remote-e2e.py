@@ -36,6 +36,7 @@ Port and app-binary can also come from QUIKTERM_E2E_PORT /
 QUIKTERM_E2E_APP_BINARY env vars; CLI flags win.
 """
 import argparse
+import atexit
 import base64
 import filecmp
 import hashlib
@@ -47,6 +48,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from datetime import datetime
@@ -89,11 +91,21 @@ class BackupSet:
     set of files, then restores every one of them byte-for-byte — or, for
     a file that didn't exist beforehand, removes whatever this run created.
     `restore()` is safe to call even if only some files were ever backed
-    up (e.g. this script crashed mid-setup)."""
+    up (e.g. this script crashed mid-setup).
+
+    `restore()` is IDEMPOTENT: the first call does the real work and
+    caches its result; every call after that just returns the cached
+    result without touching the filesystem again. This is what makes it
+    safe to call from more than one place — the normal `finally`, a
+    signal handler, and an `atexit` hook can all call the exact same
+    `restore()` without risk of a second call trying to copy from a
+    backup file the first call already verified-and-deleted."""
 
     def __init__(self, timestamp: str):
         self.timestamp = timestamp
         self.entries: list[dict] = []
+        self._restored = False
+        self._results: "list[dict] | None" = None
 
     def backup(self, path: Path, tag: str) -> bool:
         """Backs up `path` if it exists. Returns whether it existed."""
@@ -108,6 +120,9 @@ class BackupSet:
         return existed
 
     def restore(self) -> list[dict]:
+        if self._restored:
+            assert self._results is not None
+            return self._results
         results = []
         for e in self.entries:
             path, backup, existed, tag = e["path"], e["backup"], e["existed"], e["tag"]
@@ -121,16 +136,22 @@ class BackupSet:
                     if path.exists():
                         path.unlink()
                     ok = not path.exists()
-            except Exception as exc:  # noqa: BLE001 - one file's failure must
-                # not stop the loop before the next file is attempted; this
-                # is the ENTIRE point of restore(), so it must never let an
-                # unexpected exception type (not just OSError) skip a
-                # still-unrestored file.
+            except BaseException as exc:  # noqa: BLE001 - one file's failure
+                # (of ANY kind, including a KeyboardInterrupt arriving
+                # exactly while this entry is mid-copy) must not stop the
+                # loop before the next file is attempted — that's the
+                # entire point of this method, so nothing may skip a
+                # still-unrestored file. Deliberately not re-raised here:
+                # the caller (run_once()'s finally / the signal handler)
+                # decides whether to propagate the interruption AFTER
+                # every file has had its turn.
                 error = exc
             results.append({
                 "tag": tag, "path": path, "backup": backup, "existed": existed,
                 "ok": ok, "error": error,
             })
+        self._restored = True
+        self._results = results
         return results
 
 
@@ -221,6 +242,13 @@ def quit_app(proc: "subprocess.Popen | None", timeout: float = 10.0) -> None:
     if proc.poll() is not None:
         return  # already exited
     proc.send_signal(signal.SIGTERM)
+    if _INJECT_FAILURE == "sigint_during_quit_wait":
+        # Fires a REAL SIGINT at our own process shortly after entering the
+        # blocking wait below — reproduces "an impatient user hits Ctrl-C
+        # while the script is waiting for QuikTerm to quit" using an actual
+        # OS signal, so this exercises the real installed SIGINT handler
+        # (see run_once()) rather than a synthetic stand-in for it.
+        threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -404,6 +432,16 @@ def run_protocol_checks(host: str, port: int) -> None:
         # already live — the scenario the try/finally around app
         # launch+checks exists to protect against.
         raise RuntimeError("[self-test] injected failure in protocol_checks")
+    if _INJECT_FAILURE == "sigterm_mid_run":
+        # Reproduces a real SIGTERM arriving mid-run (a process manager, CI
+        # timeout, or a plain `kill` from another terminal — not Ctrl-C)
+        # using an actual OS signal against our own installed SIGTERM
+        # handler (see run_once()), not a synthetic exception standing in
+        # for one. `time.sleep` is a blocking call, which is one of the
+        # points the interpreter reliably checks for and dispatches a
+        # pending signal, so the handler fires during it.
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(2)
     # --- Step 1: HTTP GET / -> 200 with client HTML ---
     req = urllib.request.Request(f"http://{host}:{port}/")
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -602,11 +640,13 @@ def parse_args() -> argparse.Namespace:
                              "next to this script's repo root)")
     parser.add_argument("--self-test-restore", action="store_true",
                         help="internal/review use only: instead of a normal run, "
-                             "injects a synthetic failure at each of the three "
-                             "points a real run could break at (writing the temp "
-                             "config, the protocol checks, quitting the app) and "
-                             "verifies the restore guarantee holds every time — "
-                             "each iteration still launches the real app.")
+                             "injects a failure at each of five points a real run "
+                             "could break at (writing the temp config, the "
+                             "protocol checks, quitting the app, a real SIGINT "
+                             "while waiting for the app to quit, a real SIGTERM "
+                             "mid-run) and verifies the restore guarantee holds "
+                             "every time — each iteration still launches the "
+                             "real app.")
     return parser.parse_args()
 
 
@@ -641,6 +681,44 @@ def run_once(port: int, app_binary: Path) -> int:
     backups.backup(SESSION_PATH, "session.json")
     backups.backup(TOKEN_PATH, "remote-token")
 
+    # --- Last-resort handlers, installed immediately after the backups
+    # above are captured (before any mutation) --------------------------
+    #
+    # `except`/`finally` only run for exceptions raised INSIDE Python
+    # bytecode. A SIGINT delivered while blocked in `quit_app`'s
+    # `proc.wait()` raises KeyboardInterrupt there (a real exception path
+    # — the old `except Exception` below didn't catch it, since
+    # KeyboardInterrupt derives from BaseException, not Exception). A
+    # SIGTERM is worse: Python's default action for it terminates the
+    # process immediately with NO exception raised anywhere — no
+    # `finally` in the world runs for that. Installing our own handler
+    # for both turns them into ordinary Python function calls instead,
+    # so `backups.restore()` (idempotent — see `BackupSet`) is
+    # guaranteed to run and its report guaranteed to print, no matter
+    # when either signal arrives.
+    def _emergency_restore(reason: str) -> bool:
+        print(f"\n[{reason}] restoring backed-up files before exiting...")
+        return print_restore_report(backups.restore())
+
+    def _signal_handler(signum: int, _frame: object) -> None:
+        _emergency_restore(f"signal {signal.Signals(signum).name} received")
+        sys.exit(1)
+
+    prev_sigint = signal.signal(signal.SIGINT, _signal_handler)
+    prev_sigterm = signal.signal(signal.SIGTERM, _signal_handler)
+    atexit.register(_emergency_restore, "atexit")
+
+    _handlers_torn_down = False
+
+    def _teardown_handlers() -> None:
+        nonlocal _handlers_torn_down
+        if _handlers_torn_down:
+            return
+        signal.signal(signal.SIGINT, prev_sigint)
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        atexit.unregister(_emergency_restore)
+        _handlers_torn_down = True
+
     print(f"Backups written with suffix .e2e-bak-{timestamp} "
           f"(only for files that existed).")
     print()
@@ -674,12 +752,27 @@ def run_once(port: int, app_binary: Path) -> int:
         # exits on its own between our poll() check and send_signal/kill)
         # can raise ProcessLookupError or similar from inside quit_app —
         # if that escaped this `finally` uncaught, `backups.restore()`
-        # below would never run at all. Log and continue instead.
+        # below would never run at all. Widened to BaseException (not
+        # just Exception) so a KeyboardInterrupt/SystemExit arriving
+        # exactly here — e.g. our own `_signal_handler` firing from
+        # inside `quit_app`'s `proc.wait()`, see the `sigint_during_
+        # quit_wait` self-test mode — can't skip the restore below
+        # either. Ordinary exceptions (the ProcessLookupError case) are
+        # logged and swallowed, same as before, so a quit hiccup alone
+        # doesn't change the process's final exit status; an actual
+        # interruption (KeyboardInterrupt/SystemExit) restores, tears
+        # down the handlers, and is then re-raised so the exit status
+        # still reflects it instead of looking like a normal finish.
         try:
             quit_app(proc)
-        except Exception as exc:  # noqa: BLE001 - must not skip restore below
+        except BaseException as exc:  # noqa: BLE001
             print(f"WARNING: quit_app raised {exc!r} — restoring files anyway")
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                print_restore_report(backups.restore())
+                _teardown_handlers()
+                raise
         restore_ok = print_restore_report(backups.restore())
+        _teardown_handlers()
 
     print()
     print(f"RESULT: {len(PASS)} passed, {len(FAIL)} failed")
@@ -691,19 +784,36 @@ def run_once(port: int, app_binary: Path) -> int:
 
 
 def self_test_restore(port: int, app_binary: Path) -> int:
-    """Deliberately injects a failure at each of the three points a real
-    run could break at, and verifies — against the REAL files, by
-    comparing raw bytes captured before/after, not by trusting this
-    script's own report — that the restore guarantee holds every time.
-    Each iteration still launches the real app, so this exercises the
-    actual code path in run_once(), not a reimplementation of it."""
+    """Deliberately injects a failure at each of five points a real run
+    could break at, and verifies — against the REAL files, by comparing
+    raw bytes captured before/after, not by trusting this script's own
+    report — that the restore guarantee holds every time. Each iteration
+    still launches the real app, so this exercises the actual code path
+    in run_once(), not a reimplementation of it.
+
+    The last two modes deliver REAL OS signals (SIGINT/SIGTERM) to this
+    process's own pid, exercising the actual installed signal handler
+    (see run_once()) rather than a synthetic exception standing in for
+    one. Since that handler calls sys.exit(1), run_once() legitimately
+    exits via SystemExit for those two modes — expected, and caught right
+    here so the self-test harness itself survives to check the result and
+    move on to the next mode instead of the whole script dying mid-suite."""
     global _INJECT_FAILURE
     import contextlib
     import io
 
-    modes = ["write_temp_config", "protocol_checks", "quit_app"]
+    # (mode, substring that must appear in output if this mode's failure
+    # actually fired, whether run_once() is expected to exit via a
+    # propagating BaseException for this mode)
+    modes = [
+        ("write_temp_config", "injected failure in write_temp_config", False),
+        ("protocol_checks", "injected failure in protocol_checks", False),
+        ("quit_app", "injected failure in quit_app", False),
+        ("sigint_during_quit_wait", "signal SIGINT received", True),
+        ("sigterm_mid_run", "signal SIGTERM received", True),
+    ]
     overall_ok = True
-    for mode in modes:
+    for mode, marker, expect_raised in modes:
         print("=" * 70)
         print(f"SELF-TEST: injecting failure in `{mode}`")
         print("=" * 70)
@@ -717,33 +827,50 @@ def self_test_restore(port: int, app_binary: Path) -> int:
 
         _INJECT_FAILURE = mode
         buf = io.StringIO()
+        raised: "BaseException | None" = None
         try:
             with contextlib.redirect_stdout(buf):
-                run_once(port, app_binary)
+                try:
+                    run_once(port, app_binary)
+                except BaseException as exc:  # noqa: BLE001 - expected for
+                    # the two signal-injection modes: our own installed
+                    # handler restores, tears down, and re-raises (see
+                    # run_once()'s finally). Contained right here so THIS
+                    # harness survives to evaluate the result and continue
+                    # to the next mode, rather than the SystemExit
+                    # propagating all the way out and killing the suite.
+                    raised = exc
         finally:
             _INJECT_FAILURE = None
-            # Only the `quit_app` mode actually needs this (its injection
-            # fires before the real signal is ever sent), but running it
-            # unconditionally is a cheap no-op for the other two modes and
+            # Needed for `quit_app` (injection fires before the real
+            # signal is ever sent) and for the two signal modes (run_once
+            # exits via sys.exit before its own quit_app-driven cleanup
+            # of the launched app can be trusted to have finished); a
+            # cheap no-op for `write_temp_config`/`protocol_checks`, and
             # guarantees the next loop iteration's `already_running()`
             # check is never a false positive left over from this one.
             force_kill_stray_processes()
         output = buf.getvalue()
         print(output)
+        if raised is not None:
+            print(f"(run_once() exited via {raised!r})")
 
         post = {p.name: (p.read_bytes() if p.exists() else None)
                 for p in (SESSION_PATH, CONFIG_PATH, TOKEN_PATH)}
 
         identical = {name: pre[name] == post[name] for name in pre}
         report_printed = "All files restored and verified byte-for-byte." in output
-        injected_seen = f"injected failure in {mode}" in output
+        marker_seen = marker in output
+        raised_as_expected = (raised is not None) == expect_raised
 
-        mode_ok = all(identical.values()) and report_printed and injected_seen
+        mode_ok = (all(identical.values()) and report_printed and marker_seen
+                  and raised_as_expected)
         overall_ok = overall_ok and mode_ok
         print(f"SELF-TEST[{mode}]: {'PASS' if mode_ok else 'FAIL'} "
               f"(byte-identical={identical}, "
               f"restore_report_printed={report_printed}, "
-              f"failure_actually_injected={injected_seen})")
+              f"marker_seen={marker_seen}, "
+              f"raised={raised!r}, raised_as_expected={raised_as_expected})")
         print()
 
     print("=" * 70)
