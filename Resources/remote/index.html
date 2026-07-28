@@ -54,6 +54,15 @@
   #keys button.latched { background: #666; }
   #status { position: fixed; top: 8px; right: 8px; padding: 4px 10px;
     border-radius: 6px; background: #a33; color: #fff; display: none; }
+  /* Backdrop shared by the help/palette/files overlays; each panel fills in
+     its own content. */
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5);
+    align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; z-index: 50; }
+  .overlay.open { display: flex; }
+  .overlay-panel { background: #1e1e1e; color: #eee; border-radius: 8px;
+    width: min(480px, 100%); max-height: 76vh; overflow: auto; padding: 14px 16px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+  .overlay-panel h2 { margin: 0 0 8px; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -69,9 +78,15 @@
     <button data-key="down">&darr;</button>
     <button data-key="left">&larr;</button>
     <button data-key="right">&rarr;</button>
+    <button data-key="palette" title="Command palette">&#8984;P</button>
+    <button data-key="files" title="File browser">&#128193;</button>
+    <button data-key="help" title="Help">?</button>
   </div>
 </div>
 <div id="status">reconnecting…</div>
+<div class="overlay" id="helpOverlay"></div>
+<div class="overlay" id="paletteOverlay"></div>
+<div class="overlay" id="filesOverlay"></div>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script type="module" src="app.js"></script>

@@ -5,6 +5,7 @@
 //   tabstrip.js  one button per tab, with colour and pane count
 //   layout.js    a tab's split tree as nested flexboxes
 //   panes.js     one terminal per visible leaf, each on its own stream
+//   shortcuts.js the ctrl+shift+ chord table and matcher
 //
 // See RemoteMessages.swift for the wire protocol.
 "use strict";
@@ -14,6 +15,7 @@ import { parseSessions } from "./state.js";
 import { buildTabModel, renderTabStrip } from "./tabstrip.js";
 import { renderLayout, layoutToBoxes, COLLAPSE_BELOW_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
+import { handleShortcut } from "./shortcuts.js";
 
 const token = readToken();
 
@@ -134,6 +136,54 @@ function focusedPaneFor(tab) {
   return pane ? pane.id : null;
 }
 
+/** Index of the active tab within `tabs`, or -1 if none is active yet. */
+function activeTabIndex() {
+  const tab = activeTab();
+  return tab ? tabs.findIndex((t) => t.id === tab.id) : -1;
+}
+
+function selectTabByIndex(index) {
+  if (index < 0 || index >= tabs.length) return; // no such tab: leave the view alone
+  activeTabId = tabs[index].id;
+  focusOverride = null;
+  render();
+}
+
+/** ctrl+shift+Tab: the desktop's `ctrl+tab`, wrapping around either end. */
+function cycleTab(direction) {
+  if (tabs.length === 0) return;
+  const index = activeTabIndex();
+  const next = ((index < 0 ? 0 : index) + direction + tabs.length) % tabs.length;
+  selectTabByIndex(next);
+}
+
+/** ctrl+shift+]: steps focus to the next visible pane in the active tab. */
+function cycleFocusedPane() {
+  const tab = activeTab();
+  if (!tab || tab.panes.length < 2) return;
+  const width = layoutEl.clientWidth || window.innerWidth || 0;
+  const height = layoutEl.clientHeight || window.innerHeight || 0;
+  const boxes = layoutToBoxes(layoutNodeFor(tab), { width, height, focusedPane: focusedPaneFor(tab) });
+  const ids = boxes.map((b) => b.paneId);
+  if (ids.length < 2) return;
+  const index = ids.indexOf(focusedPaneFor(tab));
+  const next = ids[(index < 0 ? 0 : index + 1) % ids.length];
+  manager.focus(next);
+  focusOverride = next;
+  render();
+}
+
+/**
+ * ctrl+shift+W: closes the focused pane, or the whole tab if it is the only
+ * pane — `close-tab` accepts either a pane or a tab id and the facade
+ * dispatches accordingly (Sources/QuikTermCore/Control/AppControlFacade.swift).
+ */
+function closeFocused() {
+  const paneId = manager.focusedPaneId();
+  if (!paneId) return;
+  client.send({ type: "close-tab", target: paneId });
+}
+
 function markFocus(paneId) {
   for (const [id, el] of paneElements) el.classList.toggle("focused", id === paneId);
   for (const button of switcherEl.children) {
@@ -242,6 +292,58 @@ function fitAll() {
   }
 }
 
+// --- overlays --------------------------------------------------------------
+//
+// help.js/palette.js/files.js each render into their own backdrop and own
+// their internal interaction (filtering, keyboard nav, dismiss-on-Esc,
+// dismiss-on-outside-click); this section is only the open/close plumbing
+// shared by all three, plus the shortcut/accessory-row wiring that reaches
+// them. `fillHelp`/`fillPalette`/`fillFiles` are placeholders here — later
+// tasks in this series replace them with real renders from the matching
+// module.
+
+const overlays = {
+  help: document.getElementById("helpOverlay"),
+  palette: document.getElementById("paletteOverlay"),
+  files: document.getElementById("filesOverlay"),
+};
+let openOverlayName = null;
+
+function closeOverlay() {
+  if (!openOverlayName) return;
+  overlays[openOverlayName].classList.remove("open");
+  overlays[openOverlayName].replaceChildren();
+  openOverlayName = null;
+  manager.focus(manager.focusedPaneId()); // keyboard input goes back to the terminal
+}
+
+function openOverlay(name, fill) {
+  for (const [key, el] of Object.entries(overlays)) el.classList.toggle("open", key === name);
+  openOverlayName = name;
+  fill(overlays[name]);
+}
+
+/** ctrl+shift+P/F/H (and the matching accessory-row button) toggle their overlay. */
+function toggleOverlay(name, openFn) {
+  if (openOverlayName === name) closeOverlay();
+  else openFn();
+}
+
+function fillHelp(root) {
+  root.textContent = "Help — coming soon.";
+}
+function openHelp() { openOverlay("help", fillHelp); }
+
+function fillPalette(root) {
+  root.textContent = "Command palette — coming soon.";
+}
+function openPalette() { openOverlay("palette", fillPalette); }
+
+function fillFiles(root) {
+  root.textContent = "File browser — coming soon.";
+}
+function openFiles() { openOverlay("files", fillFiles); }
+
 // --- protocol ------------------------------------------------------------
 
 function handleMessage(msg) {
@@ -285,13 +387,20 @@ client = connect({
 // --- input ---------------------------------------------------------------
 
 // The accessory row types into the focused pane, like the keyboard does.
+// palette/files/help have no chord a phone keyboard can produce, so they get
+// buttons here instead — the only entry point to those overlays on iOS.
 const keyBytes = { esc: "\x1b", tab: "\t", up: "\x1b[A", down: "\x1b[B",
                    right: "\x1b[C", left: "\x1b[D" };
+const overlayButtons = { palette: openPalette, files: openFiles, help: openHelp };
 document.getElementById("keys").addEventListener("click", (event) => {
   const key = event.target.dataset?.key;
   if (!key) return;
   if (key === "ctrl") {
     setCtrlLatch(!ctrlLatched);
+    return;
+  }
+  if (overlayButtons[key]) {
+    toggleOverlay(key, overlayButtons[key]);
     return;
   }
   manager.sendInput(keyBytes[key]);
@@ -306,3 +415,28 @@ window.addEventListener("resize", () => {
     fitAll();
   }, 150);
 });
+
+// --- shortcuts -------------------------------------------------------------
+//
+// Capture phase on window: this runs before the event reaches xterm's own
+// element, and `handleShortcut` stops propagation on a match, so a matched
+// chord never reaches — and is never typed into — the terminal. While an
+// overlay is open its own render function owns the keyboard (Esc, arrow
+// nav, typing into its filter); shortcuts stand down entirely rather than
+// risk firing a second action underneath it.
+const tabHandlers = {};
+for (let n = 1; n <= 9; n += 1) tabHandlers[`tab-${n}`] = () => selectTabByIndex(n - 1);
+
+window.addEventListener("keydown", (event) => {
+  if (openOverlayName) return;
+  handleShortcut(event, {
+    ...tabHandlers,
+    "new-tab": () => client.send({ type: "create-tab" }),
+    "close": closeFocused,
+    "cycle-tab": () => cycleTab(1),
+    "next-pane": cycleFocusedPane,
+    "palette": () => toggleOverlay("palette", openPalette),
+    "files": () => toggleOverlay("files", openFiles),
+    "help": () => toggleOverlay("help", openHelp),
+  });
+}, true);
