@@ -25,6 +25,21 @@ protocol AppFacade: AnyObject {
     /// The app-owned pty behind a pane target (nil = focused pane).
     func muxSession(target: String?) -> Result<PtySession, ControlFailure>
 
+    // MARK: - Panel
+
+    /// Whether the slide-out panel is currently on screen.
+    func panelVisible() -> Bool
+    /// Shows or hides the slide-out panel.
+    ///
+    /// Deliberately reachable from the control socket but *not* from the
+    /// browser (the palette's "Hide Panel" is desktop-only, see
+    /// `paletteEntries`). The two are different trust domains: the control
+    /// socket is a 0700 unix socket rooted under the user's own
+    /// `QuikPaths.applicationSupport`, whereas a remote client is on the
+    /// network. It exists so `resize_policy` is verifiable end to end —
+    /// panel visibility is the input that policy is a function of.
+    func setPanelVisible(_ visible: Bool)
+
     // MARK: - Palette
 
     /// Everything the remote command palette can show: the user's saved

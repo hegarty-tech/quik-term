@@ -83,6 +83,27 @@ final class ControlRouter {
             complete(facade.readText(pane: args.pane, history: args.history)
                 .map { ControlData(text: $0) }, completion)
 
+        case "panel":
+            // The action rides in `text`, not `target`: `target` goes
+            // through resolveNames, which would hunt for a pane or tab
+            // called "show" and fail before dispatch.
+            guard let action = args.text else {
+                return completion(.failure(.badRequest, "panel needs show, hide, toggle or status"))
+            }
+            let wanted: Bool?
+            switch action {
+            case "show": wanted = true
+            case "hide": wanted = false
+            case "toggle": wanted = !facade.panelVisible()
+            case "status": wanted = nil
+            default:
+                return completion(.failure(
+                    .badRequest, "panel action must be show, hide, toggle or status"))
+            }
+            if let wanted { facade.setPanelVisible(wanted) }
+            completion(ControlResponse(ok: true,
+                                       data: ControlData(visible: facade.panelVisible())))
+
         default:
             completion(.failure(.badRequest, "unknown command: \(request.cmd)"))
         }

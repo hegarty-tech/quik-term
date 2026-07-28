@@ -62,6 +62,12 @@ private final class PaletteFakeFacade: AppFacade {
     }
     func changeDirectory(pane: String?, path: String) -> ControlFailure? { nil }
     func openPath(_ path: String) -> ControlFailure? { nil }
+    // Panel visibility is not this suite's concern; the router's own
+    // tests cover the `panel` command.
+    var panelVisibleValue = false
+    func panelVisible() -> Bool { panelVisibleValue }
+    func setPanelVisible(_ visible: Bool) { panelVisibleValue = visible }
+
 }
 
 final class RemotePaletteTests: XCTestCase {

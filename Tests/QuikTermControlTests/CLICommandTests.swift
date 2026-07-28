@@ -112,4 +112,31 @@ final class CLICommandTests: XCTestCase {
     func testReadBareTarget() throws {
         XCTAssertEqual(try parsed(["read", "build/logs"]).request.args?.pane, "build/logs")
     }
+
+    func testPanelActionsParseIntoText() throws {
+        for action in ["show", "hide", "toggle", "status"] {
+            let inv = try parsed(["panel", action])
+            XCTAssertEqual(inv.request.cmd, "panel")
+            XCTAssertEqual(inv.request.args?.text, action)
+            // Not `target`: the router name-resolves that field, and there
+            // is no pane called "show".
+            XCTAssertNil(inv.request.args?.target)
+        }
+    }
+
+    func testPanelRejectsMissingUnknownAndExtraActions() {
+        // Asserted against `parse` directly rather than the XCTUnwrap-based
+        // `parsed` helper, which records its own failure on a nil result.
+        for argv in [["panel"], ["panel", "wobble"], ["panel", "show", "please"]] {
+            switch CLICommand.parse(argv) {
+            case .success: XCTFail("\(argv) should not parse")
+            case .failure(let error):
+                XCTAssertTrue(error.message.contains("panel"), error.message)
+            }
+        }
+    }
+
+    func testUsageListsPanel() {
+        XCTAssertTrue(CLICommand.usage.contains("panel show|hide|toggle|status"))
+    }
 }

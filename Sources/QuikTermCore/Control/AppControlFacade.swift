@@ -40,6 +40,13 @@ final class AppControlFacade: AppFacade {
     /// The desktop's file/URL opener (`AppDelegate.openExternally`),
     /// honouring `[open_with]`. Threaded in rather than duplicated.
     private let openExternallyAction: (URL) -> Void
+    /// Panel visibility, threaded in as a read and a write rather than a
+    /// `PanelController` reference: this type is unit-tested without a live
+    /// AppKit window, and `AppDelegate` already funnels both directions
+    /// through `panelController.show()`/`hide()` so the visibility callback
+    /// (and with it `applyRemoteResizePolicy`) fires exactly once.
+    private let isPanelVisible: () -> Bool
+    private let setPanelVisibleAction: (Bool) -> Void
 
     init(tabManager: TabManager, appVersion: String,
          focusPane: @escaping (NSView) -> Void,
@@ -49,7 +56,9 @@ final class AppControlFacade: AppFacade {
          openSavedTab: @escaping (SavedTab) -> Void,
          saveActiveTab: @escaping (String) -> Void,
          reloadConfig: @escaping () -> Void,
-         openExternally: @escaping (URL) -> Void) {
+         openExternally: @escaping (URL) -> Void,
+         isPanelVisible: @escaping () -> Bool = { false },
+         setPanelVisible: @escaping (Bool) -> Void = { _ in }) {
         self.tabManager = tabManager
         self.version = appVersion
         self.focusPane = focusPane
@@ -60,7 +69,13 @@ final class AppControlFacade: AppFacade {
         self.saveActiveTabAction = saveActiveTab
         self.reloadConfigAction = reloadConfig
         self.openExternallyAction = openExternally
+        self.isPanelVisible = isPanelVisible
+        self.setPanelVisibleAction = setPanelVisible
     }
+
+    func panelVisible() -> Bool { isPanelVisible() }
+
+    func setPanelVisible(_ visible: Bool) { setPanelVisibleAction(visible) }
 
     func appVersion() -> String { version }
 

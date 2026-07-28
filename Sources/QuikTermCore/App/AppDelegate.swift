@@ -376,7 +376,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             openSavedTab: { [weak self] tab in self?.openSavedTab(tab) },
             saveActiveTab: { [weak self] name in self?.saveActiveTab(named: name) },
             reloadConfig: { [weak self] in self?.reloadConfig() },
-            openExternally: { [weak self] url in self?.openExternally(url) })
+            openExternally: { [weak self] url in self?.openExternally(url) },
+            isPanelVisible: { [weak self] in self?.panelController.isShown ?? false },
+            // show()/hide() rather than toggle(): the router has already
+            // decided the target state, and these are the two methods
+            // `onVisibilityChanged` — and therefore
+            // `applyRemoteResizePolicy` — hangs off.
+            setPanelVisible: { [weak self] visible in
+                guard let self else { return }
+                if visible { self.panelController.show() }
+                else { self.panelController.hide() }
+            })
         controlFacade = facade
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router

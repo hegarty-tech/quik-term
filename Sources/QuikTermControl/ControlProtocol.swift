@@ -146,12 +146,16 @@ public struct ControlData: Codable, Equatable {
     public var pane: String?
     public var text: String?
     public var candidates: [CandidateInfo]?
+    /// Whether the slide-out panel is on screen, after a `panel` command.
+    /// Additive/optional.
+    public var visible: Bool?
 
     public init(version: String? = nil, tabs: [TabInfo]? = nil,
                 tab: String? = nil, pane: String? = nil, text: String? = nil,
-                candidates: [CandidateInfo]? = nil) {
+                candidates: [CandidateInfo]? = nil, visible: Bool? = nil) {
         self.version = version; self.tabs = tabs; self.tab = tab
         self.pane = pane; self.text = text; self.candidates = candidates
+        self.visible = visible
     }
 }
 

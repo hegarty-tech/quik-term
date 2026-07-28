@@ -74,4 +74,13 @@ final class CLIOutputTests: XCTestCase {
           @2  logs
         """)
     }
+
+    func testPanelVisibilityRendersAsShownOrHidden() {
+        for (visible, expected) in [(true, "shown"), (false, "hidden")] {
+            let resp = ControlResponse(ok: true, data: ControlData(visible: visible))
+            let (text, code) = CLIOutput.render(resp, rawLine: "raw", json: false)
+            XCTAssertEqual(code, 0)
+            XCTAssertEqual(text, expected)
+        }
+    }
 }

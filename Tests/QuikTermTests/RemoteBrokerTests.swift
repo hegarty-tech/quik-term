@@ -71,6 +71,12 @@ private final class RemoteFakeFacade: AppFacade {
         .init(code: .notFound, message: "unused")
     }
     func openPath(_ path: String) -> ControlFailure? { .init(code: .notFound, message: "unused") }
+    // Panel visibility is not this suite's concern; the router's own
+    // tests cover the `panel` command.
+    var panelVisibleValue = false
+    func panelVisible() -> Bool { panelVisibleValue }
+    func setPanelVisible(_ visible: Bool) { panelVisibleValue = visible }
+
 }
 
 final class RemoteBrokerTests: XCTestCase {

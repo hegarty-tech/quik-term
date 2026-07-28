@@ -62,6 +62,14 @@ final class FakeFacade: AppFacade {
     }
     func changeDirectory(pane: String?, path: String) -> ControlFailure? { failEverythingWith }
     func openPath(_ path: String) -> ControlFailure? { failEverythingWith }
+
+    var panelVisibleValue = false
+    var panelSets: [Bool] = []
+    func panelVisible() -> Bool { panelVisibleValue }
+    func setPanelVisible(_ visible: Bool) {
+        panelSets.append(visible)
+        panelVisibleValue = visible
+    }
 }
 
 /// Test scheduler: work runs only when the test calls advance().
@@ -308,5 +316,68 @@ final class ControlRouterTests: XCTestCase {
         XCTAssertEqual(resp.code, "bad_request")
         XCTAssertEqual(resp.error, "%3 is a pane id, but this command targets a tab")
         XCTAssertTrue(facade.titled.isEmpty)
+    }
+
+    // MARK: - panel
+    //
+    // The lever `resize_policy` hangs off: with `hidden_only`, showing the
+    // panel must make the desk's local grid win again. Without a scriptable
+    // way to move the panel, the AppDelegate wiring
+    // (onVisibilityChanged -> applyRemoteResizePolicy -> broker) can only be
+    // exercised by a human with a hotkey, which is why it had no end-to-end
+    // coverage at all.
+
+    func testPanelStatusReportsVisibilityWithoutChangingIt() {
+        facade.panelVisibleValue = true
+        let resp = response(for: request("panel", ControlArgs(text: "status")))
+        XCTAssertTrue(resp.ok)
+        XCTAssertEqual(resp.data?.visible, true)
+        XCTAssertTrue(facade.panelSets.isEmpty, "status must not move the panel")
+    }
+
+    func testPanelShowAndHideSetVisibilityAndReportTheResult() {
+        facade.panelVisibleValue = false
+        let shown = response(for: request("panel", ControlArgs(text: "show")))
+        XCTAssertEqual(shown.data?.visible, true)
+        let hidden = response(for: request("panel", ControlArgs(text: "hide")))
+        XCTAssertEqual(hidden.data?.visible, false)
+        XCTAssertEqual(facade.panelSets, [true, false])
+    }
+
+    /// Show on an already-shown panel still calls through rather than
+    /// short-circuiting: `setRemoteGridSuppressed` is deliberately
+    /// idempotent-but-reapplying, and a router-level early-out would hide
+    /// that from anyone trying to force the grid back.
+    func testPanelShowIsIdempotentButStillCallsThrough() {
+        facade.panelVisibleValue = true
+        XCTAssertEqual(response(for: request("panel", ControlArgs(text: "show"))).data?.visible, true)
+        XCTAssertEqual(facade.panelSets, [true])
+    }
+
+    func testPanelToggleFlipsFromWhereverItIs() {
+        facade.panelVisibleValue = false
+        XCTAssertEqual(response(for: request("panel", ControlArgs(text: "toggle"))).data?.visible, true)
+        XCTAssertEqual(response(for: request("panel", ControlArgs(text: "toggle"))).data?.visible, false)
+        XCTAssertEqual(facade.panelSets, [true, false])
+    }
+
+    func testPanelWithNoActionIsBadRequest() {
+        let resp = response(for: request("panel"))
+        XCTAssertEqual(resp.code, "bad_request")
+        XCTAssertTrue(facade.panelSets.isEmpty)
+    }
+
+    func testPanelWithAnUnknownActionIsBadRequest() {
+        let resp = response(for: request("panel", ControlArgs(text: "wobble")))
+        XCTAssertEqual(resp.code, "bad_request")
+        XCTAssertTrue(facade.panelSets.isEmpty)
+    }
+
+    /// `text` rather than `target` on purpose: `target` goes through
+    /// `resolveNames`, which would try to look up a pane or tab called
+    /// "show" and fail with not_found before the command ever ran.
+    func testPanelActionIsNotNameResolved() {
+        facade.tabs = []
+        XCTAssertTrue(response(for: request("panel", ControlArgs(text: "show"))).ok)
     }
 }

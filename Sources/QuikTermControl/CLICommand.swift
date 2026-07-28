@@ -27,6 +27,7 @@ public enum CLICommand {
       title <tab> <text>
       run [pane] <command> [--wait] [--timeout SECS]
       read [pane] [--history N]
+      panel show|hide|toggle|status
       ping
 
     targets: a %N pane id, @N tab id, a name (case-insensitive), or a
@@ -113,6 +114,15 @@ public enum CLICommand {
                 args.history = n
             }
             args.pane = takePane() ?? words.popFirstIfPresent()
+            guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
+
+        case "panel":
+            guard let action = words.popFirstIfPresent(),
+                  ["show", "hide", "toggle", "status"].contains(action)
+            else { return fail("panel needs an action: show, hide, toggle or status") }
+            // `text`, not `target`: the router name-resolves `target`, and
+            // there is no pane called "show".
+            args.text = action
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         default:
