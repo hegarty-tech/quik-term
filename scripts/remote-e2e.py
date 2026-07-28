@@ -61,6 +61,15 @@ APP_PROCESS_PATTERN = r"MacOS/QuikTerm$"
 PASS: list = []
 FAIL: list = []
 
+# Set only by `self_test_restore()`, read (never assigned outside it) by
+# `write_temp_config`, `run_protocol_checks`, and `quit_app` — deliberately
+# injects a failure at one of the three points a real run could break at,
+# so the restore guarantee (backups written before any mutation, restore
+# always reached via `finally`, one file's restore failure not blocking
+# another's) can be verified against the actual code paths instead of
+# asserted from reading the code.
+_INJECT_FAILURE: "str | None" = None
+
 
 def check(name: str, cond: bool, detail: str = "") -> None:
     if cond:
@@ -112,7 +121,11 @@ class BackupSet:
                     if path.exists():
                         path.unlink()
                     ok = not path.exists()
-            except OSError as exc:
+            except Exception as exc:  # noqa: BLE001 - one file's failure must
+                # not stop the loop before the next file is attempted; this
+                # is the ENTIRE point of restore(), so it must never let an
+                # unexpected exception type (not just OSError) skip a
+                # still-unrestored file.
                 error = exc
             results.append({
                 "tag": tag, "path": path, "backup": backup, "existed": existed,
@@ -164,6 +177,28 @@ def already_running() -> bool:
     return result.returncode == 0 and result.stdout.strip() != ""
 
 
+def force_kill_stray_processes() -> None:
+    """Self-test-only safety net: the `quit_app` injection mode means
+    `run_once()` never actually signals the real process it launched (the
+    injected exception fires before `proc.send_signal(...)` runs at all).
+    Bypasses `quit_app` entirely and kills by pattern so a self-test run
+    never leaves a live QuikTerm/QuikTermRelay process behind between
+    iterations — cheap no-op when nothing matches."""
+    for pattern in (APP_PROCESS_PATTERN, "QuikTermRelay"):
+        result = subprocess.run(["pgrep", "-f", pattern],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            continue
+        for pid_str in result.stdout.strip().splitlines():
+            if not pid_str:
+                continue
+            try:
+                os.kill(int(pid_str), signal.SIGKILL)
+            except (ValueError, ProcessLookupError):
+                pass
+    time.sleep(1)
+
+
 def find_relay_pids() -> list[str]:
     result = subprocess.run(["pgrep", "-f", "QuikTermRelay"],
                             capture_output=True, text=True)
@@ -173,6 +208,14 @@ def find_relay_pids() -> list[str]:
 
 
 def quit_app(proc: "subprocess.Popen | None", timeout: float = 10.0) -> None:
+    if _INJECT_FAILURE == "quit_app":
+        # Simulates the real TOCTOU hazard this guards against: the app
+        # exits on its own (crash, user quit) between our poll() check and
+        # send_signal()/kill(), which can raise ProcessLookupError from
+        # right here — this is not a hypothetical, it's a documented race
+        # in subprocess signal delivery.
+        raise RuntimeError("[self-test] injected failure in quit_app "
+                           "(simulates a TOCTOU ProcessLookupError)")
     if proc is None:
         return
     if proc.poll() is not None:
@@ -355,6 +398,12 @@ def wait_for_http_ready(host: str, port: int, timeout: float = 20.0) -> bool:
 
 
 def run_protocol_checks(host: str, port: int) -> None:
+    if _INJECT_FAILURE == "protocol_checks":
+        # Simulates the checks themselves blowing up mid-run (bad
+        # response, protocol assertion, network hiccup) AFTER the app is
+        # already live — the scenario the try/finally around app
+        # launch+checks exists to protect against.
+        raise RuntimeError("[self-test] injected failure in protocol_checks")
     # --- Step 1: HTTP GET / -> 200 with client HTML ---
     req = urllib.request.Request(f"http://{host}:{port}/")
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -482,6 +531,14 @@ def write_temp_session() -> None:
 
 
 def write_temp_config(port: int, existed_before: bool, original_text: str) -> None:
+    if _INJECT_FAILURE == "write_temp_config":
+        # Simulates disk-full / permission-denied / a malformed existing
+        # TOML tripping the [remote]-stripping loop — raised AFTER
+        # write_temp_session() has already run for real (see call order in
+        # run_once()), so this also proves a partial mutation (session.json
+        # overwritten, config.toml not yet touched) still restores BOTH
+        # files correctly.
+        raise RuntimeError("[self-test] injected failure in write_temp_config")
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if existed_before:
         # Preserve the user's other settings; strip any pre-existing
@@ -543,15 +600,25 @@ def parse_args() -> argparse.Namespace:
                         help="path to the built QuikTerm executable "
                              "(default: build/QuikTerm.app/Contents/MacOS/QuikTerm "
                              "next to this script's repo root)")
+    parser.add_argument("--self-test-restore", action="store_true",
+                        help="internal/review use only: instead of a normal run, "
+                             "injects a synthetic failure at each of the three "
+                             "points a real run could break at (writing the temp "
+                             "config, the protocol checks, quitting the app) and "
+                             "verifies the restore guarantee holds every time — "
+                             "each iteration still launches the real app.")
     return parser.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
-    port = args.port
-    app_binary = args.app_binary or default_app_binary()
-
-    print_banner(port, app_binary)
+def run_once(port: int, app_binary: Path) -> int:
+    """One full backup -> mutate -> launch -> check -> quit -> restore
+    cycle. Every mutation of the user's real files (`write_temp_session`,
+    `write_temp_config`) happens INSIDE the `try` below, and EVERY exit
+    path — a clean finish, an exception from launch/checks, or an
+    exception from `quit_app` itself — reaches `backups.restore()`. See
+    `self_test_restore()` for injected-failure proof of both properties."""
+    PASS.clear()
+    FAIL.clear()
 
     if already_running():
         print("REFUSING TO RUN: a QuikTerm instance is already running.")
@@ -578,12 +645,18 @@ def main() -> int:
           f"(only for files that existed).")
     print()
 
-    write_temp_session()
-    write_temp_config(port, config_existed, original_config_text)
-
     proc: "subprocess.Popen | None" = None
     log_path = Path(f"/tmp/quikterm-e2e-{timestamp}.log")
+    restore_ok = False
     try:
+        # Both mutations of the user's real files happen HERE, inside the
+        # try — not before it. If either raises (disk full, permission
+        # error, a malformed existing config tripping the [remote]-
+        # stripping loop) or this is interrupted mid-write, the except/
+        # finally below still runs and still restores.
+        write_temp_session()
+        write_temp_config(port, config_existed, original_config_text)
+
         with open(log_path, "wb") as log_file:
             proc = subprocess.Popen([str(app_binary)], stdout=log_file, stderr=log_file)
         print(f"Launched QuikTerm (pid {proc.pid}), log at {log_path}")
@@ -595,9 +668,17 @@ def main() -> int:
             check("0. app became ready (HTTP 200) within 20s", True)
             run_protocol_checks("127.0.0.1", port)
     except Exception as exc:  # noqa: BLE001 - report, don't hide, restore either way
-        check("0. protocol run completed without raising", False, repr(exc))
+        check("0. run completed without raising", False, repr(exc))
     finally:
-        quit_app(proc)
+        # quit_app is guarded on its own: a real TOCTOU race (the app
+        # exits on its own between our poll() check and send_signal/kill)
+        # can raise ProcessLookupError or similar from inside quit_app —
+        # if that escaped this `finally` uncaught, `backups.restore()`
+        # below would never run at all. Log and continue instead.
+        try:
+            quit_app(proc)
+        except Exception as exc:  # noqa: BLE001 - must not skip restore below
+            print(f"WARNING: quit_app raised {exc!r} — restoring files anyway")
         restore_ok = print_restore_report(backups.restore())
 
     print()
@@ -607,6 +688,80 @@ def main() -> int:
     if not restore_ok:
         print("RESTORE FAILED — see above for manual recovery commands.")
     return 0 if (not FAIL and restore_ok) else 1
+
+
+def self_test_restore(port: int, app_binary: Path) -> int:
+    """Deliberately injects a failure at each of the three points a real
+    run could break at, and verifies — against the REAL files, by
+    comparing raw bytes captured before/after, not by trusting this
+    script's own report — that the restore guarantee holds every time.
+    Each iteration still launches the real app, so this exercises the
+    actual code path in run_once(), not a reimplementation of it."""
+    global _INJECT_FAILURE
+    import contextlib
+    import io
+
+    modes = ["write_temp_config", "protocol_checks", "quit_app"]
+    overall_ok = True
+    for mode in modes:
+        print("=" * 70)
+        print(f"SELF-TEST: injecting failure in `{mode}`")
+        print("=" * 70)
+
+        if already_running():
+            print(f"REFUSING self-test iteration `{mode}`: QuikTerm is running.")
+            return 2
+
+        pre = {p.name: (p.read_bytes() if p.exists() else None)
+               for p in (SESSION_PATH, CONFIG_PATH, TOKEN_PATH)}
+
+        _INJECT_FAILURE = mode
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                run_once(port, app_binary)
+        finally:
+            _INJECT_FAILURE = None
+            # Only the `quit_app` mode actually needs this (its injection
+            # fires before the real signal is ever sent), but running it
+            # unconditionally is a cheap no-op for the other two modes and
+            # guarantees the next loop iteration's `already_running()`
+            # check is never a false positive left over from this one.
+            force_kill_stray_processes()
+        output = buf.getvalue()
+        print(output)
+
+        post = {p.name: (p.read_bytes() if p.exists() else None)
+                for p in (SESSION_PATH, CONFIG_PATH, TOKEN_PATH)}
+
+        identical = {name: pre[name] == post[name] for name in pre}
+        report_printed = "All files restored and verified byte-for-byte." in output
+        injected_seen = f"injected failure in {mode}" in output
+
+        mode_ok = all(identical.values()) and report_printed and injected_seen
+        overall_ok = overall_ok and mode_ok
+        print(f"SELF-TEST[{mode}]: {'PASS' if mode_ok else 'FAIL'} "
+              f"(byte-identical={identical}, "
+              f"restore_report_printed={report_printed}, "
+              f"failure_actually_injected={injected_seen})")
+        print()
+
+    print("=" * 70)
+    print(f"SELF-TEST OVERALL: {'PASS' if overall_ok else 'FAIL'}")
+    print("=" * 70)
+    return 0 if overall_ok else 1
+
+
+def main() -> int:
+    args = parse_args()
+    port = args.port
+    app_binary = args.app_binary or default_app_binary()
+
+    print_banner(port, app_binary)
+
+    if args.self_test_restore:
+        return self_test_restore(port, app_binary)
+    return run_once(port, app_binary)
 
 
 if __name__ == "__main__":
