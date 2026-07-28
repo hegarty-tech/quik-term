@@ -13,11 +13,18 @@
     height: 100dvh; }
   #tabs { display: flex; gap: 4px; padding: 6px 8px; background: #111;
     overflow-x: auto; flex: none; align-items: center; }
-  .tab { padding: 4px 10px; border-radius: 6px; background: #2a2a2a;
+  .tab, .tab-new { padding: 4px 10px; border-radius: 6px; background: #2a2a2a;
     color: #bbb; white-space: nowrap; cursor: pointer; border: none;
-    font: inherit; }
+    font: inherit; display: flex; align-items: center; gap: 6px; flex: none; }
   .tab.active { background: #444; color: #fff; }
-  .tab .close { margin-left: 6px; opacity: 0.5; }
+  /* Left accent bar carrying TabInfo.color; absent entirely when unset. */
+  .tab .tab-color { width: 3px; align-self: stretch; min-height: 14px;
+    border-radius: 2px; }
+  .tab .tab-panes { padding: 0 5px; border-radius: 8px; background: #555;
+    color: #ddd; font-size: 10px; line-height: 15px; }
+  .tab.active .tab-panes { background: #6a6a6a; color: #fff; }
+  .tab .close { opacity: 0.5; }
+  .tab .close:hover { opacity: 1; }
   #term { flex: 1; min-height: 0; padding: 2px; }
   #keys { display: none; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     background: #111; flex: none; }

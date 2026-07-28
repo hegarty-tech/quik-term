@@ -5,11 +5,13 @@
 
 import { connect, readToken } from "./protocol.js";
 import { parseSessions } from "./state.js";
+import { buildTabModel, renderTabStrip } from "./tabstrip.js";
 
-// Task 7 is a pure refactor: the visible UI is unchanged from the v1
-// client — a flat tab strip and a single attached pane. Protocol v2
-// multiplexes several streams per connection, but this client only ever
-// uses one, fixed at id 0; splits/multi-stream rendering are later tasks.
+// The strip now shows one button per tab (see tabstrip.js), but the
+// terminal area is still a single attached pane: picking a tab attaches
+// that tab's focused pane. Protocol v2 multiplexes several streams per
+// connection; this client still uses one, fixed at id 0. Rendering a tab's
+// splits as side-by-side terminals is the next task.
 const STREAM_ID = 0;
 
 const token = readToken();
@@ -52,34 +54,30 @@ function attach(target) {
   client.send({ type: "attach", target, streamId: STREAM_ID, cols: term.cols, rows: term.rows });
 }
 
+/** The tab that owns the pane we are attached to, or null. */
+function currentTabId() {
+  const tab = tabs.find((t) => t.panes.some((p) => p.id === currentTarget));
+  return tab ? tab.id : null;
+}
+
+/** The pane to attach when a tab is picked: its focused one, else its first. */
+function entryPane(tab) {
+  const focused = tab.panes.find((p) => p.focused);
+  return (focused || tab.panes[0] || {}).id ?? null;
+}
+
 function renderTabs() {
-  const bar = document.getElementById("tabs");
-  bar.replaceChildren();
-  for (const tab of tabs) {
-    for (const pane of tab.panes) {
-      const button = document.createElement("button");
-      button.className = "tab" + (pane.id === currentTarget ? " active" : "");
-      const label = tab.panes.length > 1 ? `${tab.title}·${pane.title}` : tab.title;
-      button.textContent = label;
-      const close = document.createElement("span");
-      close.className = "close";
-      close.textContent = "×";
-      close.onclick = (event) => {
-        event.stopPropagation();
-        if (confirm(`Close tab "${tab.title}"?`)) {
-          client.send({ type: "close-tab", target: tab.id });
-        }
-      };
-      button.appendChild(close);
-      button.onclick = () => attach(pane.id);
-      bar.appendChild(button);
-    }
-  }
-  const plus = document.createElement("button");
-  plus.className = "tab";
-  plus.textContent = "+";
-  plus.onclick = () => client.send({ type: "create-tab" });
-  bar.appendChild(plus);
+  const model = buildTabModel(tabs, currentTabId());
+  renderTabStrip(document.getElementById("tabs"), model, {
+    onSelect: (tabId) => {
+      const tab = tabs.find((t) => t.id === tabId);
+      if (tab) attach(entryPane(tab));
+    },
+    onClose: (tabId, label) => {
+      if (confirm(`Close tab "${label}"?`)) client.send({ type: "close-tab", target: tabId });
+    },
+    onNew: () => client.send({ type: "create-tab" }),
+  });
 }
 
 function handleMessage(msg) {
