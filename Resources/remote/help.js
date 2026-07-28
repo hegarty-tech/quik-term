@@ -4,7 +4,7 @@
 // itself, not a click that started inside the panel).
 "use strict";
 
-import { SHORTCUTS } from "./shortcuts.js";
+import { SHORTCUTS, DEFAULT_LEADER, webLabel, leaderLabel } from "./shortcuts.js";
 import { focusOverlayRoot } from "./overlay.js";
 
 /**
@@ -15,10 +15,13 @@ import { focusOverlayRoot } from "./overlay.js";
  * @param {HTMLElement} root - the overlay backdrop; must be `.overlay` in
  *   index.html's markup so a click that lands directly on it (not on a
  *   descendant) reads as "outside the panel".
- * @param {{onClose?: () => void}} [handlers]
+ * @param {{onClose?: () => void, leader?: string}} [handlers] - `leader` is
+ *   the configured leader spec (`hello.leaderKey`); the note names it, so a
+ *   user who rebound it is not told to press ctrl+b.
  */
-export function renderHelp(root, { onClose } = {}) {
+export function renderHelp(root, { onClose, leader } = {}) {
   const doc = root.ownerDocument || document;
+  const label = leaderLabel(leader ?? DEFAULT_LEADER);
 
   const panel = doc.createElement("div");
   panel.className = "overlay-panel help-panel";
@@ -29,9 +32,16 @@ export function renderHelp(root, { onClose } = {}) {
 
   const note = doc.createElement("p");
   note.className = "help-note";
-  note.textContent = "Web bindings below (left). The desktop app's cmd+… "
-    + "equivalents (right) are different chords.";
+  note.textContent = `The leader is ${label}. Press it, then one of the keys `
+    + `below — nothing else is intercepted. Press it twice to send a literal `
+    + `${label} to the shell.`;
   panel.appendChild(note);
+
+  const desktopNote = doc.createElement("p");
+  desktopNote.className = "help-note help-desktop-note";
+  desktopNote.textContent = "The desktop app's cmd+… equivalents (right) are "
+    + "different chords.";
+  panel.appendChild(desktopNote);
 
   const list = doc.createElement("div");
   list.className = "help-list";
@@ -47,7 +57,7 @@ export function renderHelp(root, { onClose } = {}) {
 
     const web = doc.createElement("span");
     web.className = "help-chord help-web";
-    web.textContent = row.web;
+    web.textContent = webLabel(row);
     line.appendChild(web);
 
     const desktop = doc.createElement("span");

@@ -5,7 +5,7 @@
 //   tabstrip.js  one button per tab, with colour and pane count
 //   layout.js    a tab's split tree as nested flexboxes
 //   panes.js     one terminal per visible leaf, each on its own stream
-//   shortcuts.js the ctrl+shift+ chord table and matcher
+//   shortcuts.js the tmux-style leader key: binding table and state machine
 //   help.js      the static shortcuts overlay, generated from shortcuts.js
 //   palette.js   the command palette overlay: filter, keyboard nav, run
 //   files.js     the file browser overlay: tree, cd/open, keyboard nav
@@ -19,7 +19,7 @@ import { buildTabModel, renderTabStrip } from "./tabstrip.js";
 import { renderLayout, layoutToBoxes, layoutStructure, layoutRatios, applyRatios,
          COLLAPSE_BELOW_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
-import { handleShortcut } from "./shortcuts.js";
+import { createShortcuts } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
 import { renderPalette, paletteRunMessage } from "./palette.js";
 import { renderFiles, activateMessage, parentListMessage } from "./files.js";
@@ -30,6 +30,11 @@ const tabsEl = document.getElementById("tabs");
 const switcherEl = document.getElementById("paneSwitcher");
 const layoutEl = document.getElementById("layout");
 const statusEl = document.getElementById("status");
+
+// The leader-key state machine. Created with the built-in default so the
+// keyboard works from the first paint; `hello` re-points it at the user's
+// configured leader as soon as it arrives.
+const shortcuts = createShortcuts();
 
 let client = null;
 let tabs = [];              // the parsed `sessions` model
@@ -164,7 +169,7 @@ function selectTabByIndex(index) {
   render();
 }
 
-/** ctrl+shift+Tab: the desktop's `ctrl+tab`, wrapping around either end. */
+/** leader n / leader p: the desktop's `ctrl+tab`, wrapping around either end. */
 function cycleTab(direction) {
   if (tabs.length === 0) return;
   const index = activeTabIndex();
@@ -172,7 +177,7 @@ function cycleTab(direction) {
   selectTabByIndex(next);
 }
 
-/** ctrl+shift+]: steps focus to the next visible pane in the active tab. */
+/** leader o: steps focus to the next visible pane in the active tab. */
 function cycleFocusedPane() {
   const tab = activeTab();
   if (!tab || tab.panes.length < 2) return;
@@ -189,7 +194,7 @@ function cycleFocusedPane() {
 }
 
 /**
- * ctrl+shift+W: closes the focused pane, or the whole tab if it is the only
+ * leader x: closes the focused pane, or the whole tab if it is the only
  * pane — `close-tab` accepts either a pane or a tab id and the facade
  * dispatches accordingly (Sources/QuikTermCore/Control/AppControlFacade.swift).
  */
@@ -359,14 +364,14 @@ function openOverlay(name, fill) {
   fill(overlays[name]);
 }
 
-/** ctrl+shift+P/F/H (and the matching accessory-row button) toggle their overlay. */
+/** leader , / f / ? (and the matching accessory-row button) toggle their overlay. */
 function toggleOverlay(name, openFn) {
   if (openOverlayName === name) closeOverlay();
   else openFn();
 }
 
 function fillHelp(root) {
-  renderHelp(root, { onClose: closeOverlay });
+  renderHelp(root, { onClose: closeOverlay, leader: shortcuts.leaderLabel() });
 }
 function openHelp() { openOverlay("help", fillHelp); }
 
@@ -541,6 +546,12 @@ client = connect({
   url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
   token,
   onMessage: handleMessage,
+  // `leaderKey` is absent on an older server; setLeader keeps the default
+  // rather than leaving the client with no leader at all.
+  onHello: (msg) => {
+    shortcuts.setLeader(msg.leaderKey);
+    if (openOverlayName === "help") fillHelp(overlays.help);
+  },
   onBinary: (streamId, bytes) => manager.handleBinary(streamId, bytes),
   onStatus: handleStatus,
 });
@@ -580,21 +591,22 @@ window.addEventListener("resize", () => {
 // --- shortcuts -------------------------------------------------------------
 //
 // Capture phase on window: this runs before the event reaches xterm's own
-// element, and `handleShortcut` stops propagation on a match, so a matched
-// chord never reaches — and is never typed into — the terminal.
+// element, and `shortcuts.handle` stops propagation on the keystrokes it
+// consumes, so those never reach — and are never typed into — the terminal.
+//
+// The leader is the only key ever consumed unconditionally. Everything else
+// reaches the shell, which is the whole point: the old ctrl+shift+… scheme
+// collided with terminal and TUI keys and stole them.
 //
 // While an overlay is open its own render function owns the keyboard (Esc,
-// arrow nav, typing into its filter), so the chords that act on the layout
-// underneath stand down. But a matched chord is still swallowed rather than
-// let through: returning early without `preventDefault` sent ctrl+shift+T /
-// ctrl+shift+P straight to the *browser* (new tab, print), and left the
-// palette unable to be closed by the chord that opened it. So every chord is
-// matched and consumed; only the set of actions that actually run changes.
+// arrow nav, typing into its filter), so the bindings that act on the layout
+// underneath stand down. The overlay toggles stay live, so each overlay can
+// be closed by the binding that opened it and the other two swap straight
+// across. `literal` is deliberately omitted there: a double leader with an
+// overlay up has no focused terminal to type into.
 const tabHandlers = {};
 for (let n = 1; n <= 9; n += 1) tabHandlers[`tab-${n}`] = () => selectTabByIndex(n - 1);
 
-/** The overlay toggles: still live while an overlay is open, so each one
- *  closes itself and the other two swap straight across. */
 const overlayHandlers = {
   "palette": () => toggleOverlay("palette", openPalette),
   "files": () => toggleOverlay("files", openFiles),
@@ -603,15 +615,22 @@ const overlayHandlers = {
 
 window.addEventListener("keydown", (event) => {
   if (openOverlayName) {
-    handleShortcut(event, overlayHandlers);
+    shortcuts.handle(event, overlayHandlers);
     return;
   }
-  handleShortcut(event, {
+  shortcuts.handle(event, {
     ...tabHandlers,
     ...overlayHandlers,
     "new-tab": () => client.send({ type: "create-tab" }),
     "close": closeFocused,
-    "cycle-tab": () => cycleTab(1),
+    "next-tab": () => cycleTab(1),
+    "prev-tab": () => cycleTab(-1),
     "next-pane": cycleFocusedPane,
+    // The tmux rule: leader twice types one real leader into the shell.
+    "literal": (data) => manager.sendInput(data),
   });
 }, true);
+
+// A leader armed and then forgotten — the user tabbed away mid-chord — must
+// not eat the first keystroke they type on their return.
+window.addEventListener("blur", () => shortcuts.clearPending());

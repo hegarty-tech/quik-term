@@ -24,6 +24,9 @@ const WS_OPEN = 1; // WebSocket.OPEN, hardcoded so this module has no browser-gl
  *   message, for every type except the ones this module owns (`hello`
  *   version negotiation and auth/unauthorized `error`s never reach the
  *   caller — there is nothing an app layer can usefully do with them).
+ * @param {(msg: object) => void} [opts.onHello] - the server's `hello` once
+ *   its version has been accepted, for the configuration it carries
+ *   (`leaderKey`). Never called for a version mismatch.
  * @param {(streamId: number, bytes: Uint8Array) => void} [opts.onBinary] -
  *   terminal bytes for one stream, with the framing prefix already removed.
  * @param {(status: {state: string, message?: string}) => void} [opts.onStatus] -
@@ -35,7 +38,7 @@ const WS_OPEN = 1; // WebSocket.OPEN, hardcoded so this module has no browser-gl
  *   to the global `WebSocket`.
  * @returns {{send(obj: object): void, sendBinary(streamId: number, bytes: Uint8Array|string): void, close(): void}}
  */
-export function connect({ url, token, onMessage, onBinary, onStatus, wsFactory }) {
+export function connect({ url, token, onMessage, onHello, onBinary, onStatus, wsFactory }) {
   const makeSocket = wsFactory || ((u) => new WebSocket(u));
 
   let ws = null;
@@ -85,8 +88,14 @@ export function connect({ url, token, onMessage, onBinary, onStatus, wsFactory }
           `unsupported server protocol v${msg.version} (client speaks v${PROTOCOL_VERSION}) — reload this page`
         );
         ws.close();
+        return;
       }
-      return; // matching hello carries no further app-level meaning
+      // Version negotiation is this module's business, but `hello` also
+      // carries app-level configuration (`leaderKey`), so a *matching* hello
+      // goes to its own callback rather than into the general message
+      // stream — the app layer has nothing to say about the version.
+      if (onHello) onHello(msg);
+      return;
     }
     if (msg.type === "error" && (msg.code === "auth" || msg.code === "unauthorized")) {
       authFailed = true;
