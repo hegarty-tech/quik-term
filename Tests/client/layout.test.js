@@ -2,7 +2,9 @@
 // tree into boxes, and rendering those boxes as nested flex containers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { layoutToBoxes, renderLayout, DIVIDER_PX, COLLAPSE_BELOW_PX } from "../../Resources/remote/layout.js";
+import { layoutToBoxes, renderLayout, layoutStructure, layoutRatios, applyRatios,
+         DIVIDER_PX, COLLAPSE_BELOW_PX } from "../../Resources/remote/layout.js";
+import { createPaneManager } from "../../Resources/remote/panes.js";
 import { makeElement } from "./fakedom.js";
 
 // A literal frame captured from the Swift encoder: this exact string is
@@ -190,6 +192,101 @@ test("dragging a divider adjusts only the local flex-grow and sends nothing", ()
   assert.strictEqual(Number(first.style.flexGrow) + Number(second.style.flexGrow), 1);
   assert.ok(Number(first.style.flexGrow) > 0.4, "dragging right grows the leading pane");
   assert.deepStrictEqual(sent, [], "a remote drag must never restructure the desktop layout");
+});
+
+// --- ratio changes without a remount ---------------------------------------
+//
+// `sessions` is re-broadcast on every title and pwd change — essentially
+// every shell prompt — and carries `ratio` as a full-precision Double taken
+// from the desktop's live divider position. app.js keys its remount decision
+// on `layoutStructure` (no ratios) and re-apportions the mounted elements
+// with `applyRatios` instead, because remounting disposes, re-attaches and
+// replays up to 5000 lines per pane.
+
+/** app.js's mount pipeline, so these tests exercise the real thing. */
+function mountTabWithTerminals(container, node, opts) {
+  const sent = [];
+  const terminals = [];
+  const manager = createPaneManager({
+    client: { send: (msg) => sent.push(msg), sendBinary: () => {} },
+    createTerminal: ({ paneId, element }) => {
+      const term = { paneId, element, disposed: false,
+                     write: () => {}, dispose: () => { term.disposed = true; } };
+      terminals.push(term);
+      return term;
+    },
+  });
+  const elements = renderLayout(container, node, opts);
+  manager.show([...elements].map(([paneId, element]) => ({
+    paneId, element,
+    cols: Math.max(2, Math.floor(Number(element.dataset.width) / 9)),
+    rows: Math.max(2, Math.floor(Number(element.dataset.height) / 18)),
+  })));
+  return { manager, elements, terminals, sent };
+}
+
+test("a ratio-only change leaves the remount signature identical", () => {
+  const moved = nestedTree();
+  moved.split.ratio = 0.6183746251;
+  assert.deepStrictEqual(layoutStructure(moved), layoutStructure(nestedTree()),
+    "only `ratio` differs, so the DOM structure must compare equal");
+  assert.notDeepStrictEqual(layoutRatios(moved), layoutRatios(nestedTree()));
+});
+
+test("layoutRatios ignores jitter below the precision the DOM renders at", () => {
+  const jittered = nestedTree();
+  jittered.split.ratio = 0.4 + 1e-9;
+  assert.deepStrictEqual(layoutRatios(jittered), layoutRatios(nestedTree()),
+    "a ratio that renders to the same flex value must not count as a change — "
+    + "otherwise a divider the user dragged is snapped back on every prompt");
+});
+
+test("a ratio-only sessions push re-apportions in place: no remount, no replay", () => {
+  const container = makeElement("div");
+  const opts = { width: 1004, height: 604, focusedPane: "%1" };
+  const { manager, elements, terminals, sent } =
+    mountTabWithTerminals(container, nestedTree(), opts);
+  const identities = new Map(elements);
+  const streams = manager.panes().map((p) => [p.paneId, p.streamId]);
+  sent.length = 0;
+
+  const moved = nestedTree();
+  moved.split.ratio = 0.62;
+  applyRatios(container, moved, opts);
+
+  // Same elements, same terminals, same streams: nothing was torn down.
+  for (const [paneId, el] of identities) {
+    assert.ok(el === elements.get(paneId), `${paneId} was remounted into a new element`);
+  }
+  assert.strictEqual(container.querySelectorAll(".pane").length, 3);
+  assert.deepStrictEqual(terminals.filter((t) => t.disposed), []);
+  assert.deepStrictEqual(sent, [], "no detach, no attach — and so no replay");
+  assert.deepStrictEqual(manager.panes().map((p) => [p.paneId, p.streamId]), streams);
+
+  // ...and the split really did move.
+  const [first, , second] = container.children[0].children;
+  assert.strictEqual(first.style.flexGrow, "0.62");
+  assert.strictEqual(second.style.flexGrow, "0.38");
+  assert.strictEqual(Number(first.dataset.width), 620,
+    "the leaf's recorded box size follows the new ratio");
+});
+
+test("applyRatios walks a nested split and skips collapsed branches", () => {
+  const container = makeElement("div");
+  renderLayout(container, nestedTree(), { width: 1004, height: 604 });
+  const moved = nestedTree();
+  moved.split.second.split.ratio = 0.25;
+  applyRatios(container, moved, { width: 1004, height: 604 });
+  const inner = container.children[0].children[2];
+  assert.strictEqual(inner.children[0].style.flexGrow, "0.25");
+  assert.strictEqual(inner.children[2].style.flexGrow, "0.75");
+
+  // Narrow mode renders one leaf with no split wrappers at all; applying a
+  // ratio to that must be a well-behaved no-op, not a crash.
+  const narrow = makeElement("div");
+  const panes = renderLayout(narrow, nestedTree(), { width: 390, height: 700, focusedPane: "%3" });
+  applyRatios(narrow, moved, { width: 390, height: 700, focusedPane: "%3" });
+  assert.strictEqual(panes.get("%3").dataset.width, "390");
 });
 
 test("a divider drag is clamped so a pane can never collapse to nothing", () => {

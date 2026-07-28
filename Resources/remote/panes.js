@@ -206,9 +206,25 @@ export function createPaneManager({ client, createTerminal, pool = createStreamP
       return true;
     }
     if (msg.type === "error") {
-      // A failed attach never gets its ack, so without this the gate would
-      // stay shut and that pane would look dead for the rest of the session.
-      for (const pane of panes.values()) pane.gated = false;
+      // Only the codes that end the connection ungate everything, and then
+      // only so a final message can be shown. `protocol` (RemoteBroker's
+      // protocolError) and `lagging` (RemoteServer's backpressure cap) are
+      // both immediately followed by a close, so no `attached` is ever
+      // coming for anyone and there is nothing left to order against.
+      //
+      // Every other code — `not_found` from an attach whose pane vanished,
+      // `fs` from the file browser, `not_found` from a stale palette entry —
+      // leaves the connection usable and carries no `streamId`, so it says
+      // nothing about *which* pane is affected. Ungating on those opened
+      // every pane's gate: switching to a two-pane tab whose first pane had
+      // vanished ungated the second one before its own `attached` ack, and
+      // bytes still in flight from that stream's previous occupant rendered
+      // into the fresh terminal. A pane whose attach really did fail stays
+      // gated and simply shows nothing — it has no stream to show — until
+      // the next `sessions` push re-renders the tab without it.
+      if (msg.code === "protocol" || msg.code === "lagging") {
+        for (const pane of panes.values()) pane.gated = false;
+      }
       return false;
     }
     return false;

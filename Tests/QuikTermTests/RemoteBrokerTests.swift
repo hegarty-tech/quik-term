@@ -296,28 +296,97 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertEqual(closeRequests, 0)
     }
 
+    // MARK: - Unknown stream ids are survivable
+    //
+    // A failed `attach` answers `error{code:"not_found"}` with NO `streamId`
+    // (there is no stream to name), so a client with several attaches in
+    // flight cannot tell which one failed and keeps believing it owns that
+    // id. Everything it then sends on that id — input, `resize` on a window
+    // resize, `detach` on a tab switch — names a stream the server has never
+    // heard of. Closing the connection for that would take every *other*
+    // pane on the socket down with it, so each of these must be non-fatal.
+    // Duplicate and out-of-range ids stay fatal (the two tests above): those
+    // are genuine disagreements about what is attached where.
+
     /// Input for a stream that was never attached (or has been detached)
-    /// names no pane, so there is nothing safe to do with it.
-    func testInputOnAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+    /// names no pane, so there is nothing safe to do with it — but the
+    /// connection, and every other pane on it, must survive.
+    func testInputOnAnUnknownStreamIsDroppedAndKeepsTheConnection() throws {
         try authGood()
         conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         conn.handleBinary(streamId: 5, Data("nowhere\n".utf8))
-        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
-        XCTAssertEqual(closeRequests, 1)
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+
+        // The live pane on the same socket still streams both ways.
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
     }
 
-    func testDetachOfAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+    func testDetachOfAnUnknownStreamIsDroppedAndKeepsTheConnection() throws {
         try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         conn.handleText(#"{"type":"detach","streamId":3}"#)
-        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
-        XCTAssertEqual(closeRequests, 1)
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+        XCTAssertEqual(session.gridForTesting().cols, 90,
+                       "an unknown detach must not disturb a live stream")
+
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
     }
 
-    func testResizeOfAnUnknownStreamIsAProtocolErrorAndCloses() throws {
+    func testResizeOfAnUnknownStreamIsDroppedAndKeepsTheConnection() throws {
         try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
         conn.handleText(#"{"type":"resize","streamId":3,"cols":10,"rows":10}"#)
-        XCTAssertTrue(texts.last!.contains(#""code":"protocol""#))
-        XCTAssertEqual(closeRequests, 1)
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+        XCTAssertEqual(session.gridForTesting().cols, 90,
+                       "a resize naming no stream must not touch another pane's grid")
+
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
+    }
+
+    /// `fs-cd` names a stream too, and the client sources that id from the
+    /// pane it thinks is focused — which may be one whose attach failed.
+    /// Recoverable, like a stale palette entry: `not_found`, no close.
+    func testFsCdOnAnUnknownStreamIsNotFoundAndKeepsTheConnection() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"fs-cd","streamId":3,"path":"/tmp"}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"not_found""#))
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(closeRequests, 0)
+
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("stream 0 still echoes") { self.output(on: 0).contains("survivor") }
+    }
+
+    /// The whole point of the three tests above: a client that loses one
+    /// attach to the vanished-pane race drives the full failure sequence —
+    /// input, resize, detach on the phantom id — and the *other* pane on the
+    /// same socket is still live at the end of it.
+    func testAFailedAttachDoesNotCostTheConnectionItsOtherPanes() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":90,"rows":30}"#)
+        // %missing resolves to nothing: `error{code:"not_found"}`, no stream.
+        conn.handleText(#"{"type":"attach","target":"%missing","streamId":1,"cols":80,"rows":24}"#)
+        XCTAssertTrue(texts.last!.contains(#""code":"not_found""#))
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"attached""#) && $0.contains(#""streamId":1"#) })
+
+        // The client has no way to know stream 1 never existed, so it keeps
+        // using it exactly as if it had.
+        conn.handleBinary(streamId: 1, Data("into the void\n".utf8))
+        conn.handleText(#"{"type":"resize","streamId":1,"cols":100,"rows":40}"#)
+        conn.handleText(#"{"type":"detach","streamId":1}"#)
+
+        XCTAssertEqual(closeRequests, 0, "one failed attach must not drop the socket")
+        XCTAssertFalse(texts.contains { $0.contains(#""code":"protocol""#) })
+        XCTAssertEqual(session.gridForTesting().cols, 90)
+        conn.handleBinary(streamId: 0, Data("survivor\n".utf8))
+        waitUntil("the other pane still echoes") { self.output(on: 0).contains("survivor") }
     }
 
     /// A socket dropping (phone locks, tab closes) must hand every pane it

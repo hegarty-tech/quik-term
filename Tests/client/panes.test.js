@@ -232,13 +232,58 @@ test("binary for an unknown stream id is ignored", () => {
   manager.handleBinary(200, "nobody's");
 });
 
-test("an error clears the gates so output is not suppressed forever", () => {
+test("a connection-ending error clears the gates so a last word is not suppressed", () => {
+  for (const code of ["protocol", "lagging"]) {
+    const { client, createTerminal, manager } = setup();
+    manager.show(tabA());
+    manager.handleMessage({ type: "error", code, message: "nope" });
+    const streamId = client.ofType("attach")[0].streamId;
+    manager.handleBinary(streamId, "after the error");
+    assert.deepStrictEqual(createTerminal.byPane("%1").written, ["after the error"],
+      `error{code:"${code}"} ends the connection, so nothing is left to order against`);
+  }
+});
+
+// The regression this guards: an `error` carries no `streamId`, so ungating
+// every pane on any error meant one pane's failed attach opened the gate of a
+// pane still waiting for its own `attached` — and the bytes still in flight
+// from that stream's previous occupant landed in the fresh terminal.
+test("a not_found from one pane's failed attach does not ungate its neighbour", () => {
+  const { client, createTerminal, manager } = setup();
+  // A tab whose panes were showing before: %9 held the id %2 is about to get.
+  manager.show(tabB());
+  const recycled = client.ofType("attach")[0].streamId;
+  manager.handleMessage({ type: "attached", target: "%9", streamId: recycled });
+  client.clear();
+
+  // Switch to a two-pane tab. %1's pane vanished between the `sessions` push
+  // and this attach, so the server answers error{not_found} with no streamId
+  // and creates no stream; %2's attach is still in flight.
+  manager.show(tabA());
+  const attaches = client.ofType("attach");
+  const paneTwoStream = attaches.find((m) => m.target === "%2").streamId;
+  assert.strictEqual(attaches.find((m) => m.target === "%1").streamId, recycled,
+    "precondition: the failing pane took the freed id");
+  manager.handleMessage({ type: "error", code: "not_found", message: "no pane" });
+
+  manager.handleBinary(paneTwoStream, "trailing bytes from the old tab");
+  assert.deepStrictEqual(createTerminal.byPane("%2").written, [],
+    "%2 must stay gated until its own `attached` ack");
+
+  // Its own ack still opens it, as always.
+  manager.handleMessage({ type: "attached", target: "%2", streamId: paneTwoStream });
+  manager.handleBinary(paneTwoStream, "%2's own replay");
+  assert.deepStrictEqual(createTerminal.byPane("%2").written, ["%2's own replay"]);
+});
+
+test("an fs error leaves every gate exactly as it was", () => {
   const { client, createTerminal, manager } = setup();
   manager.show(tabA());
-  manager.handleMessage({ type: "error", code: "protocol", message: "nope" });
   const streamId = client.ofType("attach")[0].streamId;
-  manager.handleBinary(streamId, "after the error");
-  assert.deepStrictEqual(createTerminal.byPane("%1").written, ["after the error"]);
+  manager.handleMessage({ type: "error", code: "fs", message: "no such directory" });
+  manager.handleBinary(streamId, "not mine");
+  assert.deepStrictEqual(createTerminal.byPane("%1").written, [],
+    "the file browser failing a listing must not open a terminal's gate");
 });
 
 // --- exited --------------------------------------------------------------

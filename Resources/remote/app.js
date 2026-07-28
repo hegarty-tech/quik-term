@@ -16,7 +16,8 @@
 import { connect, readToken } from "./protocol.js";
 import { parseSessions } from "./state.js";
 import { buildTabModel, renderTabStrip } from "./tabstrip.js";
-import { renderLayout, layoutToBoxes, COLLAPSE_BELOW_PX } from "./layout.js";
+import { renderLayout, layoutToBoxes, layoutStructure, layoutRatios, applyRatios,
+         COLLAPSE_BELOW_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
 import { handleShortcut } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
@@ -37,11 +38,19 @@ let paneElements = new Map();
 // Set when the user picks a pane themselves, so a `sessions` push carrying
 // the desktop's focus doesn't yank the collapsed view back.
 let focusOverride = null;
-// Identifies the currently mounted DOM: tab, split tree, and (when
+// Identifies the currently mounted DOM: tab, split *structure*, and (when
 // collapsed) which leaf survives. Re-rendering only when this changes is
 // what keeps a routine `sessions` push — a title or busy flag ticking over —
 // from tearing down every terminal and losing its scrollback.
 let mountedSignature = null;
+// The split ratios the mounted flex values were computed from (see
+// layoutRatios). Ratios are NOT part of the signature: they move without the
+// structure changing, and remounting for them would replay every terminal on
+// the next prompt. When only these change the existing elements are
+// re-apportioned in place; when they don't change at all nothing is touched,
+// so a divider the user dragged survives until the desktop's own divider
+// actually moves.
+let mountedRatios = null;
 
 // Rough cell size, used only to guess a pane's cols/rows before its
 // terminal exists. The terminal fits itself on open and its real size wins.
@@ -260,6 +269,7 @@ function render() {
   if (!tab) {
     activeTabId = null;
     mountedSignature = null;
+    mountedRatios = null;
     paneElements = new Map();
     layoutEl.replaceChildren();
     switcherEl.replaceChildren();
@@ -277,14 +287,23 @@ function render() {
   const boxes = layoutToBoxes(node, { width, height, focusedPane });
 
   // Deliberately excludes the viewport size: a window resize refits the
-  // existing terminals in place rather than rebuilding them.
-  const signature = JSON.stringify([tab.id, node, narrow, narrow ? focusedPane : null]);
+  // existing terminals in place rather than rebuilding them. And the split
+  // ratios (see layoutStructure/mountedRatios): those are applied to the
+  // mounted elements instead of remounting for them.
+  const signature = JSON.stringify(
+    [tab.id, layoutStructure(node), narrow, narrow ? focusedPane : null]);
+  const ratios = JSON.stringify(layoutRatios(node));
   if (signature === mountedSignature) {
+    if (ratios !== mountedRatios) {
+      mountedRatios = ratios;
+      applyRatios(layoutEl, node, { width, height, focusedPane });
+    }
     markFocus(focusedPane);
     renderPaneSwitcher(tab, boxes, focusedPane, narrow);
     return;
   }
   mountedSignature = signature;
+  mountedRatios = ratios;
 
   paneElements = renderLayout(layoutEl, node, {
     width, height, focusedPane,
@@ -407,13 +426,17 @@ function runPaletteEntry(entry) {
   }
 }
 
-function fillPalette(root) {
+// The empty first render goes through renderPaletteOverlay, not a stripped
+// `{onClose}` call: the overlay is already on screen and focused while
+// `palette-list` is in flight, so typing into the filter or hitting an arrow
+// key during that round trip must work rather than be dropped on the floor.
+function fillPalette() {
   paletteState = {
     payload: { commands: [], savedTabs: [], actions: [] },
     query: "", selectedIndex: 0, prompting: false, promptValue: "", error: null,
   };
   client.send({ type: "palette-list" });
-  renderPalette(root, paletteState, { onClose: closeOverlay });
+  renderPaletteOverlay();
 }
 function openPalette() { openOverlay("palette", fillPalette); }
 
@@ -450,10 +473,11 @@ function renderFilesOverlay() {
   });
 }
 
-function fillFiles(root) {
+/** Full handler set on the first render too — see fillPalette. */
+function fillFiles() {
   filesState = { listing: null, selectedIndex: 0, error: null };
   client.send({ type: "fs-list" }); // no path: defaults to the focused pane's cwd
-  renderFiles(root, filesState, { onClose: closeOverlay });
+  renderFilesOverlay();
 }
 function openFiles() { openOverlay("files", fillFiles); }
 
@@ -557,23 +581,37 @@ window.addEventListener("resize", () => {
 //
 // Capture phase on window: this runs before the event reaches xterm's own
 // element, and `handleShortcut` stops propagation on a match, so a matched
-// chord never reaches — and is never typed into — the terminal. While an
-// overlay is open its own render function owns the keyboard (Esc, arrow
-// nav, typing into its filter); shortcuts stand down entirely rather than
-// risk firing a second action underneath it.
+// chord never reaches — and is never typed into — the terminal.
+//
+// While an overlay is open its own render function owns the keyboard (Esc,
+// arrow nav, typing into its filter), so the chords that act on the layout
+// underneath stand down. But a matched chord is still swallowed rather than
+// let through: returning early without `preventDefault` sent ctrl+shift+T /
+// ctrl+shift+P straight to the *browser* (new tab, print), and left the
+// palette unable to be closed by the chord that opened it. So every chord is
+// matched and consumed; only the set of actions that actually run changes.
 const tabHandlers = {};
 for (let n = 1; n <= 9; n += 1) tabHandlers[`tab-${n}`] = () => selectTabByIndex(n - 1);
 
+/** The overlay toggles: still live while an overlay is open, so each one
+ *  closes itself and the other two swap straight across. */
+const overlayHandlers = {
+  "palette": () => toggleOverlay("palette", openPalette),
+  "files": () => toggleOverlay("files", openFiles),
+  "help": () => toggleOverlay("help", openHelp),
+};
+
 window.addEventListener("keydown", (event) => {
-  if (openOverlayName) return;
+  if (openOverlayName) {
+    handleShortcut(event, overlayHandlers);
+    return;
+  }
   handleShortcut(event, {
     ...tabHandlers,
+    ...overlayHandlers,
     "new-tab": () => client.send({ type: "create-tab" }),
     "close": closeFocused,
     "cycle-tab": () => cycleTab(1),
     "next-pane": cycleFocusedPane,
-    "palette": () => toggleOverlay("palette", openPalette),
-    "files": () => toggleOverlay("files", openFiles),
-    "help": () => toggleOverlay("help", openHelp),
   });
 }, true);

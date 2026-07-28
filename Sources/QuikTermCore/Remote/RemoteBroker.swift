@@ -360,11 +360,22 @@ final class RemoteBroker {
             sendText(message.encoded())
         }
 
-        /// The client named a stream that is duplicate, unknown, or out of
-        /// range — or sent something this protocol version cannot express at
-        /// all. Per the design that is unrecoverable state (the two ends
+        /// The client named a stream that is a **duplicate** or **out of
+        /// range** — or sent something this protocol version cannot express
+        /// at all. Per the design that is unrecoverable state (the two ends
         /// disagree about what is attached where), so it is answered like a
         /// framing violation: one error frame, then close.
+        ///
+        /// An *unknown* stream id is deliberately NOT in that set. A failed
+        /// `attach` (the pane vanished between the `sessions` push and the
+        /// attach — a routine race) answers `error{code:"not_found"}` and
+        /// carries no `streamId`, so the client cannot tell which of its
+        /// in-flight attaches failed and goes on believing it owns that id.
+        /// Closing the socket for the `detach`/`resize`/input that follows
+        /// would take every *other* pane on that connection down with it,
+        /// for a state the client had no way to learn. So those three drop
+        /// silently and `fs-cd` answers `not_found`; only a genuine
+        /// disagreement (duplicate, out of range) is fatal.
         private func protocolError(_ message: String) {
             guard markFailed() else { return }
             send(.error(code: "protocol", message: message))
@@ -415,16 +426,12 @@ final class RemoteBroker {
             case .attach(let target, let streamId, let cols, let rows):
                 attach(target: target, streamId: streamId, cols: cols, rows: rows)
             case .detach(let streamId):
-                guard streams[streamId] != nil else {
-                    protocolError("detach on unknown stream \(streamId)")
-                    return
-                }
+                // Unknown id: drop it, don't close. See `protocolError`.
+                // Detaching something that isn't attached is idempotent.
                 detach(streamId)
             case .resize(let streamId, let cols, let rows):
-                guard var stream = streams[streamId] else {
-                    protocolError("resize on unknown stream \(streamId)")
-                    return
-                }
+                // Unknown id: drop it, don't close. See `protocolError`.
+                guard var stream = streams[streamId] else { return }
                 stream.cols = cols
                 stream.rows = rows
                 streams[streamId] = stream
@@ -454,7 +461,11 @@ final class RemoteBroker {
                 }
             case .fsCd(let streamId, let path):
                 guard let stream = streams[streamId] else {
-                    protocolError("fs-cd on unknown stream \(streamId)")
+                    // Unknown id: recoverable, like a stale palette entry.
+                    // See `protocolError` — the client may be holding a
+                    // stream id whose attach failed.
+                    send(.error(code: "not_found",
+                                message: "fs-cd on unknown stream \(streamId)"))
                     return
                 }
                 if let failure = facade.changeDirectory(pane: stream.target, path: path) {
@@ -603,8 +614,10 @@ final class RemoteBroker {
                 guard let stream = self.streams[streamId] else {
                     // Input naming no pane has no safe destination — with
                     // several panes on one socket, guessing would type into
-                    // the wrong shell.
-                    self.protocolError("input on unknown stream \(streamId)")
+                    // the wrong shell — so it is dropped. Not a protocol
+                    // error: see `protocolError`. The pane whose attach
+                    // failed looks unresponsive; every other pane on the
+                    // socket keeps working.
                     return
                 }
                 stream.session.write(data)

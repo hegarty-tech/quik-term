@@ -84,21 +84,39 @@ final class AppControlFacade: AppFacade {
                         title: paneCustomTitle(pane))
                 },
                 color: tab.color?.rawValue,
-                layout: tab.view.subviews.first.map(layoutNode))
+                layout: tab.view.subviews.first.flatMap {
+                    layoutNode($0, panes: Set(tab.panes.map(ObjectIdentifier.init)))
+                })
         }
     }
 
     /// Walks the live pane/split view tree into the wire `LayoutNode`
     /// shape; leaf ids come from the same `paneIDs` registry `listTabs()`
     /// uses, so they match the panes reported alongside the layout.
-    private func layoutNode(_ node: NSView) -> LayoutNode {
+    ///
+    /// `panes` is the tab's own pane list, and only a view in it may become
+    /// a leaf. Minting an id for anything else (a decoration view, a split
+    /// with an unexpected child count) would put a pane id on the wire that
+    /// appears in no `panes` array, so the client would `attach` it, the
+    /// server would answer `not_found`, and the client would be left holding
+    /// a stream that does not exist — exactly the phantom-stream state the
+    /// unknown-stream handling in RemoteBroker exists to survive. Better to
+    /// omit the subtree: the client falls back to the focused pane and the
+    /// tab still renders.
+    private func layoutNode(_ node: NSView, panes: Set<ObjectIdentifier>) -> LayoutNode? {
         if let split = node as? PaneSplitView, split.arrangedSubviews.count == 2 {
+            let first = layoutNode(split.arrangedSubviews[0], panes: panes)
+            let second = layoutNode(split.arrangedSubviews[1], panes: panes)
+            // A split that lost one side is reported as its surviving side,
+            // not as a split with a hole in it.
+            guard let first else { return second }
+            guard let second else { return first }
             let extent = split.totalExtent
             let ratio = extent > 0 ? Double(split.dividerPosition / extent) : 0.5
             return .split(sideBySide: split.isVertical, ratio: ratio,
-                          first: layoutNode(split.arrangedSubviews[0]),
-                          second: layoutNode(split.arrangedSubviews[1]))
+                          first: first, second: second)
         }
+        guard panes.contains(ObjectIdentifier(node)) else { return nil }
         return .leaf(pane: paneIDs.id(for: node))
     }
 

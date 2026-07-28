@@ -111,6 +111,107 @@ export function layoutToBoxes(node, opts = {}) {
   return boxes;
 }
 
+/**
+ * The part of a layout tree that decides the *DOM*: which panes, nested how,
+ * in what orientation. `ratio` is deliberately dropped.
+ *
+ * `ratio` reaches us as a full-precision Double computed from the desktop's
+ * live divider position, and `sessions` is re-broadcast on every title and
+ * pwd change — i.e. on essentially every shell prompt. Keeping it in the
+ * caller's remount signature meant that after anything nudged the desktop
+ * layout, the next prompt rebuilt the whole DOM, and every pane was disposed,
+ * re-attached and replayed (up to 5000 lines each). Ratio changes are applied
+ * to the existing elements by `applyRatios` instead.
+ *
+ * @param {?object} node - a `LayoutNode`.
+ * @returns {?object} a JSON-stringifiable structure with no ratios in it.
+ */
+export function layoutStructure(node) {
+  const paneId = asLeaf(node);
+  if (paneId !== null) return { pane: paneId };
+  const split = asSplit(node);
+  if (!split) return null;
+  return {
+    sideBySide: split.sideBySide,
+    first: layoutStructure(split.first),
+    second: layoutStructure(split.second),
+  };
+}
+
+/**
+ * Every split's ratio, depth first, quantized to the precision `flexValue`
+ * renders at. Two trees with equal `layoutRatios` produce byte-identical
+ * flex values, so the caller can skip `applyRatios` entirely — which is what
+ * lets a divider the user dragged survive the next `sessions` push.
+ *
+ * @param {?object} node - a `LayoutNode`.
+ * @returns {number[]}
+ */
+export function layoutRatios(node) {
+  const out = [];
+  (function walk(current) {
+    const split = asSplit(current);
+    if (!split) return;
+    out.push(Math.round(split.ratio * 10000) / 10000);
+    walk(split.first);
+    walk(split.second);
+  })(node);
+  return out;
+}
+
+function hasVisibleLeaf(node, visible) {
+  const paneId = asLeaf(node);
+  if (paneId !== null) return visible.has(paneId);
+  const split = asSplit(node);
+  if (!split) return false;
+  return hasVisibleLeaf(split.first, visible) || hasVisibleLeaf(split.second, visible);
+}
+
+/**
+ * Re-apportions an already-rendered tree in place: same elements, same
+ * terminals, new flex values. Safe to call only when `node` has the same
+ * `layoutStructure` as the tree the DOM was rendered from — the walk assumes
+ * the DOM mirrors the tree and bails out where it doesn't.
+ *
+ * @param {HTMLElement} container - the same container `renderLayout` filled.
+ * @param {?object} node - a `LayoutNode` differing only in its ratios.
+ * @param {{width?: number, height?: number, collapseBelow?: number,
+ *   focusedPane?: ?string}} [opts] - as `renderLayout`.
+ */
+export function applyRatios(container, node, opts = {}) {
+  const width = opts.width ?? container.clientWidth ?? 0;
+  const height = opts.height ?? container.clientHeight ?? 0;
+  const boxes = layoutToBoxes(node, { ...opts, width, height });
+  const visible = new Map(boxes.filter((b) => b.visible).map((b) => [b.paneId, b]));
+
+  (function apply(current, el) {
+    if (!el) return;
+    const paneId = asLeaf(current);
+    if (paneId !== null) {
+      const box = visible.get(paneId);
+      if (!box) return;
+      // Kept honest for anything reading the box size back off the DOM; the
+      // terminals themselves refit from their real geometry.
+      el.dataset.width = String(box.width);
+      el.dataset.height = String(box.height);
+      return;
+    }
+    const split = asSplit(current);
+    if (!split) return;
+    // Narrow mode renders a split with one surviving child as that child —
+    // no wrapper, no divider — so descend without consuming an element.
+    if (!hasVisibleLeaf(split.first, visible)) return apply(split.second, el);
+    if (!hasVisibleLeaf(split.second, visible)) return apply(split.first, el);
+    const firstEl = el.children[0];
+    const secondEl = el.children[2]; // [first, divider, second]
+    if (!firstEl || !secondEl) return; // DOM out of step: leave it to a remount
+    setFlex(firstEl, split.ratio);
+    setFlex(secondEl, 1 - split.ratio);
+    apply(split.first, firstEl);
+    apply(split.second, secondEl);
+  })(node, container.children ? container.children[0] : null);
+}
+
 function makeLeafElement(doc, box, opts) {
   const el = doc.createElement("div");
   el.className = box.paneId === opts.focusedPane ? "pane focused" : "pane";
