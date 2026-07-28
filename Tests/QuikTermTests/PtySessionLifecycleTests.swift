@@ -183,3 +183,56 @@ final class PtySessionLifecycleTests: XCTestCase {
         XCTAssertNil(session.foregroundPID)
     }
 }
+
+// MARK: - redraw nudge (remote attach)
+
+extension PtySessionLifecycleTests {
+    /// A shell sitting at a prompt is the foreground process group itself, so
+    /// the nudge is delivered — this is the attach-time redraw a remote client
+    /// depends on to clear replay laid out at another width.
+    func testNudgeReachesAnIdleShell() throws {
+        let session = try PtySession(shell: "/bin/sh", cwd: nil,
+                                     environment: ["PS1": "$ "])
+        defer { session.terminate() }
+        let got = expectation(description: "shell reacted")
+        got.assertForOverFulfill = false
+        var seen = Data()
+        _ = session.addSink(id: UUID()) { data in
+            seen.append(data)
+            // /bin/sh echoes the control character back; any response proves
+            // the byte reached the shell rather than being dropped.
+            if !seen.isEmpty { got.fulfill() }
+        }
+        // Let the shell take the terminal before testing idleness.
+        let deadline = Date().addingTimeInterval(5)
+        while session.foregroundPID != session.childPID, Date() < deadline {
+            usleep(50_000)
+        }
+        session.writeIfForegroundIdle(Data([0x0C]))
+        wait(for: [got], timeout: 5)
+    }
+
+    /// With a command in the foreground the pane's process group is no longer
+    /// the shell, so the nudge must be withheld — delivered there it would be
+    /// a keystroke into that program, not a redraw.
+    func testNudgeIsWithheldWhileACommandRuns() throws {
+        let session = try PtySession(shell: "/bin/sh", cwd: nil,
+                                     environment: ["PS1": "$ "])
+        defer { session.terminate() }
+        session.write(Data("sleep 5\n".utf8))
+        // Wait until something other than the shell owns the terminal.
+        let deadline = Date().addingTimeInterval(5)
+        while session.foregroundPID == session.childPID, Date() < deadline {
+            usleep(50_000)
+        }
+        XCTAssertNotEqual(session.foregroundPID, session.childPID,
+                          "sleep should hold the foreground group")
+        var afterNudge = Data()
+        _ = session.addSink(id: UUID()) { afterNudge.append($0) }
+        session.writeIfForegroundIdle(Data([0x0C]))
+        // Give the write a chance to land if it were going to.
+        usleep(400_000)
+        XCTAssertFalse(afterNudge.contains(0x0C),
+                       "the nudge must not be written while a command runs")
+    }
+}

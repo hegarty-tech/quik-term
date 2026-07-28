@@ -656,10 +656,12 @@ final class RemoteBroker {
                 // opening on a connection that is already streaming gets
                 // the same guarantee.
                 send(.attached(target: target ?? "focused", streamId: streamId))
-                // Replay first, THEN resize: the SIGWINCH-triggered
-                // redraw cleans up replay artifacts (spec). The gate
-                // ensures live output can't overtake the replay blob
-                // (see ReplayGate) — one gate per stream, since each
+                // Size the pty to this client BEFORE replaying, so anything
+                // the shell draws from here on is already laid out for the
+                // width the client will render it at.
+                session.setRemoteGrid(cols: cols, rows: rows)
+                // The gate ensures live output can't overtake the replay
+                // blob (see ReplayGate) — one gate per stream, since each
                 // stream has its own replay to order against.
                 let replay = session.addSink(id: sinkID) { [weak self, weak gate] data in
                     guard let self, let gate else { return }
@@ -667,7 +669,14 @@ final class RemoteBroker {
                 }
                 if !replay.isEmpty { sendBinary(streamId, replay) }
                 gate.markReplaySent { [weak self] in self?.sendBinary(streamId, $0) }
-                session.setRemoteGrid(cols: cols, rows: rows)
+                // Resizing alone doesn't rescue the replay: the ring still
+                // holds bytes written at the pane's old width, and their
+                // padding re-wraps into blank runs on a narrower client (a
+                // zsh end-of-line marker followed by a row of spaces becomes
+                // several empty lines on a phone). Only a fresh draw at the
+                // current size clears that, so nudge an idle shell to redraw.
+                // Ignored while a program is running — see the method.
+                session.writeIfForegroundIdle(Data([0x0C]))
             }
         }
 

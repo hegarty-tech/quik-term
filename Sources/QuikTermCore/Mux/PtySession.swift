@@ -644,6 +644,30 @@ public final class PtySession {
         cacheLock.unlock()
     }
 
+    /// Writes `data` only if the shell itself is the pane's foreground
+    /// process group — i.e. nothing is running in it.
+    ///
+    /// Used for the redraw nudge a remote client needs on attach: the ring
+    /// replays bytes captured at whatever width the pane had when they were
+    /// written, so padding and wraps land wrong in a client of a different
+    /// size, and only a fresh draw at the current width fixes it. A shell at
+    /// a prompt treats ^L as "redraw"; a program in the foreground would
+    /// treat it as a keystroke, so this must not fire then.
+    ///
+    /// The idleness test deliberately reads `tcgetpgrp` here on `queue`
+    /// rather than consulting `foregroundPID`: that property is a cache which
+    /// is allowed to be one poll stale, and a stale "idle" would put these
+    /// bytes inside whatever is actually running. Deciding and writing in the
+    /// same queue hop also means nothing can start between the two.
+    public func writeIfForegroundIdle(_ data: Data) {
+        queue.async { [self] in
+            guard !terminated else { return }
+            let pgid = tcgetpgrp(masterFD)
+            guard pgid > 0, pgid == childPID else { return }
+            writeToMaster(data)
+        }
+    }
+
     // MARK: - Winsize policy (remote wins while attached, unless suppressed)
 
     private var localGrid: (cols: UInt16, rows: UInt16) = (80, 24)
