@@ -8,6 +8,7 @@
 //   shortcuts.js the ctrl+shift+ chord table and matcher
 //   help.js      the static shortcuts overlay, generated from shortcuts.js
 //   palette.js   the command palette overlay: filter, keyboard nav, run
+//   files.js     the file browser overlay: tree, cd/open, keyboard nav
 //
 // See RemoteMessages.swift for the wire protocol.
 "use strict";
@@ -20,6 +21,7 @@ import { createPaneManager } from "./panes.js";
 import { handleShortcut } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
 import { renderPalette, paletteRunMessage } from "./palette.js";
+import { renderFiles, activateMessage, parentListMessage } from "./files.js";
 
 const token = readToken();
 
@@ -312,11 +314,10 @@ function fitAll() {
 //
 // help.js/palette.js/files.js each render into their own backdrop and own
 // their internal interaction (filtering, keyboard nav, dismiss-on-Esc,
-// dismiss-on-outside-click); this section is only the open/close plumbing
-// shared by all three, plus the shortcut/accessory-row wiring that reaches
-// them. `fillHelp`/`fillPalette`/`fillFiles` are placeholders here — later
-// tasks in this series replace them with real renders from the matching
-// module.
+// dismiss-on-outside-click); this section is the open/close plumbing shared
+// by all three, the request each overlay needs on open (palette-list,
+// fs-list — neither has a `sessions`-style push update), and the
+// shortcut/accessory-row wiring that reaches them.
 
 const overlays = {
   help: document.getElementById("helpOverlay"),
@@ -416,8 +417,43 @@ function fillPalette(root) {
 }
 function openPalette() { openOverlay("palette", fillPalette); }
 
+// fs-list is asked for fresh every time the overlay opens, rooted at the
+// focused pane's cwd (path omitted -> server default). There is no push
+// update for a listing, unlike `sessions`.
+let filesState = { listing: null, selectedIndex: 0, error: null };
+
+function renderFilesOverlay() {
+  renderFiles(overlays.files, filesState, {
+    onSelectIndex: (selectedIndex) => {
+      filesState = { ...filesState, selectedIndex };
+      renderFilesOverlay();
+    },
+    onUp: () => {
+      const message = parentListMessage(filesState.listing);
+      if (message) client.send(message); // fs-listing reply re-renders with the new root
+    },
+    onActivate: (row) => {
+      if (row.kind === "dir") {
+        const streamId = focusedStreamId();
+        if (streamId === null) {
+          filesState = { ...filesState, error: "no focused pane to cd in" };
+          renderFilesOverlay();
+          return;
+        }
+        client.send(activateMessage(row, { path: filesState.listing.path, streamId }));
+        closeOverlay();
+      } else {
+        client.send(activateMessage(row, { path: filesState.listing.path }));
+      }
+    },
+    onClose: closeOverlay,
+  });
+}
+
 function fillFiles(root) {
-  root.textContent = "File browser — coming soon.";
+  filesState = { listing: null, selectedIndex: 0, error: null };
+  client.send({ type: "fs-list" }); // no path: defaults to the focused pane's cwd
+  renderFiles(root, filesState, { onClose: closeOverlay });
 }
 function openFiles() { openOverlay("files", fillFiles); }
 
@@ -441,14 +477,25 @@ function handleMessage(msg) {
       payload: { commands: msg.commands || [], savedTabs: msg.savedTabs || [], actions: msg.actions || [] },
     };
     if (openOverlayName === "palette") renderPaletteOverlay();
+  } else if (msg.type === "fs-listing") {
+    filesState = { listing: { path: msg.path, parent: msg.parent ?? null, entries: msg.entries || [] },
+      selectedIndex: 0, error: null };
+    if (openOverlayName === "files") renderFilesOverlay();
   } else if (msg.type === "error") {
     // auth/unauthorized and hello-version errors are handled inside
     // protocol.js and never reach here. A stale palette entry answers
-    // `error{code:"not_found"}` — render it in the overlay, not the
-    // terminal, and leave the palette open and usable.
+    // `error{code:"not_found"}`, and an unreadable/missing path answers
+    // `error{code:"fs"}` — the connection survives both, and each renders
+    // inline in its overlay rather than the terminal, leaving it open and
+    // usable.
     if (msg.code === "not_found" && openOverlayName === "palette") {
       paletteState = { ...paletteState, error: msg.message };
       renderPaletteOverlay();
+      return;
+    }
+    if (msg.code === "fs" && openOverlayName === "files") {
+      filesState = { ...filesState, error: msg.message };
+      renderFilesOverlay();
       return;
     }
     const focused = manager.panes().find((p) => p.paneId === manager.focusedPaneId());
