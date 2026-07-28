@@ -6,6 +6,8 @@
 // right `fs-cd`/`fs-list`/`fs-open` message.
 "use strict";
 
+import { focusOverlayRoot } from "./overlay.js";
+
 /**
  * Directories first, then case-insensitive by name — matches the desktop
  * tree (and what the server already sends, but sorting again here keeps
@@ -143,7 +145,10 @@ export function renderFiles(root, state = {}, handlers = {}) {
   root.onclick = (event) => {
     if (event.target === root && handlers.onClose) handlers.onClose();
   };
-  root.addEventListener("keydown", (event) => {
+  // Assigned, not addEventListener: this runs again on the same `root` for
+  // every arrow keypress (each one re-renders), and a listener added per
+  // render would stack up and move the selection several rows at a time.
+  root.onkeydown = (event) => {
     if (event.key === "Escape") {
       if (handlers.onClose) handlers.onClose();
       return;
@@ -163,7 +168,11 @@ export function renderFiles(root, state = {}, handlers = {}) {
     } else if (event.key === "Enter") {
       activate(rows[selectedIndex], selectedIndex);
     }
-  });
+  };
+
+  // The backdrop is not focusable by default, so without this the handler
+  // above never runs and arrow keys/Enter/Escape go to the shell instead.
+  focusOverlayRoot(root);
 
   return { panel, list };
 }

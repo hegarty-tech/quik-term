@@ -5,6 +5,7 @@
 "use strict";
 
 import { SHORTCUTS } from "./shortcuts.js";
+import { focusOverlayRoot } from "./overlay.js";
 
 /**
  * Renders the help panel into `root` (the overlay backdrop element) and
@@ -66,9 +67,19 @@ export function renderHelp(root, { onClose } = {}) {
   root.onclick = (event) => {
     if (event.target === root && onClose) onClose();
   };
-  root.addEventListener("keydown", (event) => {
+  // Assigned, not addEventListener: this function is called again on the
+  // same `root` every time the overlay reopens, and a listener added each
+  // time would stack up and fire N times per keystroke.
+  root.onkeydown = (event) => {
     if (event.key === "Escape" && onClose) onClose();
-  });
+  };
+
+  // Without this the overlay is keyboard-dead: a bare <div> backdrop is not
+  // focusable, so it never receives keydown at all, focus stays on the
+  // xterm helper textarea underneath, and every keystroke — including the
+  // Escape meant to dismiss this panel — is typed into the user's shell.
+  // Observed in a real browser, not theorised.
+  focusOverlayRoot(root);
 
   return { panel, list };
 }

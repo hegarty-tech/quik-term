@@ -33,8 +33,46 @@ class FakeElement {
     this.classList = new FakeClassList(this);
     this.listeners = new Map();
     this.onclick = null;
+    this.onkeydown = null;
     this.ownText = "";
     this.disposed = false;
+    this.attributes = new Map();
+    this.value = "";
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+  }
+
+  hasAttribute(name) { return this.attributes.has(name); }
+  getAttribute(name) {
+    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+
+  // Focus model, deliberately matching the browser rule that broke the
+  // overlays *twice*: a bare <div> reports `tabIndex === -1` yet is NOT
+  // focusable — only a declared `tabindex` attribute (or a natively
+  // focusable tag) makes it so. Modelling the default as `undefined` here
+  // would let a "it's already -1" check pass in tests and still ship an
+  // unfocusable, keyboard-dead overlay, which is exactly what happened.
+  get tabIndex() {
+    return this.attributes.has("tabindex")
+      ? Number(this.attributes.get("tabindex")) : -1;
+  }
+  set tabIndex(value) { this.setAttribute("tabindex", value); }
+
+  get focusable() {
+    return this.tagName === "INPUT" || this.tagName === "TEXTAREA"
+      || this.attributes.has("tabindex");
+  }
+
+  focus() {
+    if (!this.focusable) return;
+    this.ownerDocument.activeElement = this;
+  }
+
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
   }
 
   get className() { return this.classList.value; }
@@ -100,7 +138,32 @@ class FakeElement {
 }
 
 class FakeDocument {
+  constructor() {
+    /** Stands in for the terminal's helper textarea: what has focus when
+     *  nothing has claimed it, and where leaked keystrokes end up. */
+    this.activeElement = null;
+  }
   createElement(tagName) { return new FakeElement(tagName, this); }
+
+  /**
+   * Fires a keydown the way a browser does: at whatever element currently
+   * holds focus, then bubbling up through its ancestors. An overlay that
+   * never took focus therefore sees nothing — which is exactly the defect
+   * being guarded against, so dispatching straight at the overlay root (as
+   * the older tests do) would prove nothing about it.
+   */
+  keydown(event = {}) {
+    let node = this.activeElement;
+    const ev = { type: "keydown", target: node,
+                 stopPropagation() { ev.stopped = true; },
+                 preventDefault() { ev.defaulted = false; }, ...event };
+    while (node) {
+      if (typeof node.onkeydown === "function") node.onkeydown(ev);
+      for (const fn of node.listeners.get("keydown") || []) fn(ev);
+      node = node.parentNode;
+    }
+    return ev;
+  }
 }
 
 export function makeDocument() { return new FakeDocument(); }

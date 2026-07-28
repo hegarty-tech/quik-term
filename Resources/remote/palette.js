@@ -7,6 +7,8 @@
 // Panel, or Edit Config.
 "use strict";
 
+import { caretOf, focusField } from "./overlay.js";
+
 /**
  * @param {Array<{id:string,name:string,detail:string,color?:?string}>} entries
  * @param {string} query
@@ -106,6 +108,15 @@ function clampIndex(index, length) {
  */
 export function renderPalette(root, state = {}, handlers = {}) {
   const doc = root.ownerDocument || document;
+
+  // Captured BEFORE `replaceChildren` below throws the old inputs away.
+  // Every keystroke re-renders this whole panel, so without carrying the
+  // caret across, typing into the middle of a query would jump to the end
+  // after each character.
+  const active = doc.activeElement || null;
+  const filterCaret = caretOf(root.querySelector(".palette-filter"), active);
+  const promptCaret = caretOf(root.querySelector(".palette-prompt-input"), active);
+
   const query = state.query || "";
   const sections = buildSections(state.payload, query);
   const flat = flattenSections(sections);
@@ -132,12 +143,13 @@ export function renderPalette(root, state = {}, handlers = {}) {
     panel.appendChild(err);
   }
 
+  let promptInput = null;
   if (state.prompting) {
     const promptRow = doc.createElement("div");
     promptRow.className = "palette-prompt";
     const label = doc.createElement("label");
     label.textContent = "Save tab as:";
-    const promptInput = doc.createElement("input");
+    promptInput = doc.createElement("input");
     promptInput.className = "palette-prompt-input";
     promptInput.value = state.promptValue || "";
     promptInput.oninput = (event) => {
@@ -196,7 +208,10 @@ export function renderPalette(root, state = {}, handlers = {}) {
   root.onclick = (event) => {
     if (event.target === root && handlers.onClose) handlers.onClose();
   };
-  root.addEventListener("keydown", (event) => {
+  // Assigned, not addEventListener: every keystroke re-renders this panel,
+  // and a listener added per render would stack up — ArrowDown would jump
+  // several rows and each stale closure would fight over `selectedIndex`.
+  root.onkeydown = (event) => {
     if (event.key === "Escape") {
       if (state.prompting && handlers.onCancelPrompt) handlers.onCancelPrompt();
       else if (handlers.onClose) handlers.onClose();
@@ -216,7 +231,14 @@ export function renderPalette(root, state = {}, handlers = {}) {
       const entry = flat[selectedIndex];
       if (entry && handlers.onRun) handlers.onRun(entry);
     }
-  });
+  };
+
+  // Focus the field the user is meant to be typing in — the name prompt when
+  // "Save Tab As…" is asking for one, the filter otherwise. Without this the
+  // palette is keyboard-dead: focus stays on the terminal underneath and the
+  // filter never sees a character (observed live).
+  focusField(state.prompting ? promptInput : input,
+             state.prompting ? promptCaret : filterCaret);
 
   return { panel, input, list };
 }
