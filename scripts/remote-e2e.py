@@ -672,6 +672,44 @@ def control_cli(app_binary: Path, *args: str) -> "tuple[int, str]":
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def read_both_panes_settled(app_binary: Path, pane_a: str, marker_a: str,
+                            pane_b: str, marker_b: str,
+                            timeout: float = 20.0, settle: float = 1.0
+                            ) -> "tuple[int, str, int, str]":
+    """`read`s both panes once each has rendered its own marker, plus a settle.
+
+    A pane's screen is the desktop's RENDERED surface, which lags the pty by
+    an unbounded amount — a pane created moments earlier by `split` can still
+    be reporting an empty screen while its pty has already echoed. Polling
+    for each pane's own marker removes that lag from the positive half of the
+    assertion.
+
+    The `settle` re-read then protects the negative half. Stopping the moment
+    both own-markers appear would let "the other pane's marker has not
+    rendered YET" masquerade as "the other pane never received it", so a real
+    cross-pane write could slip through unseen. Waiting a beat longer and
+    re-reading means the absence is asserted against a screen that has had
+    time to show a leak if one existed.
+
+    @returns (rc_a, screen_a, rc_b, screen_b) — rc's included so the caller
+             asserts the reads actually succeeded rather than treating an
+             error string as an innocent screen.
+    """
+    deadline = time.time() + timeout
+    rc_a, screen_a = control_cli(app_binary, "read", pane_a)
+    rc_b, screen_b = control_cli(app_binary, "read", pane_b)
+    while time.time() < deadline:
+        if rc_a == 0 and rc_b == 0 and marker_a in screen_a and marker_b in screen_b:
+            break
+        time.sleep(0.25)
+        rc_a, screen_a = control_cli(app_binary, "read", pane_a)
+        rc_b, screen_b = control_cli(app_binary, "read", pane_b)
+    time.sleep(settle)
+    rc_a, screen_a = control_cli(app_binary, "read", pane_a)
+    rc_b, screen_b = control_cli(app_binary, "read", pane_b)
+    return rc_a, screen_a, rc_b, screen_b
+
+
 def find_split(node: "dict | None") -> "dict | None":
     """The first `split` node anywhere in a layout tree, or None."""
     if not isinstance(node, dict):
@@ -872,12 +910,26 @@ def run_protocol_checks(host: str, port: int, app_binary: Path) -> None:
     # A marker typed into pane A must also not have reached pane B's shell —
     # stream isolation on the wire would still be wrong if both writes landed
     # on the same pty. `read` asks the desktop what each pane's screen holds.
-    rc_a, screen_a = control_cli(app_binary, "read", pane_a)
-    rc_b, screen_b = control_cli(app_binary, "read", pane_b)
+    #
+    # This MUST wait for a condition rather than read immediately.
+    # `collect_streams` above returns the instant both markers appear on the
+    # wire, and that happens at the pty's *echo of the typed characters* —
+    # before the shell has even run the command, and well before the
+    # desktop's surfaces have rendered it. Reading straight away caught pane
+    # B's freshly-split surface with a completely empty screen (measured:
+    # len 0 at t=0.02s, both panes correct at t=0.55s), which is a race in
+    # this script, not a leak. So: poll until each pane shows its OWN
+    # marker, then settle and re-read before asserting the other's ABSENCE —
+    # a negative assertion made against a screen that simply has not caught
+    # up yet would pass for the wrong reason and hide a genuine leak.
+    rc_a, screen_a, rc_b, screen_b = read_both_panes_settled(
+        app_binary, pane_a, marker_a, pane_b, marker_b)
     check("4. each pane's own shell ran only its own command",
           rc_a == 0 and rc_b == 0 and marker_a in screen_a and marker_b in screen_b
           and marker_b not in screen_a and marker_a not in screen_b,
-          f"A-has-B={marker_b in screen_b} B-has-A={marker_a in screen_a}")
+          f"rc_a={rc_a} rc_b={rc_b} A-has-A={marker_a in screen_a} "
+          f"B-has-B={marker_b in screen_b} A-has-B={marker_b in screen_a} "
+          f"B-has-A={marker_a in screen_b}")
 
     # --- Step 4c: per-stream re-attach ordering ----------------------------
     # `attached` MUST precede that stream's replay: panes.js opens each
