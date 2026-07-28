@@ -12,8 +12,15 @@ private final class FakeTitledView: NSView, CustomTitledPane {
 
 final class RemoteSessionsPayloadTests: XCTestCase {
     private func makeFacade(_ tabManager: TabManager) -> AppControlFacade {
-        AppControlFacade(tabManager: tabManager, appVersion: "test",
-                         focusPane: { _ in }, persist: {})
+        AppControlFacade(
+            tabManager: tabManager, appVersion: "test",
+            focusPane: { _ in }, persist: {},
+            commandStore: CommandStore(url: FileManager.default.temporaryDirectory
+                .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/commands.json")),
+            savedTabStore: SavedTabStore(url: FileManager.default.temporaryDirectory
+                .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/saved-tabs.json")),
+            openSavedTab: { _ in }, saveActiveTab: { _ in },
+            reloadConfig: {}, openExternally: { _ in })
     }
 
     // MARK: - Layout tree

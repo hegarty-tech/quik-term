@@ -299,6 +299,12 @@ final class RemoteBroker {
         /// one would silently kill the other's output.
         private struct Stream {
             let session: PtySession
+            /// The client's original `attach` target ("%3", or nil for
+            /// "focused pane at attach time"). Reused as the `pane`
+            /// argument for palette/filesystem calls scoped to this
+            /// stream, so `kind:"command"` and `fs-cd` land in the same
+            /// pane the stream is showing.
+            let target: String?
             let sinkID: UUID
             let gate: ReplayGate
             var cols: UInt16
@@ -437,16 +443,75 @@ final class RemoteBroker {
                 } else {
                     broker.broadcastSessions()
                 }
-            case .paletteList, .paletteRun, .fsList, .fsCd, .fsOpen:
-                // The message types exist so the protocol is settled in one
-                // place; the handlers land in Tasks 5 (palette) and 6
-                // (filesystem). Answered rather than ignored so a client
-                // built against them gets a definite response instead of
-                // hanging — and NOT a protocol error, since these are valid
-                // v2 messages that this build simply cannot serve yet.
-                send(.error(code: "unsupported",
-                            message: "this message is not implemented yet"))
+            case .paletteList:
+                send(.palette(facade.paletteEntries()))
+            case .paletteRun(let kind, let id, let streamId, let name):
+                handlePaletteRun(kind: kind, id: id, streamId: streamId, name: name)
+            case .fsList(let path):
+                switch facade.listDirectory(path: path) {
+                case .success(let listing): send(.fsListing(listing))
+                case .failure(let failure): sendFsError(failure)
+                }
+            case .fsCd(let streamId, let path):
+                guard let stream = streams[streamId] else {
+                    protocolError("fs-cd on unknown stream \(streamId)")
+                    return
+                }
+                if let failure = facade.changeDirectory(pane: stream.target, path: path) {
+                    sendFsError(failure)
+                }
+            case .fsOpen(let path):
+                if let failure = facade.openPath(path) {
+                    sendFsError(failure)
+                }
             }
+        }
+
+        /// Dispatches a `palette-run` by `kind`. `command` resolves its
+        /// target pane through this connection's stream table — the same
+        /// target string the stream was `attach`ed with — so a palette
+        /// command types into whatever pane the client currently has that
+        /// stream showing, not necessarily the app's locally-focused pane.
+        /// Unknown kind, or a missing required field, is answered exactly
+        /// like an unknown id: `error{code:"not_found"}`. Never a protocol
+        /// error/close — a stale palette entry (deleted since the client
+        /// last listed) is ordinary and recoverable, not a wire violation.
+        private func handlePaletteRun(kind: String, id: String?, streamId: UInt8?, name: String?) {
+            guard let broker else { return }
+            let facade = broker.facade
+            func fail(_ failure: ControlFailure?) {
+                guard let failure else { return }
+                send(.error(code: failure.code.rawValue, message: failure.message))
+            }
+            func notFound(_ message: String) {
+                send(.error(code: "not_found", message: message))
+            }
+            switch kind {
+            case "command":
+                guard let id else { return notFound("palette-run command missing id") }
+                let pane = streamId.flatMap { streams[$0]?.target }
+                fail(facade.runPaletteCommand(id: id, pane: pane))
+            case "saved-tab":
+                guard let id else { return notFound("palette-run saved-tab missing id") }
+                fail(facade.openSavedTab(id: id))
+            case "save-tab":
+                guard let name else { return notFound("palette-run save-tab missing name") }
+                fail(facade.saveCurrentTab(name: name))
+            case "action":
+                guard let id else { return notFound("palette-run action missing id") }
+                fail(facade.runPaletteAction(id: id))
+            default:
+                notFound("unknown palette kind \(kind)")
+            }
+        }
+
+        /// `fs-*` failures (missing/unreadable path) are reported as
+        /// `error{code:"fs"}` and never close the connection — unlike a
+        /// protocol error, this is an ordinary, recoverable condition (the
+        /// client asked about a path that isn't there right now), and the
+        /// socket must stay usable for the next request.
+        private func sendFsError(_ failure: ControlFailure) {
+            send(.error(code: "fs", message: failure.message))
         }
 
         /// Main thread. Binds `streamId` to a pane for the life of the
@@ -475,7 +540,7 @@ final class RemoteBroker {
             case .success(let session):
                 let sinkID = UUID()
                 let gate = ReplayGate()
-                streams[streamId] = Stream(session: session, sinkID: sinkID,
+                streams[streamId] = Stream(session: session, target: target, sinkID: sinkID,
                                            gate: gate, cols: cols, rows: rows)
                 broker.attach(self, to: session, cols: cols, rows: rows)
                 // ORDERING INVARIANT — `attached` precedes the replay

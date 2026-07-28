@@ -48,6 +48,22 @@ private final class ServerFakeFacade: AppFacade {
         default: return .failure(.init(code: .notFound, message: "no pane"))
         }
     }
+    func paletteEntries() -> PalettePayload {
+        PalettePayload(commands: [], savedTabs: [], actions: [])
+    }
+    func runPaletteCommand(id: String, pane: String?) -> ControlFailure? {
+        .init(code: .notFound, message: "unused")
+    }
+    func openSavedTab(id: String) -> ControlFailure? { .init(code: .notFound, message: "unused") }
+    func saveCurrentTab(name: String) -> ControlFailure? { .init(code: .notFound, message: "unused") }
+    func runPaletteAction(id: String) -> ControlFailure? { .init(code: .notFound, message: "unused") }
+    func listDirectory(path: String?) -> Result<FsListing, ControlFailure> {
+        .failure(.init(code: .notFound, message: "unused"))
+    }
+    func changeDirectory(pane: String?, path: String) -> ControlFailure? {
+        .init(code: .notFound, message: "unused")
+    }
+    func openPath(_ path: String) -> ControlFailure? { .init(code: .notFound, message: "unused") }
 }
 
 /// Minimal raw-socket TCP client for tests that need bytes on the wire

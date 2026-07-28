@@ -50,6 +50,18 @@ final class FakeFacade: AppFacade {
     func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
         .failure(.init(code: .notFound, message: "no mux"))
     }
+    func paletteEntries() -> PalettePayload {
+        PalettePayload(commands: [], savedTabs: [], actions: [])
+    }
+    func runPaletteCommand(id: String, pane: String?) -> ControlFailure? { failEverythingWith }
+    func openSavedTab(id: String) -> ControlFailure? { failEverythingWith }
+    func saveCurrentTab(name: String) -> ControlFailure? { failEverythingWith }
+    func runPaletteAction(id: String) -> ControlFailure? { failEverythingWith }
+    func listDirectory(path: String?) -> Result<FsListing, ControlFailure> {
+        .failure(.init(code: .notFound, message: "no fs"))
+    }
+    func changeDirectory(pane: String?, path: String) -> ControlFailure? { failEverythingWith }
+    func openPath(_ path: String) -> ControlFailure? { failEverythingWith }
 }
 
 /// Test scheduler: work runs only when the test calls advance().

@@ -27,13 +27,39 @@ final class AppControlFacade: AppFacade {
     private let paneIDs = ControlIDRegistry<NSView>(prefix: "%")
     private let tabIDs = ControlIDRegistry<Tab>(prefix: "@")
 
+    /// Palette storage and the app operations palette entries trigger.
+    /// These are the *same* instances/methods `AppDelegate` uses for the
+    /// desktop palette — threaded in rather than duplicated, so a saved
+    /// command edited locally is immediately visible to a remote client
+    /// and vice versa (both read the store fresh on every request).
+    private let commandStore: CommandStore
+    private let savedTabStore: SavedTabStore
+    private let openSavedTabAction: (SavedTab) -> Void
+    private let saveActiveTabAction: (String) -> Void
+    private let reloadConfigAction: () -> Void
+    /// The desktop's file/URL opener (`AppDelegate.openExternally`),
+    /// honouring `[open_with]`. Threaded in rather than duplicated.
+    private let openExternallyAction: (URL) -> Void
+
     init(tabManager: TabManager, appVersion: String,
          focusPane: @escaping (NSView) -> Void,
-         persist: @escaping () -> Void) {
+         persist: @escaping () -> Void,
+         commandStore: CommandStore,
+         savedTabStore: SavedTabStore,
+         openSavedTab: @escaping (SavedTab) -> Void,
+         saveActiveTab: @escaping (String) -> Void,
+         reloadConfig: @escaping () -> Void,
+         openExternally: @escaping (URL) -> Void) {
         self.tabManager = tabManager
         self.version = appVersion
         self.focusPane = focusPane
         self.persist = persist
+        self.commandStore = commandStore
+        self.savedTabStore = savedTabStore
+        self.openSavedTabAction = openSavedTab
+        self.saveActiveTabAction = saveActiveTab
+        self.reloadConfigAction = reloadConfig
+        self.openExternallyAction = openExternally
     }
 
     func appVersion() -> String { version }
@@ -186,6 +212,135 @@ final class AppControlFacade: AppFacade {
             }
             return .success(session)
         }
+    }
+
+    // MARK: - Palette
+
+    /// The single non-destructive app action exposed in v1. The id space
+    /// is open (per the design) so more can be added later without a
+    /// protocol change, but only this one ships today.
+    private static let reloadConfigActionID = "reload-config"
+
+    func paletteEntries() -> PalettePayload {
+        let commands = commandStore.load().map { command in
+            PaletteEntryInfo(id: command.id.uuidString, name: command.name,
+                             detail: command.command, color: nil)
+        }
+        let savedTabs = savedTabStore.load().map { tab in
+            PaletteEntryInfo(id: tab.id.uuidString, name: tab.name,
+                             detail: Self.savedTabDetail(tab), color: tab.color)
+        }
+        let actions = [PaletteEntryInfo(
+            id: Self.reloadConfigActionID, name: "Reload Config",
+            detail: "re-read config.toml and apply it", color: nil)]
+        return PalettePayload(commands: commands, savedTabs: savedTabs, actions: actions)
+    }
+
+    /// Matches the desktop palette's own "open saved tab — dir1 · dir2"
+    /// summary (`PaletteEntry.detail` in `CommandPaletteView.swift`).
+    private static func savedTabDetail(_ tab: SavedTab) -> String {
+        let dirs = tab.layout.leafCwds
+            .map { ($0 as NSString).lastPathComponent }
+            .joined(separator: " · ")
+        return "open saved tab — \(dirs)"
+    }
+
+    func runPaletteCommand(id: String, pane: String?) -> ControlFailure? {
+        guard let command = commandStore.load().first(where: { $0.id.uuidString == id }) else {
+            return ControlFailure(code: .notFound, message: "no command \(id)")
+        }
+        return run(pane: pane, command: command.command)
+    }
+
+    func openSavedTab(id: String) -> ControlFailure? {
+        guard let tab = savedTabStore.load().first(where: { $0.id.uuidString == id }) else {
+            return ControlFailure(code: .notFound, message: "no saved tab \(id)")
+        }
+        openSavedTabAction(tab)
+        return nil
+    }
+
+    func saveCurrentTab(name: String) -> ControlFailure? {
+        guard tabManager.activeTab != nil else {
+            return ControlFailure(code: .notFound, message: "no active tab")
+        }
+        saveActiveTabAction(name)
+        return nil
+    }
+
+    func runPaletteAction(id: String) -> ControlFailure? {
+        guard id == Self.reloadConfigActionID else {
+            return ControlFailure(code: .notFound, message: "no action \(id)")
+        }
+        reloadConfigAction()
+        return nil
+    }
+
+    // MARK: - Filesystem
+
+    /// `path` canonicalised (symlinks resolved) and confirmed to exist as
+    /// a directory/file. There is deliberately no allow-list: a client
+    /// that can attach to a pane already has a shell, so this guard is
+    /// only here for a predictable error, not a security boundary.
+    private func canonicalize(_ path: String) -> URL {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardized
+    }
+
+    func listDirectory(path: String?) -> Result<FsListing, ControlFailure> {
+        let requested = path
+            ?? tabManager.activeTab?.activePane?.paneSurface?.currentPwd
+            ?? NSHomeDirectory()
+        let resolved = canonicalize(requested)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            return .failure(.init(code: .notFound, message: "no such directory \(resolved.path)"))
+        }
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: resolved, includingPropertiesForKeys: [.isDirectoryKey], options: [])
+        else {
+            return .failure(.init(code: .notFound, message: "cannot read \(resolved.path)"))
+        }
+        // Directories first, then case-insensitive name order — matches
+        // the desktop file tree. Hidden files are included: no
+        // `.skipsHiddenFiles`, since the desktop tree shows them too.
+        let entries = contents.map { url -> FsEntry in
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            return FsEntry(name: url.lastPathComponent, dir: isDir)
+        }.sorted { lhs, rhs in
+            if lhs.dir != rhs.dir { return lhs.dir }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        let parentPath = resolved.deletingLastPathComponent().path
+        let parent = parentPath == resolved.path ? nil : parentPath
+        return .success(FsListing(path: resolved.path, parent: parent, entries: entries))
+    }
+
+    func changeDirectory(pane: String?, path: String) -> ControlFailure? {
+        let resolved = canonicalize(path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            return ControlFailure(code: .notFound, message: "no such directory \(resolved.path)")
+        }
+        return run(pane: pane, command: Self.cdCommand(forPath: resolved.path))
+    }
+
+    /// The exact `cd` command line `changeDirectory` types into a pane.
+    /// Split out (rather than inlined into `changeDirectory`) so the
+    /// quoting itself is directly testable — exercising the typed command
+    /// end-to-end needs a live ghostty surface, which no unit test builds.
+    static func cdCommand(forPath path: String) -> String {
+        "cd \(ForegroundCommand.quoted(path))"
+    }
+
+    func openPath(_ path: String) -> ControlFailure? {
+        let resolved = canonicalize(path)
+        guard FileManager.default.fileExists(atPath: resolved.path) else {
+            return ControlFailure(code: .notFound, message: "no such file \(resolved.path)")
+        }
+        openExternallyAction(resolved)
+        return nil
     }
 
     // MARK: - Helpers

@@ -24,6 +24,32 @@ protocol AppFacade: AnyObject {
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure>
     /// The app-owned pty behind a pane target (nil = focused pane).
     func muxSession(target: String?) -> Result<PtySession, ControlFailure>
+
+    // MARK: - Palette
+
+    /// Everything the remote command palette can show: the user's saved
+    /// commands, their saved tabs, and the (deliberately short) list of
+    /// non-destructive app actions. Quit, Hide Panel, and Edit Config are
+    /// desktop-only — a browser client should never be able to reach for
+    /// them.
+    func paletteEntries() -> PalettePayload
+    /// Runs a `PaletteCommand` by id in `pane` (nil = focused pane).
+    func runPaletteCommand(id: String, pane: String?) -> ControlFailure?
+    /// Reopens a `SavedTab` by id (or focuses it if already open).
+    func openSavedTab(id: String) -> ControlFailure?
+    /// Snapshots the active tab under `name`.
+    func saveCurrentTab(name: String) -> ControlFailure?
+    /// Runs a built-in app action by id. v1: "reload-config" only.
+    func runPaletteAction(id: String) -> ControlFailure?
+
+    // MARK: - Filesystem
+
+    /// Lists `path` (nil = the focused pane's cwd, else `NSHomeDirectory()`).
+    func listDirectory(path: String?) -> Result<FsListing, ControlFailure>
+    /// Types `cd <quoted path>` + Return into `pane` (nil = focused pane).
+    func changeDirectory(pane: String?, path: String) -> ControlFailure?
+    /// Opens `path` with the desktop's own opener (`[open_with]` honoured).
+    func openPath(_ path: String) -> ControlFailure?
 }
 
 /// Seam for time so wait-loops test with a manual clock.

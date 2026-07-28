@@ -366,7 +366,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             tabManager: tabManager,
             appVersion: version,
             focusPane: { [weak self] pane in self?.focusPane(pane) },
-            persist: { [weak self] in self?.persistSession() })
+            persist: { [weak self] in self?.persistSession() },
+            commandStore: commandStore,
+            savedTabStore: savedTabStore,
+            openSavedTab: { [weak self] tab in self?.openSavedTab(tab) },
+            saveActiveTab: { [weak self] name in self?.saveActiveTab(named: name) },
+            reloadConfig: { [weak self] in self?.reloadConfig() },
+            openExternally: { [weak self] url in self?.openExternally(url) })
         controlFacade = facade
         let router = ControlRouter(facade: facade, scheduler: MainQueueScheduler())
         controlRouter = router
