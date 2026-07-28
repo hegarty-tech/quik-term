@@ -70,6 +70,15 @@ from pathlib import Path
 
 DEFAULT_PORT = 47677
 
+# Pinned into the temp config so the wire assertions have something
+# deterministic to check against. Both are deliberately NON-DEFAULT
+# (`ctrl+b` and `top` are the defaults): a test that asserts the default
+# value passes just as well against a server that dropped the config on
+# the floor and hard-coded it.
+E2E_LEADER_KEY = "ctrl+a"
+E2E_EDGE = "left"
+E2E_RESIZE_POLICY = "hidden_only"
+
 
 def passwd_home() -> Path:
     """The real home from the directory service, ignoring `$HOME`.
@@ -672,6 +681,35 @@ def control_cli(app_binary: Path, *args: str) -> "tuple[int, str]":
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def pty_grid(app_binary: Path, pane: str) -> "tuple[int, int] | None":
+    """The pane's REAL pty winsize, as `(rows, cols)`, or None.
+
+    Read by running `stty size` in the pane rather than by trusting any
+    number the app reports about itself: `resize_policy` exists to control
+    what is programmed into the kernel with TIOCSWINSZ, and `stty` is the
+    only observer that reads it back from there. `PaneInfo.width/height`
+    would not do — those are the AppKit view's frame in points, which is an
+    *input* to the local grid, not the grid the shell sees.
+    """
+    rc, out = control_cli(app_binary, "run", pane, "stty size", "--wait")
+    if rc != 0:
+        return None
+    # `run --wait` returns the whole rendered screen; the size is the line
+    # after the echoed command. Scanning from the end picks up this run's
+    # output rather than an earlier one still on screen.
+    for line in reversed(out.splitlines()):
+        parts = line.split()
+        if len(parts) == 2 and all(p.isdigit() for p in parts):
+            return int(parts[0]), int(parts[1])
+    return None
+
+
+def panel(app_binary: Path, action: str) -> "str | None":
+    """Drives the desktop panel; returns "shown"/"hidden", or None on error."""
+    rc, out = control_cli(app_binary, "panel", action)
+    return out.strip() if rc == 0 else None
+
+
 def read_both_panes_settled(app_binary: Path, pane_a: str, marker_a: str,
                             pane_b: str, marker_b: str,
                             timeout: float = 20.0, settle: float = 1.0
@@ -1031,6 +1069,68 @@ def run_protocol_checks(host: str, port: int, app_binary: Path) -> None:
     check("5. create-tab -> sessions frame with one more tab",
           new_tab_count == before_count + 1, f"before={before_count} after={new_tab_count}")
 
+    # --- Step 7: hello carries the configured leader key --------------------
+    # The client picks its prefix key out of `hello`; without this the
+    # browser would keep using its compiled-in default and `leader_key`
+    # would be a config option that does nothing.
+    check("7. hello frame carries a leaderKey",
+          isinstance(ws.hello, dict) and "leaderKey" in ws.hello, f"hello={ws.hello}")
+    check(f"7. hello.leaderKey is the CONFIGURED {E2E_LEADER_KEY!r}, not the default",
+          (ws.hello or {}).get("leaderKey") == E2E_LEADER_KEY, f"hello={ws.hello}")
+
+    # --- Step 7b: sessions carries the window edge --------------------------
+    # The strip is drawn on the side opposite the edge, so this one field
+    # is the difference between the browser matching the desktop's vertical
+    # tab bar and rendering a horizontal one that matches nothing.
+    ws.send_text({"type": "list"})
+    edge_msg = ws.recv_message("sessions", timeout=10)
+    check("7b. sessions frame carries a top-level edge",
+          isinstance(edge_msg, dict) and "edge" in edge_msg,
+          f"keys={sorted((edge_msg or {}).keys())}")
+    check(f"7b. sessions.edge is the CONFIGURED {E2E_EDGE!r}, not the default",
+          (edge_msg or {}).get("edge") == E2E_EDGE, f"edge={(edge_msg or {}).get('edge')!r}")
+
+    # --- Step 8: resize_policy = hidden_only is honoured ---------------------
+    # The bug this exists for: leaving a tablet attached made it dictate the
+    # width of the terminal being read at the desk, reflowing it on connect.
+    # Asserted against the real pty (see pty_grid) across a real panel
+    # movement, because the whole chain — PanelController.onVisibilityChanged
+    # -> applyRemoteResizePolicy -> RemoteServer -> RemoteBroker fan-out ->
+    # PtySession.applyEffectiveGrid — has no unit-test coverage end to end;
+    # each link is tested, the wiring between them is not.
+    check("8. panel starts hidden", panel(app_binary, "status") == "hidden")
+
+    local_grid = pty_grid(app_binary, pane_a)
+    check("8. read the pane's pty grid while nothing remote is attached",
+          local_grid is not None, f"got {local_grid}")
+
+    # A grid nothing else would land on by chance, so "the remote won" can't
+    # be confused with "the desktop happened to be this size".
+    remote_rows, remote_cols = 43, 57
+    ws.send_text({"type": "resize", "streamId": 0, "cols": remote_cols, "rows": remote_rows})
+    time.sleep(1.5)
+    hidden_grid = pty_grid(app_binary, pane_a)
+    check("8. panel HIDDEN: the pty takes the remote client's grid",
+          hidden_grid == (remote_rows, remote_cols),
+          f"wanted {(remote_rows, remote_cols)}, got {hidden_grid} (local was {local_grid})")
+
+    check("8. panel show", panel(app_binary, "show") == "shown")
+    time.sleep(1.5)
+    shown_grid = pty_grid(app_binary, pane_a)
+    check("8. panel SHOWN: the pty leaves the remote grid for a local one",
+          shown_grid is not None and shown_grid != (remote_rows, remote_cols),
+          f"still {shown_grid}")
+
+    # The remote grid must be REMEMBERED, not dropped: hiding the panel
+    # hands it straight back with no reconnect and no fresh `resize`.
+    check("8. panel hide", panel(app_binary, "hide") == "hidden")
+    time.sleep(1.5)
+    rehidden_grid = pty_grid(app_binary, pane_a)
+    check("8. panel HIDDEN again: the remembered remote grid is re-applied "
+          "without the client re-sending it",
+          rehidden_grid == (remote_rows, remote_cols),
+          f"wanted {(remote_rows, remote_cols)}, got {rehidden_grid}")
+
     # --- Step 6b: independent fresh-connection wrong-token rejection ---
     ws2 = WS(host, port)
     ws2.send_text({"type": "auth", "token": "still-garbage-" + token[:8]})
@@ -1089,15 +1189,19 @@ def write_temp_config(port: int, existed_before: bool, original_text: str) -> No
                 in_remote = False
             if in_remote:
                 continue
+            # `edge` is asserted on the wire below, so this file must be the
+            # only thing that decides it. Left in place, the user's own
+            # top-level `edge` would silently win and the assertion would be
+            # testing their config rather than ours.
+            if not in_remote and line.split("=")[0].strip() == "edge":
+                continue
             out_lines.append(line)
         base = "\n".join(out_lines).rstrip()
     else:
-        base = (
-            'edge = "top"\n'
-            'hotkey = "ctrl+`"\n'
-            'screen = "main"'
-        )
-    text = base + f"\n\n[remote]\nenabled = true\nbind = \"127.0.0.1\"\nport = {port}\n"
+        base = 'hotkey = "ctrl+`"\nscreen = "main"'
+    text = (base + f'\n\nedge = "{E2E_EDGE}"\n'
+            f'\n[remote]\nenabled = true\nbind = "127.0.0.1"\nport = {port}\n'
+            f'resize_policy = "{E2E_RESIZE_POLICY}"\nleader_key = "{E2E_LEADER_KEY}"\n')
     CONFIG_PATH.write_text(text)
 
 

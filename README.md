@@ -53,6 +53,26 @@ window size attaches to a pane:
 - `local_wins` — the desktop always sets the size; the remote client
   letterboxes itself.
 - `remote_wins` — the most recent remote client always sets the size.
+  This is what QuikTerm used to do unconditionally.
+
+**Why `hidden_only` is the default.** A pty has exactly one size, so any
+two clients of different shapes must argue about it, and the loser's
+output is reflowed — full-screen programs (vim, tmux, a pager, anything
+drawing a box) repaint at the new width and lose their layout. The
+question is only *whose* view gets sacrificed, and the answer follows
+from who is looking: leaving an iPad attached on the desk is normal, so
+`remote_wins` meant a tablet sitting on the far side of the desk
+permanently dictated the width of the terminal being read on the Mac,
+reflowing it the moment it connected. `hidden_only` gives the size to
+whoever is actually watching — the desktop while its panel is up, the
+browser while it is not. The remote's requested size is *remembered*
+rather than discarded, so hiding the panel hands the grid straight back
+with no reconnect. The switch happens at the start of the slide-in and at
+the end of the slide-out, so the desk terminal is already correct before
+the panel finishes appearing.
+
+`leader_key` is the browser client's prefix key — see
+[Keyboard shortcuts](#keyboard-shortcuts-browser).
 
 **Transport security is your responsibility, not this server's** — it
 speaks plain HTTP/WS with a bearer token, no TLS of its own.
@@ -140,27 +160,52 @@ desktop app. An on-screen accessory row on iOS supplies Esc/Ctrl/arrow
 keys a software keyboard lacks, plus buttons for the palette, files and
 help — those chords can't be typed on a phone.
 
-Resize is tmux-style "remote wins": the pane's real grid follows whichever
-attached client (desktop panel or a browser tab) last reported its size,
-and the others reflow to match while attached, recovering their own size
-once nothing remote is looking at that pane.
+Who owns a pane's real grid is set by `resize_policy` (above); the default
+gives it to the desktop while the panel is up and to the browser while it
+is hidden.
+
+The tab strip follows the panel's `edge`, so the browser reads like the
+desktop rather than like a different app: it sits on the side **opposite**
+the edge the panel slides from. `edge = "left"` or `"right"` gives a
+*vertical* strip (on the right and left respectively) with rotated labels,
+matching the desktop's vertical tab bar; `edge = "top"` or `"bottom"`
+keeps a horizontal one. Below ~700px a vertical strip falls back to
+horizontal-on-top, where there is no width to spare. A tab with more than
+one pane also draws a per-pane header — a colour dot and the pane's title
+(its name, else the cwd's basename) — with the focused pane tinted
+differently, again mirroring the desktop.
 
 ### Keyboard shortcuts (browser)
 
-The desktop's `cmd+…` chords are taken by the browser itself, so the web
-client uses `ctrl+shift+…` instead. Anything not listed falls through to
-the terminal.
+The desktop's `cmd+…` chords belong to the browser, so the web client uses
+a **tmux-style leader key**: press the leader, then one more key. The
+leader is `leader_key` in `[remote]`, default `ctrl+b`.
+
+This replaced a table of `ctrl+shift+…` chords, which turned out to be a
+bad neighbour: `ctrl+shift+…` combinations are real terminal input, so
+the client was stealing keystrokes from the very shell it was meant to be
+forwarding to. A leader is a single key to give up instead of eight, and
+you get that one back by pressing it twice.
 
 | Action | Web | Desktop equivalent |
 |---|---|---|
-| New tab | `ctrl+shift+T` | `cmd+t` |
-| Close pane/tab | `ctrl+shift+W` | `cmd+w` |
-| Select tab 1..9 | `ctrl+shift+1..9` | `cmd+1..9` |
-| Cycle tab | `ctrl+shift+Tab` | `ctrl+tab` |
-| Next pane | `ctrl+shift+]` | — |
-| Command palette | `ctrl+shift+P` | `cmd+shift+p` |
-| File browser | `ctrl+shift+F` | `cmd+shift+f` |
-| Help overlay | `ctrl+shift+H` | `cmd+h` |
+| New tab | leader then `c` | `cmd+t` |
+| Close pane/tab | leader then `x` | `cmd+w` |
+| Select tab 1..9 | leader then `1`..`9` | `cmd+1..9` |
+| Next tab | leader then `n` | `ctrl+tab` |
+| Previous tab | leader then `p` | `ctrl+shift+tab` |
+| Next pane | leader then `o` | — |
+| Command palette | leader then `,` | `cmd+shift+p` |
+| File browser | leader then `f` | `cmd+shift+f` |
+| Help overlay | leader then `?` | `cmd+h` |
+
+The leader is the only keystroke the client ever intercepts on its own.
+With nothing pending, **every** key — including `ctrl+shift+…` — goes
+straight to the terminal. After the leader, an unbound key is passed
+through untouched and cancels the leader, so a mistyped chord costs
+nothing. Pressing the leader **twice** sends one literal leader byte to
+the shell, which is how you drive a tmux running inside a pane. A pending
+leader expires after two seconds.
 
 `Esc` closes whichever overlay is open and returns focus to the pane you
 were typing in.
@@ -276,6 +321,12 @@ updates — no reinstall needed.
     quikterm run logs "make test" --wait # type a command, wait, get the screen
     quikterm read build/logs --history 200 # dump a pane's screen (+ scrollback)
     quikterm name %2 "api server"       # rename a pane
+    quikterm panel show                 # show/hide/toggle/status the panel
+
+`panel` prints the resulting state (`shown` / `hidden`); `panel status`
+reports it without moving anything. It is the same code path as the
+hotkey, so it drives `resize_policy` too — which is how the remote resize
+behaviour is tested end to end.
 
 Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't
@@ -372,7 +423,8 @@ MIT-licensed [toml++](https://github.com/marzer/tomlplusplus)); see
 - Session state: `~/Library/Application Support/QuikTerm/session.json`.
 - The browser cannot *create* or *close* splits, reorder tabs, edit tab
   colours, edit commands/saved tabs, or transfer files. Existing splits
-  render and `ctrl+shift+W` closes a pane; everything else is read-and-run.
+  render and the leader's `x` closes a pane; everything else is
+  read-and-run.
 - Every path QuikTerm owns is rooted at `$QUIKTERM_HOME` when that is set
   (config, session store, remote token, control socket, ssh support dir).
   It exists so a test or verification instance can run beside your real one
