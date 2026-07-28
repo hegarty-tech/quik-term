@@ -158,4 +158,63 @@ final class QuikConfigTests: XCTestCase {
         let reparsed = try QuikConfig.parse(toml: modified.tomlString())
         XCTAssertEqual(reparsed.remote, modified.remote)
     }
+
+    // MARK: - resize_policy / leader_key
+
+    func testResizePolicyAndLeaderKeyDefaults() throws {
+        let c = try QuikConfig.parse(toml: "")
+        XCTAssertEqual(c.remote.resizePolicy, .hiddenOnly)
+        XCTAssertEqual(c.remote.leaderKey, "ctrl+b")
+    }
+
+    func testEveryResizePolicyValueParses() throws {
+        let cases: [(String, RemoteConfig.ResizePolicy)] = [
+            ("hidden_only", .hiddenOnly),
+            ("local_wins", .localWins),
+            ("remote_wins", .remoteWins),
+        ]
+        for (raw, expected) in cases {
+            let c = try QuikConfig.parse(toml: "[remote]\nresize_policy = \"\(raw)\"")
+            XCTAssertEqual(c.remote.resizePolicy, expected, "for \(raw)")
+        }
+    }
+
+    func testUnknownResizePolicyThrows() {
+        XCTAssertThrowsError(
+            try QuikConfig.parse(toml: "[remote]\nresize_policy = \"sometimes\"")
+        ) { error in
+            guard case ConfigError.invalidValue(let key, let value)? = error as? ConfigError else {
+                return XCTFail("expected invalidValue, got \(error)")
+            }
+            XCTAssertEqual(key, "remote.resize_policy")
+            XCTAssertEqual(value, "sometimes")
+        }
+    }
+
+    func testLeaderKeyParses() throws {
+        let c = try QuikConfig.parse(toml: "[remote]\nleader_key = \"ctrl+a\"")
+        XCTAssertEqual(c.remote.leaderKey, "ctrl+a")
+    }
+
+    /// The menu's config rewrite must not freeze today's defaults into a
+    /// user's file: an otherwise-non-default `[remote]` table still omits
+    /// the two keys the user never set.
+    func testDefaultResizePolicyAndLeaderKeyAbsentFromTomlString() {
+        var c = QuikConfig.default
+        c.remote.enabled = true
+        let toml = c.tomlString()
+        XCTAssertTrue(toml.contains("[remote]"))
+        XCTAssertFalse(toml.contains("resize_policy"))
+        XCTAssertFalse(toml.contains("leader_key"))
+    }
+
+    func testNonDefaultResizePolicyAndLeaderKeyRoundTrip() throws {
+        var modified = QuikConfig.default
+        modified.remote.resizePolicy = .remoteWins
+        modified.remote.leaderKey = "ctrl+space"
+        let toml = modified.tomlString()
+        XCTAssertTrue(toml.contains(#"resize_policy = "remote_wins""#))
+        XCTAssertTrue(toml.contains(#"leader_key = "ctrl+space""#))
+        XCTAssertEqual(try QuikConfig.parse(toml: toml).remote, modified.remote)
+    }
 }

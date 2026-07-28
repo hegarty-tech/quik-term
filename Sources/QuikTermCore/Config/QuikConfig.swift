@@ -22,9 +22,29 @@ public enum ConfigError: Error, CustomStringConvertible {
 }
 
 public struct RemoteConfig: Equatable {
+    /// Who owns the pty's grid while a remote client is attached.
+    ///
+    /// QuikTerm is a quake-style panel that spends most of its life hidden,
+    /// so the default lets the remote reflow the terminals only while the
+    /// user cannot see them: attaching from an iPad must not reflow the
+    /// panes on the desk.
+    public enum ResizePolicy: String, Equatable {
+        /// Remote owns the grid while the panel is hidden; the local grid is
+        /// restored the instant the panel appears.
+        case hiddenOnly = "hidden_only"
+        /// The local grid always wins; a remote client letterboxes itself.
+        case localWins = "local_wins"
+        /// The remote grid always wins while attached (pre-policy behaviour).
+        case remoteWins = "remote_wins"
+    }
+
     public var enabled: Bool = false
     public var bind: String = "127.0.0.1"
     public var port: UInt16 = 7677
+    public var resizePolicy: ResizePolicy = .hiddenOnly
+    /// Prefix key the browser client uses for its own chords, so it never
+    /// has to swallow a keystroke the shell wants.
+    public var leaderKey: String = "ctrl+b"
 }
 
 public struct QuikConfig: Equatable {
@@ -129,6 +149,13 @@ public struct QuikConfig: Equatable {
                 }
                 c.remote.port = p
             }
+            if let s = remote["resize_policy"]?.string {
+                guard let policy = RemoteConfig.ResizePolicy(rawValue: s) else {
+                    throw ConfigError.invalidValue(key: "remote.resize_policy", value: s)
+                }
+                c.remote.resizePolicy = policy
+            }
+            if let s = remote["leader_key"]?.string { c.remote.leaderKey = s }
         }
         return c
     }
@@ -170,6 +197,16 @@ public struct QuikConfig: Equatable {
             out += "\nenabled = \(remote.enabled)"
             out += "\nbind = \"\(remote.bind)\""
             out += "\nport = \(remote.port)"
+            // Only when non-default: the menu's config rewrite goes through
+            // here, and freezing today's defaults into the user's file would
+            // pin them across an upgrade that changes them.
+            let defaults = RemoteConfig()
+            if remote.resizePolicy != defaults.resizePolicy {
+                out += "\nresize_policy = \"\(remote.resizePolicy.rawValue)\""
+            }
+            if remote.leaderKey != defaults.leaderKey {
+                out += "\nleader_key = \"\(remote.leaderKey)\""
+            }
         }
         return out
     }
