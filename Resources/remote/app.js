@@ -1,42 +1,44 @@
-// QuikTerm remote client: DOM wiring only. Socket lifecycle, auth,
-// reconnect and framing live in protocol.js; the `sessions` model lives in
-// state.js. See RemoteMessages.swift for the wire protocol.
+// QuikTerm remote client: DOM wiring only.
+//
+//   protocol.js  socket lifecycle, auth, framing, reconnect
+//   state.js     the `sessions` model
+//   tabstrip.js  one button per tab, with colour and pane count
+//   layout.js    a tab's split tree as nested flexboxes
+//   panes.js     one terminal per visible leaf, each on its own stream
+//
+// See RemoteMessages.swift for the wire protocol.
 "use strict";
 
 import { connect, readToken } from "./protocol.js";
 import { parseSessions } from "./state.js";
 import { buildTabModel, renderTabStrip } from "./tabstrip.js";
-
-// The strip now shows one button per tab (see tabstrip.js), but the
-// terminal area is still a single attached pane: picking a tab attaches
-// that tab's focused pane. Protocol v2 multiplexes several streams per
-// connection; this client still uses one, fixed at id 0. Rendering a tab's
-// splits as side-by-side terminals is the next task.
-const STREAM_ID = 0;
+import { renderLayout, layoutToBoxes, COLLAPSE_BELOW_PX } from "./layout.js";
+import { createPaneManager } from "./panes.js";
 
 const token = readToken();
 
-const term = new Terminal({
-  fontFamily: "Menlo, monospace", fontSize: 13,
-  scrollback: 5000, allowProposedApi: true,
-});
-const fit = new FitAddon.FitAddon();
-term.loadAddon(fit);
-term.open(document.getElementById("term"));
-term.attachCustomKeyEventHandler(() => true);
-
-let currentTarget = null;   // pane id we are attached to
-let desiredTarget = null;   // survives reconnects
-let tabs = [];
-// Set by attach(), cleared on the "attached" reply. Binary frames that
-// arrive in between belong to the PREVIOUS session — they were already in
-// flight when we asked to switch — and writing them into the terminal we
-// just reset() leaves garbage on top of the new pane's prompt. The server
-// deliberately sends "attached" before replaying scrollback, so this gate
-// opens in time to render the replay.
-let awaitingAttach = false;
-
+const tabsEl = document.getElementById("tabs");
+const switcherEl = document.getElementById("paneSwitcher");
+const layoutEl = document.getElementById("layout");
 const statusEl = document.getElementById("status");
+
+let client = null;
+let tabs = [];              // the parsed `sessions` model
+let activeTabId = null;     // the tab this browser is showing
+let paneElements = new Map();
+// Set when the user picks a pane themselves, so a `sessions` push carrying
+// the desktop's focus doesn't yank the collapsed view back.
+let focusOverride = null;
+// Identifies the currently mounted DOM: tab, split tree, and (when
+// collapsed) which leaf survives. Re-rendering only when this changes is
+// what keeps a routine `sessions` push — a title or busy flag ticking over —
+// from tearing down every terminal and losing its scrollback.
+let mountedSignature = null;
+
+// Rough cell size, used only to guess a pane's cols/rows before its
+// terminal exists. The terminal fits itself on open and its real size wins.
+const CELL_W = 9;
+const CELL_H = 18;
 
 function showStatus(text) {
   statusEl.textContent = text;
@@ -46,72 +48,220 @@ function hideStatus() {
   statusEl.style.display = "none";
 }
 
-function attach(target) {
-  desiredTarget = target;
-  awaitingAttach = true;
-  fit.fit();
-  term.reset();
-  client.send({ type: "attach", target, streamId: STREAM_ID, cols: term.cols, rows: term.rows });
+// --- terminals -----------------------------------------------------------
+
+/** Builds one xterm bound to a leaf's element, sized to that leaf's box. */
+function createTerminal({ element, cols, rows }) {
+  const term = new Terminal({
+    fontFamily: "Menlo, monospace", fontSize: 13,
+    scrollback: 5000, allowProposedApi: true,
+    cols: Math.max(2, cols), rows: Math.max(2, rows),
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(element);
+  term.attachCustomKeyEventHandler(() => true);
+  try {
+    fit.fit();
+  } catch {
+    // The element may not be laid out yet; the resize pass fits it later.
+  }
+  // Copy-on-select, matching QuikTerm (needs HTTPS or localhost).
+  term.onSelectionChange(() => {
+    const selection = term.getSelection();
+    if (selection && navigator.clipboard) {
+      navigator.clipboard.writeText(selection).catch(() => {});
+    }
+  });
+  return {
+    get cols() { return term.cols; },
+    get rows() { return term.rows; },
+    write: (bytes) => term.write(bytes),
+    reset: () => term.reset(),
+    focus: () => term.focus(),
+    dispose: () => term.dispose(),
+    // The ctrl latch is applied here, on the way out of the terminal, so
+    // panes.js stays purely about streams.
+    onData: (cb) => term.onData((data) => cb(applyLatchedCtrl(data))),
+    onResize: (cb) => term.onResize(cb),
+    fit: () => { try { fit.fit(); } catch { /* detached */ } },
+  };
 }
 
-/** The tab that owns the pane we are attached to, or null. */
-function currentTabId() {
-  const tab = tabs.find((t) => t.panes.some((p) => p.id === currentTarget));
-  return tab ? tab.id : null;
+// iOS accessory row: ctrl latches for exactly one following keystroke.
+let ctrlLatched = false;
+
+function setCtrlLatch(on) {
+  ctrlLatched = on;
+  document.getElementById("ctrlKey").classList.toggle("latched", on);
 }
 
-/** The pane to attach when a tab is picked: its focused one, else its first. */
-function entryPane(tab) {
-  const focused = tab.panes.find((p) => p.focused);
-  return (focused || tab.panes[0] || {}).id ?? null;
+function applyLatchedCtrl(data) {
+  if (!ctrlLatched || data.length !== 1) return data;
+  setCtrlLatch(false);
+  const code = data.toUpperCase().charCodeAt(0);
+  return code >= 64 && code <= 95 ? String.fromCharCode(code & 31) : data;
 }
 
-function renderTabs() {
-  const model = buildTabModel(tabs, currentTabId());
-  renderTabStrip(document.getElementById("tabs"), model, {
+const manager = createPaneManager({
+  // The socket is created below; forwarding keeps the manager independent
+  // of when that happens and of reconnects swapping the underlying socket.
+  client: {
+    send: (msg) => client && client.send(msg),
+    sendBinary: (streamId, data) => client && client.sendBinary(streamId, data),
+  },
+  createTerminal,
+});
+
+// --- rendering -----------------------------------------------------------
+
+function activeTab() {
+  return tabs.find((t) => t.id === activeTabId) || tabs[0] || null;
+}
+
+/** An unsplit tab may carry no tree; synthesize one from its single pane. */
+function layoutNodeFor(tab) {
+  if (tab.layout) return tab.layout;
+  const pane = tab.panes.find((p) => p.focused) || tab.panes[0];
+  return pane ? { leaf: { pane: pane.id } } : null;
+}
+
+/** Our focus if it's still in this tab, else the desktop's, else the first. */
+function focusedPaneFor(tab) {
+  const ours = manager.focusedPaneId();
+  if (ours && tab.panes.some((p) => p.id === ours)) return ours;
+  const pane = tab.panes.find((p) => p.focused) || tab.panes[0];
+  return pane ? pane.id : null;
+}
+
+function markFocus(paneId) {
+  for (const [id, el] of paneElements) el.classList.toggle("focused", id === paneId);
+  for (const button of switcherEl.children) {
+    button.classList.toggle("active", button.dataset.paneId === paneId);
+  }
+}
+
+/** Pane ids are internal; never label a control with one. */
+function paneLabel(tab, paneId, index) {
+  const pane = tab.panes.find((p) => p.id === paneId);
+  const title = pane && typeof pane.title === "string" ? pane.title.trim() : "";
+  return !title || /^%\d+$/.test(title) ? `Pane ${index + 1}` : title;
+}
+
+/**
+ * The collapsed layout shows one leaf, so the tab's other panes need a way
+ * back; picking one re-renders (the choice is part of the signature).
+ */
+function renderPaneSwitcher(tab, boxes, focusedPane, narrow) {
+  if (!narrow || boxes.length < 2) {
+    switcherEl.replaceChildren();
+    switcherEl.style.display = "none";
+    return;
+  }
+  switcherEl.style.display = "flex";
+  switcherEl.replaceChildren(...boxes.map((box, index) => {
+    const button = document.createElement("button");
+    button.className = box.paneId === focusedPane ? "pane-tab active" : "pane-tab";
+    button.dataset.paneId = box.paneId;
+    button.textContent = paneLabel(tab, box.paneId, index);
+    button.onclick = () => {
+      manager.focus(box.paneId);
+      focusOverride = box.paneId;
+      render();
+    };
+    return button;
+  }));
+}
+
+function render() {
+  const model = buildTabModel(tabs, activeTab() ? activeTab().id : null);
+  renderTabStrip(tabsEl, model, {
     onSelect: (tabId) => {
-      const tab = tabs.find((t) => t.id === tabId);
-      if (tab) attach(entryPane(tab));
+      if (tabId === activeTabId) return;
+      activeTabId = tabId;
+      focusOverride = null;
+      render();
     },
     onClose: (tabId, label) => {
       if (confirm(`Close tab "${label}"?`)) client.send({ type: "close-tab", target: tabId });
     },
     onNew: () => client.send({ type: "create-tab" }),
   });
+
+  const tab = activeTab();
+  if (!tab) {
+    activeTabId = null;
+    mountedSignature = null;
+    paneElements = new Map();
+    layoutEl.replaceChildren();
+    switcherEl.replaceChildren();
+    manager.show([]);
+    return;
+  }
+  activeTabId = tab.id;
+
+  const node = layoutNodeFor(tab);
+  const width = layoutEl.clientWidth || window.innerWidth || 0;
+  const height = layoutEl.clientHeight || window.innerHeight || 0;
+  const narrow = width > 0 && width < COLLAPSE_BELOW_PX;
+  const focusedPane = (focusOverride && tab.panes.some((p) => p.id === focusOverride))
+    ? focusOverride : focusedPaneFor(tab);
+  const boxes = layoutToBoxes(node, { width, height, focusedPane });
+
+  // Deliberately excludes the viewport size: a window resize refits the
+  // existing terminals in place rather than rebuilding them.
+  const signature = JSON.stringify([tab.id, node, narrow, narrow ? focusedPane : null]);
+  if (signature === mountedSignature) {
+    markFocus(focusedPane);
+    renderPaneSwitcher(tab, boxes, focusedPane, narrow);
+    return;
+  }
+  mountedSignature = signature;
+
+  paneElements = renderLayout(layoutEl, node, {
+    width, height, focusedPane,
+    onFocus: (paneId) => {
+      manager.focus(paneId);
+      focusOverride = paneId;
+      markFocus(paneId);
+    },
+  });
+  manager.show([...paneElements].map(([paneId, element]) => ({
+    paneId, element,
+    cols: Math.max(2, Math.floor(Number(element.dataset.width) / CELL_W)),
+    rows: Math.max(2, Math.floor(Number(element.dataset.height) / CELL_H)),
+  })));
+  if (focusedPane) manager.focus(focusedPane);
+  renderPaneSwitcher(tab, boxes, focusedPane, narrow);
+  markFocus(focusedPane);
 }
 
-function handleMessage(msg) {
-  if (msg.type === "authed") {
-    attach(desiredTarget);
-  } else if (msg.type === "sessions") {
-    tabs = parseSessions(msg).tabs;
-    // If our pane vanished (tab closed), fall back to the focused pane.
-    const ids = tabs.flatMap((t) => t.panes.map((p) => p.id));
-    if (currentTarget && !ids.includes(currentTarget)) attach(null);
-    renderTabs();
-  } else if (msg.type === "attached") {
-    awaitingAttach = false;
-    currentTarget = msg.target === "focused"
-      ? (tabs.flatMap((t) => t.panes).find((p) => p.focused)?.id ?? msg.target)
-      : msg.target;
-    renderTabs();
-  } else if (msg.type === "exited") {
-    currentTarget = null;
-    term.write("\r\n[session ended]\r\n");
-  } else if (msg.type === "error") {
-    // auth/unauthorized and hello-version errors are handled inside
-    // protocol.js and never reach here.
-    // An attach that failed gets no "attached" reply, so clear the gate
-    // here too — otherwise output stays suppressed until the next attach.
-    awaitingAttach = false;
-    term.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
+function fitAll() {
+  for (const pane of manager.panes()) {
+    if (pane.terminal.fit) pane.terminal.fit();
   }
 }
 
-function handleBinary(streamId, bytes) {
-  if (streamId !== STREAM_ID) return;
-  if (awaitingAttach) return; // stale output from the pane we just left
-  term.write(bytes);
+// --- protocol ------------------------------------------------------------
+
+function handleMessage(msg) {
+  if (manager.handleMessage(msg)) return;
+
+  if (msg.type === "authed") {
+    // A reconnect: every pane we were showing re-attaches on its own id and
+    // replays its own ring. On a first connect there is nothing to re-attach
+    // and the `sessions` push that follows does the initial render.
+    manager.reattach();
+  } else if (msg.type === "sessions") {
+    tabs = parseSessions(msg).tabs;
+    render();
+    fitAll();
+  } else if (msg.type === "error") {
+    // auth/unauthorized and hello-version errors are handled inside
+    // protocol.js and never reach here.
+    const focused = manager.panes().find((p) => p.paneId === manager.focusedPaneId());
+    if (focused) focused.terminal.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
+  }
 }
 
 function handleStatus({ state, message }) {
@@ -124,58 +274,35 @@ function handleStatus({ state, message }) {
   }
 }
 
-const client = connect({
+client = connect({
   url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
   token,
   onMessage: handleMessage,
-  onBinary: handleBinary,
+  onBinary: (streamId, bytes) => manager.handleBinary(streamId, bytes),
   onStatus: handleStatus,
 });
 
-function sendInput(text) {
-  if (currentTarget !== null) client.sendBinary(STREAM_ID, text);
-}
+// --- input ---------------------------------------------------------------
 
-term.onResize(({ cols, rows }) => client.send({ type: "resize", streamId: STREAM_ID, cols, rows }));
-
-// Copy-on-select, matching QuikTerm (needs HTTPS or localhost).
-term.onSelectionChange(() => {
-  const selection = term.getSelection();
-  if (selection && navigator.clipboard) {
-    navigator.clipboard.writeText(selection).catch(() => {});
-  }
-});
-
-// iOS accessory row. ctrl latches for exactly one following key.
-let ctrlLatched = false;
+// The accessory row types into the focused pane, like the keyboard does.
 const keyBytes = { esc: "\x1b", tab: "\t", up: "\x1b[A", down: "\x1b[B",
                    right: "\x1b[C", left: "\x1b[D" };
 document.getElementById("keys").addEventListener("click", (event) => {
   const key = event.target.dataset?.key;
   if (!key) return;
   if (key === "ctrl") {
-    ctrlLatched = !ctrlLatched;
-    document.getElementById("ctrlKey").classList.toggle("latched", ctrlLatched);
+    setCtrlLatch(!ctrlLatched);
     return;
   }
-  sendInput(keyBytes[key]);
-  term.focus();
-});
-
-term.onData((data) => {
-  if (ctrlLatched && data.length === 1) {
-    ctrlLatched = false;
-    document.getElementById("ctrlKey").classList.remove("latched");
-    const code = data.toUpperCase().charCodeAt(0);
-    if (code >= 64 && code <= 95) { sendInput(String.fromCharCode(code & 31)); return; }
-  }
-  sendInput(data);
+  manager.sendInput(keyBytes[key]);
+  manager.focus(manager.focusedPaneId()); // keep the soft keyboard up
 });
 
 let resizeTimer = null;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => fit.fit(), 150);
+  resizeTimer = setTimeout(() => {
+    render();   // crossing the collapse threshold remounts; otherwise a no-op
+    fitAll();
+  }, 150);
 });
-
-fit.fit();
