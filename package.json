@@ -1,0 +1,6 @@
+{
+  "name": "quikterm-remote-client",
+  "private": true,
+  "type": "module",
+  "description": "No npm project here — this file exists only so Node's module loader treats Resources/remote/*.js and Tests/client/*.js as native ES modules (`node --test Tests/client/`, `node --check Resources/remote/*.js`). No dependencies, no build step."
+}

@@ -1,16 +1,18 @@
-// QuikTerm remote client. Protocol: text WS frames = JSON control
-// (see RemoteMessages.swift); binary frames = raw terminal bytes.
+// QuikTerm remote client: DOM wiring only. Socket lifecycle, auth,
+// reconnect and framing live in protocol.js; the `sessions` model lives in
+// state.js. See RemoteMessages.swift for the wire protocol.
 "use strict";
 
-// The token is only ever in the URL fragment, so it never reaches the wire
-// — but left in `location` it also lands in the address bar, in history, in
-// iOS Safari's iCloud-synced open tabs, and in any bookmark, indefinitely.
-// Move it to sessionStorage (which survives a same-tab reload, so the page
-// still authenticates after the scrub) and drop it from the URL.
-const PROTOCOL_VERSION = 1;
-const token = location.hash.slice(1) || sessionStorage.getItem("qt-token") || "";
-sessionStorage.setItem("qt-token", token);
-history.replaceState(null, "", location.pathname);
+import { connect, readToken } from "./protocol.js";
+import { parseSessions } from "./state.js";
+
+// Task 7 is a pure refactor: the visible UI is unchanged from the v1
+// client — a flat tab strip and a single attached pane. Protocol v2
+// multiplexes several streams per connection, but this client only ever
+// uses one, fixed at id 0; splits/multi-stream rendering are later tasks.
+const STREAM_ID = 0;
+
+const token = readToken();
 
 const term = new Terminal({
   fontFamily: "Menlo, monospace", fontSize: 13,
@@ -21,35 +23,33 @@ term.loadAddon(fit);
 term.open(document.getElementById("term"));
 term.attachCustomKeyEventHandler(() => true);
 
-let ws = null;
-let authFailed = false;     // true after an auth/unauthorized error; blocks retry
 let currentTarget = null;   // pane id we are attached to
 let desiredTarget = null;   // survives reconnects
 let tabs = [];
-let retryDelay = 500;
-// Set by attach(), cleared by the "attached" reply. Binary frames that
+// Set by attach(), cleared on the "attached" reply. Binary frames that
 // arrive in between belong to the PREVIOUS session — they were already in
 // flight when we asked to switch — and writing them into the terminal we
-// just reset() leaves garbage on top of the new pane's prompt.
+// just reset() leaves garbage on top of the new pane's prompt. The server
+// deliberately sends "attached" before replaying scrollback, so this gate
+// opens in time to render the replay.
 let awaitingAttach = false;
 
-function send(obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-}
-function sendInput(text) {
-  if (ws && ws.readyState === WebSocket.OPEN && currentTarget !== null) {
-    ws.send(new TextEncoder().encode(text));
-  }
-}
+const statusEl = document.getElementById("status");
 
-term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+function showStatus(text) {
+  statusEl.textContent = text;
+  statusEl.style.display = "block";
+}
+function hideStatus() {
+  statusEl.style.display = "none";
+}
 
 function attach(target) {
   desiredTarget = target;
   awaitingAttach = true;
   fit.fit();
   term.reset();
-  send({ type: "attach", target, cols: term.cols, rows: term.rows });
+  client.send({ type: "attach", target, streamId: STREAM_ID, cols: term.cols, rows: term.rows });
 }
 
 function renderTabs() {
@@ -59,16 +59,15 @@ function renderTabs() {
     for (const pane of tab.panes) {
       const button = document.createElement("button");
       button.className = "tab" + (pane.id === currentTarget ? " active" : "");
-      const label = tab.panes.length > 1
-        ? `${tab.title}·${pane.name || pane.id}` : tab.title;
+      const label = tab.panes.length > 1 ? `${tab.title}·${pane.title}` : tab.title;
       button.textContent = label;
       const close = document.createElement("span");
       close.className = "close";
       close.textContent = "×";
       close.onclick = (event) => {
         event.stopPropagation();
-        if (confirm(`Close tab “${tab.title}”?`)) {
-          send({ type: "close-tab", target: tab.id });
+        if (confirm(`Close tab "${tab.title}"?`)) {
+          client.send({ type: "close-tab", target: tab.id });
         }
       };
       button.appendChild(close);
@@ -79,78 +78,67 @@ function renderTabs() {
   const plus = document.createElement("button");
   plus.className = "tab";
   plus.textContent = "+";
-  plus.onclick = () => send({ type: "create-tab" });
+  plus.onclick = () => client.send({ type: "create-tab" });
   bar.appendChild(plus);
 }
 
-function connect() {
-  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.binaryType = "arraybuffer";
-  ws.onopen = () => {
-    document.getElementById("status").style.display = "none";
-    retryDelay = 500;
-    authFailed = false;
-    send({ type: "auth", token });
-  };
-  ws.onmessage = (event) => {
-    if (event.data instanceof ArrayBuffer) {
-      if (awaitingAttach) return; // stale output from the pane we just left
-      term.write(new Uint8Array(event.data));
-      return;
-    }
-    const msg = JSON.parse(event.data);
-    if (msg.type === "hello") {
-      if (msg.version !== PROTOCOL_VERSION) {
-        authFailed = true; // reuse the no-retry path: reconnecting won't help
-        const status = document.getElementById("status");
-        status.textContent =
-          `unsupported server protocol v${msg.version} (client speaks v${PROTOCOL_VERSION}) — reload this page`;
-        status.style.display = "block";
-        ws.close();
-        return;
-      }
-    } else if (msg.type === "authed") {
-      attach(desiredTarget);
-    } else if (msg.type === "sessions") {
-      tabs = msg.tabs || [];
-      // If our pane vanished (tab closed), fall back to the focused pane.
-      const ids = tabs.flatMap(t => t.panes.map(p => p.id));
-      if (currentTarget && !ids.includes(currentTarget)) attach(null);
-      renderTabs();
-    } else if (msg.type === "attached") {
-      awaitingAttach = false;
-      currentTarget = msg.target === "focused"
-        ? (tabs.flatMap(t => t.panes).find(p => p.focused)?.id ?? msg.target)
-        : msg.target;
-      renderTabs();
-    } else if (msg.type === "exited") {
-      currentTarget = null;
-      term.write("\r\n[session ended]\r\n");
-    } else if (msg.type === "error") {
-      if (msg.code === "auth" || msg.code === "unauthorized") {
-        authFailed = true;
-        document.getElementById("status").textContent = "auth failed — check the URL token";
-        document.getElementById("status").style.display = "block";
-        ws.close();
-        return;
-      }
-      // An attach that failed gets no "attached" reply, so clear the gate
-      // here too — otherwise output stays suppressed until the next attach.
-      awaitingAttach = false;
-      term.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
-    }
-  };
-  ws.onclose = () => {
-    currentTarget = null;
+function handleMessage(msg) {
+  if (msg.type === "authed") {
+    attach(desiredTarget);
+  } else if (msg.type === "sessions") {
+    tabs = parseSessions(msg).tabs;
+    // If our pane vanished (tab closed), fall back to the focused pane.
+    const ids = tabs.flatMap((t) => t.panes.map((p) => p.id));
+    if (currentTarget && !ids.includes(currentTarget)) attach(null);
+    renderTabs();
+  } else if (msg.type === "attached") {
     awaitingAttach = false;
-    const status = document.getElementById("status");
-    if (authFailed) return; // no retry loop on bad token
-    status.textContent = "reconnecting…";
-    status.style.display = "block";
-    setTimeout(connect, retryDelay);
-    retryDelay = Math.min(retryDelay * 2, 10_000);
-  };
+    currentTarget = msg.target === "focused"
+      ? (tabs.flatMap((t) => t.panes).find((p) => p.focused)?.id ?? msg.target)
+      : msg.target;
+    renderTabs();
+  } else if (msg.type === "exited") {
+    currentTarget = null;
+    term.write("\r\n[session ended]\r\n");
+  } else if (msg.type === "error") {
+    // auth/unauthorized and hello-version errors are handled inside
+    // protocol.js and never reach here.
+    // An attach that failed gets no "attached" reply, so clear the gate
+    // here too — otherwise output stays suppressed until the next attach.
+    awaitingAttach = false;
+    term.write(`\r\n[${msg.code}: ${msg.message}]\r\n`);
+  }
 }
+
+function handleBinary(streamId, bytes) {
+  if (streamId !== STREAM_ID) return;
+  if (awaitingAttach) return; // stale output from the pane we just left
+  term.write(bytes);
+}
+
+function handleStatus({ state, message }) {
+  if (state === "open") {
+    hideStatus();
+  } else if (state === "reconnecting") {
+    showStatus("reconnecting…");
+  } else if (state === "fatal") {
+    showStatus(message || "connection failed");
+  }
+}
+
+const client = connect({
+  url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
+  token,
+  onMessage: handleMessage,
+  onBinary: handleBinary,
+  onStatus: handleStatus,
+});
+
+function sendInput(text) {
+  if (currentTarget !== null) client.sendBinary(STREAM_ID, text);
+}
+
+term.onResize(({ cols, rows }) => client.send({ type: "resize", streamId: STREAM_ID, cols, rows }));
 
 // Copy-on-select, matching QuikTerm (needs HTTPS or localhost).
 term.onSelectionChange(() => {
@@ -193,4 +181,3 @@ window.addEventListener("resize", () => {
 });
 
 fit.fit();
-connect();
