@@ -1063,8 +1063,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @objc func copyRemoteURL() {
         let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
         guard let token = try? auth.token() else { return }
-        let url = "http://\(Self.hostForURL(config.remote.bind))" +
-            ":\(config.remote.port)/#\(token)"
+        // Prefer a tailscale serve proxy when one fronts our port: with serve
+        // in play the bind is loopback on purpose, so copying the bind would
+        // hand over the one address no other device can reach.
+        let serveBase = RemotePublicURL.detectServeBase(port: config.remote.port)
+        let url = RemotePublicURL.url(serveBase: serveBase,
+                                      bind: config.remote.bind,
+                                      port: config.remote.port,
+                                      token: token)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url, forType: .string)
     }
