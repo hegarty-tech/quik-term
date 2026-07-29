@@ -116,6 +116,23 @@ final class RemoteBroker {
     /// pane on the desk before the next visibility change fixed it.
     private var remoteGridSuppressed = false
 
+    /// Whether a remote attach should slide the desktop panel away.
+    ///
+    /// Under the default `hidden_only` resize policy the remote may only own
+    /// a pane's grid while the panel is off-screen, so a panel left showing
+    /// on an unattended desk pins every pane to the desktop's dimensions and
+    /// the remote client renders into a layout that isn't its own. Hiding on
+    /// attach resolves that the moment a client arrives — including on the
+    /// reconnect that follows a browser refresh, which is the case that
+    /// prompted it.
+    private var hidePanelOnAttach = true
+
+    /// Sets the hide-on-attach behaviour from `[remote] hide_panel_on_attach`.
+    /// Called by `AppDelegate` at server start and on config reload.
+    func setHidePanelOnAttach(_ hide: Bool) {
+        main { [weak self] in self?.hidePanelOnAttach = hide }
+    }
+
     /// Applies the resize policy's current verdict to every attached
     /// session (see `PtySession.setRemoteGridSuppressed`). Called by
     /// `AppDelegate` on every panel show/hide.
@@ -167,6 +184,15 @@ final class RemoteBroker {
         // pane picked up while the policy says "local wins" has to be told
         // before the caller applies the client's grid to it.
         session.setRemoteGridSuppressed(remoteGridSuppressed)
+        // Get the panel out of the way *before* the caller applies this
+        // client's grid: hiding flips the policy's verdict, and doing it
+        // second would apply the grid while it was still suppressed and leave
+        // the pane on the desktop's dimensions until something else nudged it.
+        // Checked rather than fired blindly so an already-hidden panel — the
+        // common case — costs nothing and logs no spurious visibility change.
+        if hidePanelOnAttach, facade.panelVisible() {
+            facade.setPanelVisible(false)
+        }
         if isFirstAttach {
             // Capture the key, not `session` itself — capturing `session`
             // here would create session -> onExit closure -> session, a

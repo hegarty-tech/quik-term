@@ -478,6 +478,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func applyRemoteResizePolicy(panelVisible: Bool) {
         remoteServer?.setRemoteGridSuppressed(
             config.remote.resizePolicy.suppressesRemoteGrid(panelVisible: panelVisible))
+        remoteServer?.setHidePanelOnAttach(config.remote.hidePanelOnAttach)
     }
 
     /// Foreground commands change without any QuikTerm session event —

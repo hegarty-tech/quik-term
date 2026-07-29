@@ -39,6 +39,7 @@ Mac's own panel.
     port = 7677         # TCP port (one port serves both HTTP and /ws)
     resize_policy = "hidden_only"  # who owns the terminal size
     leader_key = "ctrl+b"          # browser client's prefix key
+    hide_panel_on_attach = true    # slide the panel away when a client attaches
 
 Toggling `enabled` and using "Reload Config" takes effect immediately, no
 relaunch needed.

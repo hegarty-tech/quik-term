@@ -56,6 +56,14 @@ public struct RemoteConfig: Equatable {
     /// Prefix key the browser client uses for its own chords, so it never
     /// has to swallow a keystroke the shell wants.
     public var leaderKey: String = "ctrl+b"
+    /// Slide the desktop panel away when a remote client attaches.
+    ///
+    /// Under `hidden_only` the remote can only own a pane's grid while the
+    /// panel is off-screen, so a panel left showing on an unattended desk
+    /// pins every pane to the desktop's size and the browser renders into a
+    /// layout that isn't its own. Hiding on attach covers the reconnect a
+    /// browser refresh triggers too.
+    public var hidePanelOnAttach: Bool = true
 }
 
 public struct QuikConfig: Equatable {
@@ -167,6 +175,9 @@ public struct QuikConfig: Equatable {
                 c.remote.resizePolicy = policy
             }
             if let s = remote["leader_key"]?.string { c.remote.leaderKey = s }
+            if let b = remote["hide_panel_on_attach"]?.bool {
+                c.remote.hidePanelOnAttach = b
+            }
         }
         return c
     }
@@ -214,6 +225,9 @@ public struct QuikConfig: Equatable {
             let defaults = RemoteConfig()
             if remote.resizePolicy != defaults.resizePolicy {
                 out += "\nresize_policy = \"\(remote.resizePolicy.rawValue)\""
+            }
+            if remote.hidePanelOnAttach != defaults.hidePanelOnAttach {
+                out += "\nhide_panel_on_attach = \(remote.hidePanelOnAttach)"
             }
             if remote.leaderKey != defaults.leaderKey {
                 out += "\nleader_key = \"\(remote.leaderKey)\""

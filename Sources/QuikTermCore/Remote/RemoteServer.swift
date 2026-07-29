@@ -145,6 +145,12 @@ final class RemoteServer {
         broker.setRemoteGridSuppressed(suppressed)
     }
 
+    /// Whether an attaching client should slide the desktop panel away; see
+    /// `RemoteBroker.setHidePanelOnAttach`. Set at start and on config reload.
+    func setHidePanelOnAttach(_ hide: Bool) {
+        broker.setHidePanelOnAttach(hide)
+    }
+
     /// Runs on `queue` (see the listener's `newConnectionHandler`, started
     /// with `queue: queue`).
     private func accept(_ connection: NWConnection) {

@@ -80,8 +80,14 @@ private final class RemoteFakeFacade: AppFacade {
     // Panel visibility is not this suite's concern; the router's own
     // tests cover the `panel` command.
     var panelVisibleValue = false
+    /// Every `setPanelVisible` call, so a test can tell "already hidden, so
+    /// nothing was asked of the panel" from "asked it to hide again".
+    var panelVisibleCalls: [Bool] = []
     func panelVisible() -> Bool { panelVisibleValue }
-    func setPanelVisible(_ visible: Bool) { panelVisibleValue = visible }
+    func setPanelVisible(_ visible: Bool) {
+        panelVisibleCalls.append(visible)
+        panelVisibleValue = visible
+    }
 
 }
 
@@ -924,5 +930,63 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertEqual(session.gridForTesting().cols, 200)
         broker.setRemoteGridSuppressed(false)
         XCTAssertEqual(session.gridForTesting().cols, 60)
+    }
+}
+
+// MARK: - hide-on-attach
+
+extension RemoteBrokerTests {
+    /// A panel left showing on an unattended desk pins every pane to the
+    /// desktop's grid under the default resize policy, so an arriving client
+    /// asks for it to be hidden — this is what makes a browser refresh come
+    /// back to a layout sized for the browser.
+    func testAttachHidesAPanelThatIsShowing() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session3 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate(); session2.terminate(); session3.terminate() }
+        let facade = RemoteFakeFacade(session: session, session2: session2, session3: session3)
+        facade.panelVisibleValue = true
+        let broker = RemoteBroker(facade: facade, auth: auth, main: { $0() })
+        let conn = broker.open(host: "test", sendText: { _ in }, sendBinary: { _, _ in })
+        conn.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
+        XCTAssertEqual(facade.panelVisibleCalls, [false])
+        XCTAssertFalse(facade.panelVisibleValue)
+    }
+
+    /// The common case — the panel is already away — must cost nothing, so
+    /// it doesn't churn visibility state or the policy that keys off it.
+    func testAttachLeavesAnAlreadyHiddenPanelAlone() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session3 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate(); session2.terminate(); session3.terminate() }
+        let facade = RemoteFakeFacade(session: session, session2: session2, session3: session3)
+        facade.panelVisibleValue = false
+        let broker = RemoteBroker(facade: facade, auth: auth, main: { $0() })
+        let conn = broker.open(host: "test", sendText: { _ in }, sendBinary: { _, _ in })
+        conn.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
+        XCTAssertEqual(facade.panelVisibleCalls, [])
+    }
+
+    /// Turned off, a client never touches the desktop panel however it
+    /// attaches — the escape hatch for someone who wants the panel to stay
+    /// exactly where they left it.
+    func testHideOnAttachCanBeTurnedOff() throws {
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session2 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        let session3 = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate(); session2.terminate(); session3.terminate() }
+        let facade = RemoteFakeFacade(session: session, session2: session2, session3: session3)
+        facade.panelVisibleValue = true
+        let broker = RemoteBroker(facade: facade, auth: auth, main: { $0() })
+        broker.setHidePanelOnAttach(false)
+        let conn = broker.open(host: "test", sendText: { _ in }, sendBinary: { _, _ in })
+        conn.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        conn.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#)
+        XCTAssertEqual(facade.panelVisibleCalls, [])
+        XCTAssertTrue(facade.panelVisibleValue)
     }
 }
