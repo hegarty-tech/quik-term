@@ -161,6 +161,20 @@ final class AppControlFacade: AppFacade {
         switch resolvePane(pane) {
         case .failure(let failure): return .failure(failure)
         case .success(let target):
+            // `pane` is optional, and `resolvePane(nil)` resolves *live* to
+            // whatever's currently focused -- not fixed to whatever a
+            // remote stream last named at attach time (see
+            // `RemoteBroker.handleSplit`'s `stream.target`). If the desktop
+            // user is looking at a browser tab at this exact moment,
+            // `TabManager.split` would splice an ordinary second pane into
+            // it with no complaint, and `Tab.isBrowser` -- true only for a
+            // single-pane browser tab, see `PaneBrowserAccessor` -- would
+            // then read false, exposing the whole tab (browser pane
+            // included) to the remote on the next `sessions` push. Checked
+            // here, not assumed, which is what makes that invariant real.
+            guard target.paneBrowser == nil else {
+                return .failure(.init(code: .notFound, message: "cannot split a browser tab"))
+            }
             guard let newPane = tabManager.split(
                 pane: target, cwd: target.paneSurface?.currentPwd, sideBySide: sideBySide)
             else { return .failure(.init(code: .notFound, message: "pane vanished")) }
@@ -374,6 +388,18 @@ final class AppControlFacade: AppFacade {
         guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
             return ControlFailure(code: .notFound, message: "no such directory \(resolved.path)")
+        }
+        // Same nil-target fallback as `split` (see there): a stray `cd`
+        // typed into a browser pane is far less harmful -- `run` already
+        // refuses it below since a browser pane has no surface -- but the
+        // check is one condition, and it stops this from silently
+        // depending on `run`'s guard staying exactly as it is today.
+        switch resolvePane(pane) {
+        case .failure(let failure): return failure
+        case .success(let target):
+            guard target.paneBrowser == nil else {
+                return ControlFailure(code: .notFound, message: "cannot cd in a browser tab")
+            }
         }
         return run(pane: pane, command: Self.cdCommand(forPath: resolved.path))
     }

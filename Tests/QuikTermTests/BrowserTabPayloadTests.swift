@@ -128,4 +128,65 @@ final class RemoteAddressabilityTests: XCTestCase {
         XCTAssertTrue(RemoteBroker.isRemotelyAddressable("Terminal", tabs: tabs))
         XCTAssertTrue(RemoteBroker.isRemotelyAddressable("terminal", tabs: tabs))
     }
+
+    // MARK: - Ambiguous resolutions fail closed only on the actual overlap
+
+    /// Two panes named "dup", one of them the browser tab's own pane: the
+    /// resolver reports `.ambiguous` (not a clean `.pane` match), so the
+    /// switch in `isRemotelyAddressable` must inspect the candidate list
+    /// itself rather than falling through the `.failure` catch-all that
+    /// `.notFound`/`.badRequest` use.
+    func testAmbiguousPaneMatchIsRefusedWhenABrowserPaneIsACandidate() {
+        let tabs = [
+            TabInfo(id: "@1", position: 1, title: "Term1", active: true,
+                    panes: [PaneInfo(id: "%1", name: "dup", pwd: nil, busy: false,
+                                     focused: true, width: 80, height: 24)]),
+            TabInfo(id: "@2", position: 2, title: "Docs", active: false,
+                    panes: [PaneInfo(id: "%2", name: "dup", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.browserKind),
+        ]
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("dup", tabs: tabs),
+                       "one of the ambiguous candidates is the browser tab's pane")
+    }
+
+    /// Same shape, but the collision is between two *tab titles* (so the
+    /// resolver's ambiguous candidates are `kind: "tab"`, not `"pane"`) —
+    /// exercises the other branch of the candidate check.
+    func testAmbiguousTabMatchIsRefusedWhenABrowserTabIsACandidate() {
+        let tabs = [
+            TabInfo(id: "@1", position: 1, title: "Same", active: true,
+                    panes: [PaneInfo(id: "%1", name: nil, pwd: nil, busy: false,
+                                     focused: true, width: 80, height: 24)]),
+            TabInfo(id: "@2", position: 2, title: "Same", active: false,
+                    panes: [PaneInfo(id: "%2", name: "Something", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.browserKind),
+        ]
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("Same", tabs: tabs),
+                       "one of the ambiguous tab candidates is the browser tab")
+    }
+
+    /// The guard must not blanket-refuse every ambiguous resolution — that
+    /// would trade the resolver's specific "is ambiguous, matches: ..."
+    /// error for our generic not_found even when no browser tab is
+    /// anywhere near the collision, which is a worse answer for ordinary
+    /// remote use. A browser tab merely *existing* elsewhere in `tabs`
+    /// must not taint an unrelated ambiguity.
+    func testAmbiguousStaysAddressableWhenNoCandidateIsABrowserTab() {
+        let tabs = [
+            TabInfo(id: "@1", position: 1, title: "Term1", active: true,
+                    panes: [PaneInfo(id: "%1", name: "dup", pwd: nil, busy: false,
+                                     focused: true, width: 80, height: 24)]),
+            TabInfo(id: "@2", position: 2, title: "Term2", active: false,
+                    panes: [PaneInfo(id: "%2", name: "dup", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)]),
+            TabInfo(id: "@3", position: 3, title: "Docs", active: false,
+                    panes: [PaneInfo(id: "%3", name: "Docs", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.browserKind),
+        ]
+        XCTAssertTrue(RemoteBroker.isRemotelyAddressable("dup", tabs: tabs),
+                      "the ambiguity is between two terminal panes; the unrelated browser tab must not matter")
+    }
 }

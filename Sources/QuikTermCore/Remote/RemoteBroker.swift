@@ -119,16 +119,37 @@ final class RemoteBroker {
     /// facade already answers not_found for those, with a better message
     /// than we could construct here.
     static func isRemotelyAddressable(_ target: String, tabs: [TabInfo]) -> Bool {
-        guard case .success(let resolved) =
-            ControlNameResolver.resolve(target: target, kind: .either, tabs: tabs)
-        else { return true }
-        switch resolved {
-        case .tab(let id):
-            return !tabs.contains { $0.kind == TabInfo.browserKind && $0.id == id }
-        case .pane(let id):
-            return !tabs.contains { tab in
-                tab.kind == TabInfo.browserKind && tab.panes.contains { $0.id == id }
+        switch ControlNameResolver.resolve(target: target, kind: .either, tabs: tabs) {
+        case .success(.tab(let id)):
+            return !belongsToHiddenTab(id: id, tabs: tabs)
+        case .success(.pane(let id)):
+            return !belongsToHiddenPane(id: id, tabs: tabs)
+        case .failure(.ambiguous(_, let candidates)):
+            // Fail closed only on the actual overlap: blanket-refusing every
+            // ambiguous resolution would trade the resolver's specific "is
+            // ambiguous, matches: ..." error for our generic not_found even
+            // when no browser tab is anywhere near the collision -- a worse
+            // answer for ordinary remote use, and not what this guard is
+            // for. A browser tab existing *elsewhere* in `tabs` must not
+            // taint an unrelated ambiguity, so this checks each candidate,
+            // not "does a hidden tab exist at all".
+            return !candidates.contains { candidate in
+                candidate.kind == "tab"
+                    ? belongsToHiddenTab(id: candidate.id, tabs: tabs)
+                    : belongsToHiddenPane(id: candidate.id, tabs: tabs)
             }
+        case .failure(.notFound), .failure(.badRequest):
+            return true
+        }
+    }
+
+    private static func belongsToHiddenTab(id: String, tabs: [TabInfo]) -> Bool {
+        tabs.contains { $0.kind == TabInfo.browserKind && $0.id == id }
+    }
+
+    private static func belongsToHiddenPane(id: String, tabs: [TabInfo]) -> Bool {
+        tabs.contains { tab in
+            tab.kind == TabInfo.browserKind && tab.panes.contains { $0.id == id }
         }
     }
 
