@@ -241,9 +241,10 @@ export function applyRatios(container, node, opts = {}) {
 /**
  * The pane's title strip: a small accent dot and the pane title, mirroring
  * the desktop's `PaneTitleBar`. Absolutely positioned over the pane's own
- * top padding (see `.pane.has-header` in index.html) rather than laid out
- * as a flex sibling, so xterm's `height: 100%` and the fit addon both keep
- * measuring the terminal's real box and nothing has to be told about it.
+ * top padding (see `.pane.has-header` in index.html) rather than laid out as
+ * a flex sibling, so the divider drag maths and `layoutToBoxes` keep working
+ * on one box per pane. The terminal goes in `.pane-body` inside that padding
+ * — see `paneMount`.
  */
 function makeHeaderElement(doc, box, opts) {
   const header = doc.createElement("div");
@@ -268,6 +269,28 @@ function makeHeaderElement(doc, box, opts) {
   return header;
 }
 
+/**
+ * The box inside a pane that a terminal is opened into — never the pane
+ * element itself.
+ *
+ * A headered pane reserves its title strip as its own `padding-top`, and
+ * xterm's fit addon sizes a terminal from
+ * `getComputedStyle(terminal.element.parentElement).height`. On a
+ * `box-sizing: border-box` element that resolves to the *border* box, padding
+ * included, so fitting straight to the pane asks for a terminal 22px taller
+ * than the space it has: the bottom row and a half get painted under the
+ * pane's `overflow: hidden`, and the pty is told a row count the viewer can't
+ * see. `.pane-body` has no padding of its own, so its border box and its
+ * content box are the same height and the fit is honest.
+ *
+ * @param {HTMLElement} el - a pane element from `renderLayout`.
+ * @returns {HTMLElement} its body, or `el` itself if it has none.
+ */
+export function paneMount(el) {
+  const body = el && el.querySelector ? el.querySelector(".pane-body") : null;
+  return body || el;
+}
+
 function makeLeafElement(doc, box, opts) {
   const el = doc.createElement("div");
   el.className = box.paneId === opts.focusedPane ? "pane focused" : "pane";
@@ -278,7 +301,11 @@ function makeLeafElement(doc, box, opts) {
   el.style.minWidth = "0";
   el.style.minHeight = "0";
   el.style.position = "relative";
+  // Header first: updatePaneHeaders in app.js reads it as `children[0]`.
   if (box.header) el.appendChild(makeHeaderElement(doc, box, opts));
+  const body = doc.createElement("div");
+  body.className = "pane-body";
+  el.appendChild(body);
   if (opts.onFocus) {
     // pointerdown, not click: the terminal underneath swallows clicks, and
     // focus should follow the first touch anyway.

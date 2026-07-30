@@ -18,7 +18,7 @@ import { parseSessions } from "./state.js";
 import { buildTabModel, renderTabStrip, tabColorHex,
          stripPlacement, applyStripPlacement } from "./tabstrip.js";
 import { renderLayout, layoutToBoxes, layoutStructure, layoutRatios, applyRatios,
-         COLLAPSE_BELOW_PX, PANE_HEADER_PX } from "./layout.js";
+         paneMount, COLLAPSE_BELOW_PX, PANE_HEADER_PX } from "./layout.js";
 import { createPaneManager } from "./panes.js";
 import { createShortcuts } from "./shortcuts.js";
 import { renderHelp } from "./help.js";
@@ -416,7 +416,9 @@ function render() {
     },
   });
   manager.show([...paneElements].map(([paneId, element]) => ({
-    paneId, element,
+    // The body, not the pane: a headered pane's top padding is the title
+    // strip, and the fit addon would count it as terminal space. See paneMount.
+    paneId, element: paneMount(element),
     cols: Math.max(2, Math.floor(Number(element.dataset.width) / CELL_W)),
     rows: Math.max(2, Math.floor(Number(element.dataset.height) / CELL_H)),
   })));

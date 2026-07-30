@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { layoutToBoxes, renderLayout, layoutStructure, layoutRatios, applyRatios,
-         DIVIDER_PX, COLLAPSE_BELOW_PX, PANE_HEADER_PX } from "../../Resources/remote/layout.js";
+         paneMount, DIVIDER_PX, COLLAPSE_BELOW_PX,
+         PANE_HEADER_PX } from "../../Resources/remote/layout.js";
 import { createPaneManager } from "../../Resources/remote/panes.js";
 import { makeElement } from "./fakedom.js";
 
@@ -166,6 +167,33 @@ test("renderLayout tags every pane element with its pane id and box size", () =>
   );
 });
 
+// A pane's header is drawn over the pane's own top padding, and xterm's fit
+// addon sizes a terminal from `getComputedStyle(parent).height` — which on a
+// `box-sizing: border-box` element is the *border* box, padding included. Fit
+// a terminal straight to the padded pane and it asks for one row per 15px of
+// a box that is 22px shorter than it measured, so the bottom row and a half
+// are painted under the pane's `overflow: hidden`. Hence the inner body: the
+// box the terminal mounts into carries no padding of its own.
+test("a terminal mounts into the pane's body, never the padded pane itself", () => {
+  const container = makeElement("div");
+  const panes = renderLayout(container, nestedTree(),
+                             { width: 1000, height: 600, headerPx: PANE_HEADER_PX });
+  for (const [paneId, el] of panes) {
+    assert.ok(el.classList.contains("has-header"), `${paneId} draws a header`);
+    const body = paneMount(el);
+    assert.notStrictEqual(body, el, `${paneId}: the padded pane is not a mount box`);
+    assert.ok(body.classList.contains("pane-body"));
+    assert.strictEqual(body.parentNode, el);
+    assert.ok(el.children[0].classList.contains("pane-header"),
+      "the header stays first: updatePaneHeaders reads children[0]");
+  }
+});
+
+test("paneMount falls back to the element itself when a pane has no body", () => {
+  const bare = makeElement("div");
+  assert.strictEqual(paneMount(bare), bare);
+});
+
 test("clicking a pane reports it to onFocus", () => {
   const container = makeElement("div");
   const focused = [];
@@ -218,7 +246,7 @@ function mountTabWithTerminals(container, node, opts) {
   });
   const elements = renderLayout(container, node, opts);
   manager.show([...elements].map(([paneId, element]) => ({
-    paneId, element,
+    paneId, element: paneMount(element),
     cols: Math.max(2, Math.floor(Number(element.dataset.width) / 9)),
     rows: Math.max(2, Math.floor(Number(element.dataset.height) / 18)),
   })));

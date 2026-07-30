@@ -74,14 +74,18 @@
   /* Which pane takes typed input — worth showing, since a split tab has
      several terminals on screen at once. */
   .pane.focused { outline-color: #555; }
+  /* Terminals mount here, never on `.pane` itself: the fit addon measures
+     `getComputedStyle(parent).height`, which on a border-box element counts
+     the padding a header reserves and so overshoots by a row and a half.
+     `.pane-body` has no padding, so what it measures is what it gets. */
+  .pane-body { width: 100%; height: 100%; }
   .pane .xterm { width: 100%; height: 100%; }
   /* Pane title strip, mirroring the desktop's PaneTitleBar: only on a tab
-     with more than one pane. It is absolutely positioned over the pane's
-     own top padding rather than laid out as a flex sibling, so xterm's
-     `height: 100%` and the fit addon keep measuring the terminal's real
-     box — border-box sizing means the content box is already the height
-     layoutToBoxes reported. Focus is shown by the header's tint, not just
-     the pane outline, which is what the desktop does. */
+     with more than one pane. It is absolutely positioned over the pane's own
+     top padding rather than laid out as a flex sibling, so the divider drag
+     maths and layoutToBoxes keep working on one box per pane. Focus is shown
+     by the header's tint, not just the pane outline, which is what the
+     desktop does. */
   .pane.has-header { padding-top: 22px; box-sizing: border-box; }
   .pane-header { position: absolute; top: 0; left: 0; right: 0; height: 22px;
     box-sizing: border-box; display: flex; align-items: center; gap: 6px;
