@@ -133,8 +133,13 @@ public final class PanelController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+        // `IfNeeded` because this is a retry loop: without it every one of
+        // the (up to eleven) attempts re-points at the same pane, and a pane
+        // that forwards first responder to a child hands it back each time.
+        // For a browser tab that is a WebKit resign/become round-trip per
+        // attempt, and it also stole focus back from the URL bar.
         if let responder = preferredFirstResponder {
-            panel.makeFirstResponder(responder)
+            panel.makeFirstResponderIfNeeded(responder)
         }
         guard !panel.isKeyWindow, retries > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
