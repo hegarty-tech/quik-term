@@ -7,12 +7,13 @@ import AppKit
 ///
 /// `paneSurface` (see `PaneSurfaceAccessor`) only resolves for a real
 /// `GhosttySurfaceView` or a `PaneContainer` wrapping one -- neither of
-/// which this suite can build without a live libghostty runtime. So a
-/// plain `NSView()` "terminal" pane and a `BrowserPaneView` look identical
-/// to the `paneSurface != nil` guard from here: both are nil. These tests
-/// therefore focus on what *is* cheaply verifiable -- that a browser tab
-/// specifically is never split, and that the new chords fall through
-/// (return false) when there is no browser pane to claim them.
+/// which this suite can build without a live libghostty runtime. But the
+/// split guard reads `paneBrowser`, not `paneSurface`, so a plain `NSView()`
+/// "terminal" pane and a `BrowserPaneView` are *not* identical from here:
+/// only the latter has one. That's what makes the split tests below
+/// meaningful rather than a vacuous stand-in -- a browser tab specifically
+/// is never split, and the new chords fall through (return false) when
+/// there is no browser pane to claim them.
 final class BrowserTabWiringTests: XCTestCase {
     private func keyEvent(_ chars: String, _ flags: NSEvent.ModifierFlags,
                           keyCode: UInt16 = 0) -> NSEvent {

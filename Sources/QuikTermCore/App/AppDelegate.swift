@@ -700,11 +700,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return true
         }
         if flags == [.command, .shift], chars == "d" {
-            // splitAndFocus itself refuses when the active pane has no
-            // surface, so this can't splice a terminal pane into a
-            // browser tab -- it just silently does nothing there. cmd+d
-            // (above) already routes to bookmarking in that case; cmd+shift+d
-            // has no browser meaning of its own.
+            // splitAndFocus itself refuses when the active pane is a browser
+            // (its `paneBrowser == nil` guard), so this can't splice a
+            // terminal pane into a browser tab -- it just silently does
+            // nothing there. cmd+d (above) already routes to bookmarking in
+            // that case; cmd+shift+d has no browser meaning of its own.
             splitAndFocus(sideBySide: false)
             return true
         }

@@ -79,7 +79,7 @@ public final class HelpView: NSView {
                 ("App Commands", "every menu bar item — hide, edges, configs, dock, help, quit"),
             ]),
             Section(title: "Saved tabs", items: [
-                ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom)"),
+                ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom); doesn't apply to a browser tab -- there's nothing to save, so it beeps instead"),
                 ("palette entry", "reopen it — or jump to it if already open"),
             ]),
             Section(title: "Control CLI", items: [

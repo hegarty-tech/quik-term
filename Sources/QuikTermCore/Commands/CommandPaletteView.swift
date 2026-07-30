@@ -227,7 +227,12 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
         }
         if flags == [.command, .shift], chars == "s", offersSaveTab {
             // Only from the list — switching forms mid-edit would drop
-            // whatever's typed there. Swallow either way.
+            // whatever's typed there. Swallowed either way *when this branch
+            // is taken*: when `offersSaveTab` is false the whole `if` is
+            // skipped, this returns false below, and
+            // `AppDelegate.handleShortcut` gets the event instead --
+            // harmless today since nothing else binds cmd+shift+s while the
+            // palette is open.
             if mode == .list { beginSaveTab(existing: nil) }
             return true
         }

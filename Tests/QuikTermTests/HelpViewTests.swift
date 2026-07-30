@@ -58,6 +58,17 @@ final class HelpViewTests: XCTestCase {
                        "nothing implements cmd+opt+i, so help must not promise it")
     }
 
+    /// cmd+shift+s beeps and does nothing in a browser tab -- there's no
+    /// layout to save, and no way for a `SavedTab` to represent one. Same
+    /// defect class the cmd+opt+i fix above caught, inverted: help must say
+    /// the chord doesn't apply rather than advertise it flatly.
+    func testSaveTabDocumentsItDoesNotApplyToABrowserTab() {
+        let hay = haystack(.default)
+        XCTAssertTrue(hay.contains("cmd+shift+s"))
+        XCTAssertTrue(hay.contains("doesn't apply to a browser tab"),
+                      "help must say cmd+shift+s doesn't work in a browser tab")
+    }
+
     func testSectionsReflectUserConfig() {
         var config = QuikConfig.default
         config.hotkey = "cmd+f12"
