@@ -409,6 +409,10 @@ function render() {
     paneTitle: (paneId) => paneLabel(
       tab, paneId, Math.max(0, boxes.findIndex((b) => b.paneId === paneId))),
     dotColor: (paneId) => paneAccentHex(tab, paneId),
+    // Dragging a divider is the one resize the window never hears about, so
+    // it has to refit the terminals itself; fitAll's own onResize tells the
+    // ptys their new grid.
+    onPaneResize: fitAll,
     onFocus: (paneId) => {
       manager.focus(paneId);
       focusOverride = paneId;

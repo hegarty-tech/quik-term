@@ -322,12 +322,38 @@ function setFlex(el, ratio) {
 
 /**
  * Wires a divider so dragging it re-apportions its two siblings' flex-grow.
- * Nothing is sent to the server: `extentPx` is the parent split's own pixel
- * extent along the drag axis, so a delta converts straight to a ratio.
+ * No *layout* is sent to the server: `extentPx` is the parent split's own
+ * pixel extent along the drag axis, so a delta converts straight to a ratio,
+ * and the desktop's own divider stays where the user left it.
+ *
+ * `onPaneResize` refits the terminals to their new boxes. Without it the
+ * boxes move and the content does not: a divider fires no window `resize`,
+ * and the `sessions` push whose handler calls fitAll only arrives on the next
+ * shell prompt, so an idle pane keeps its old cols/rows — and the pty keeps
+ * the old grid — until something unrelated happens to nudge it.
+ *
+ * Throttled to one refit per frame while dragging, because fitting reads
+ * computed styles and so forces layout, and a pointer can deliver several
+ * moves per frame. The release refits synchronously: that one is the size
+ * that has to stick, and it must not be dropped by an in-flight frame.
  */
-function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx) {
+function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx, onPaneResize) {
   let drag = null;
+  let queued = false;
   const axis = (event) => (sideBySide ? event.clientX : event.clientY);
+  // Absent in the test DOM, where refitting straight away is what we want.
+  const view = divider.ownerDocument?.defaultView;
+  const schedule = view?.requestAnimationFrame
+    ? (fn) => view.requestAnimationFrame(fn)
+    : (fn) => fn();
+
+  const refit = (immediate) => {
+    if (!onPaneResize) return;
+    if (immediate) return void onPaneResize();
+    if (queued) return;
+    queued = true;
+    schedule(() => { queued = false; onPaneResize(); });
+  };
 
   divider.addEventListener("pointerdown", (event) => {
     drag = { origin: axis(event), ratio: Number(firstEl.style.flexGrow) };
@@ -341,8 +367,13 @@ function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx) {
     const ratio = clampRatio(drag.ratio + (axis(event) - drag.origin) / extentPx);
     setFlex(firstEl, ratio);
     setFlex(secondEl, 1 - ratio);
+    refit(false);
   });
-  const end = () => { drag = null; };
+  const end = () => {
+    if (!drag) return; // a stray pointerup the divider never owned
+    drag = null;
+    refit(true);
+  };
   divider.addEventListener("pointerup", end);
   divider.addEventListener("pointercancel", end);
 }
@@ -355,11 +386,14 @@ function wireDivider(divider, firstEl, secondEl, sideBySide, extentPx) {
  * @param {?object} node - a `LayoutNode`.
  * @param {{width?: number, height?: number, collapseBelow?: number,
  *   focusedPane?: ?string, onFocus?: (paneId: string) => void,
- *   headerPx?: number, paneTitle?: (paneId: string) => string,
+ *   onPaneResize?: () => void, headerPx?: number,
+ *   paneTitle?: (paneId: string) => string,
  *   dotColor?: (?string|function(string): ?string)}} [opts] - omit `width`/`height` to measure
  *   `container` itself. `headerPx` turns pane headers on (see
  *   `PANE_HEADER_PX`); `paneTitle` supplies each one's text and `dotColor`
  *   its accent, per pane id (a bare string colours them all alike).
+ *   `onPaneResize` fires while a divider is dragged and once on release, and
+ *   is what refits the terminals to their new boxes.
  * @returns {Map<string, HTMLElement>} the element hosting each *visible*
  *   leaf, keyed by pane id, in visual order. Callers mount one terminal per
  *   entry; `dataset.width`/`dataset.height` carry the box's pixel size, with
@@ -410,7 +444,7 @@ export function renderLayout(container, node, opts = {}) {
     const divider = doc.createElement("div");
     divider.className = split.sideBySide ? "divider divider-vertical" : "divider divider-horizontal";
     wireDivider(divider, firstEl, secondEl, split.sideBySide,
-                split.sideBySide ? extent.width : extent.height);
+                split.sideBySide ? extent.width : extent.height, opts.onPaneResize);
 
     el.appendChild(firstEl);
     el.appendChild(divider);

@@ -204,6 +204,36 @@ test("clicking a pane reports it to onFocus", () => {
   assert.deepStrictEqual(focused, ["%2"]);
 });
 
+// A drag resizes the pane boxes and nothing refits the terminals inside them:
+// the window `resize` event does not fire for a divider, and the `sessions`
+// push whose handler calls fitAll only arrives on the next shell prompt. An
+// idle pane would therefore sit at its old cols/rows indefinitely — the box
+// moves, the content does not reflow, and the pty is never told.
+test("dragging a divider refits the panes it resized", () => {
+  const container = makeElement("div");
+  const refits = [];
+  renderLayout(container, nestedTree(), {
+    width: 1000, height: 600, onPaneResize: () => refits.push(1),
+  });
+  const [, divider] = container.children[0].children;
+
+  divider.dispatch("pointerdown", { clientX: 400, clientY: 300, pointerId: 1 });
+  divider.dispatch("pointermove", { clientX: 600, clientY: 300, pointerId: 1 });
+  assert.ok(refits.length >= 1, "the drag refits as it moves, so the resize looks live");
+  divider.dispatch("pointerup", { clientX: 600, clientY: 300, pointerId: 1 });
+  assert.ok(refits.length >= 2, "and once more on release, so the final size always lands");
+});
+
+test("a divider with no onPaneResize still drags", () => {
+  const container = makeElement("div");
+  renderLayout(container, nestedTree(), { width: 1000, height: 600 });
+  const [first, divider] = container.children[0].children;
+  divider.dispatch("pointerdown", { clientX: 400, clientY: 300, pointerId: 1 });
+  divider.dispatch("pointermove", { clientX: 600, clientY: 300, pointerId: 1 });
+  divider.dispatch("pointerup", { clientX: 600, clientY: 300, pointerId: 1 });
+  assert.ok(Number(first.style.flexGrow) > 0.4);
+});
+
 test("dragging a divider adjusts only the local flex-grow and sends nothing", () => {
   const container = makeElement("div");
   const sent = [];
