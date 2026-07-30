@@ -135,8 +135,9 @@ reach `BrowserPaneView.load`'s `#token=` handling.
 **Our own remote URL is refused with an error, and no tab is opened.**
 `BrowserPaneView` would otherwise open a tab showing the refusal page,
 which is right for a human who typed it and wrong for a script: a CLI
-should report the refusal on stderr rather than leave the caller to go and
-look at a window.
+must *tell* the caller — an error line and a non-zero exit code, the way
+every verb reports a server-answered failure — rather than leave the
+caller to go and look at a window.
 
 ---
 
