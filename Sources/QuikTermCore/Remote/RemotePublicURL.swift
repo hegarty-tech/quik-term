@@ -158,21 +158,59 @@ enum RemotePublicURL {
         host == "localhost" || host == "::1" || host.hasPrefix("127.")
     }
 
+    /// What asking the tailscale CLI about our port actually established.
+    ///
+    /// Three outcomes, not two, and the difference is load-bearing. `nil` used
+    /// to mean all of "no CLI installed", "the CLI failed" and "the CLI
+    /// answered and nothing serves us" -- which let a transient failure (login
+    /// before `tailscaled` is ready, a Tailscale restart, a VPN toggle) be read
+    /// as a definite "nothing serves us" and delete the remembered base. See
+    /// `AppDelegate.adoptServeBase` for why deleting it on a guess is the
+    /// dangerous direction.
+    enum ServeDetection: Equatable {
+        /// A serve proxy fronts our port, at this base.
+        case served(String)
+        /// The CLI answered, and nothing serves our port. A fact.
+        case notServed
+        /// No CLI on disk, the CLI failed, or its output was unreadable. Not a
+        /// fact about serve at all -- only about our ability to ask.
+        case unknown
+    }
+
     /// Asks the tailscale CLI whether it is serving our port.
     ///
-    /// Bounded and best-effort: this runs from a menu click, so a missing,
-    /// hung or unhappy CLI must degrade to "no serve" rather than stall the
-    /// UI. `runner` is injected so the parsing above can be tested without a
-    /// tailnet.
+    /// Bounded and best-effort: this runs from a menu click and from app
+    /// launch, so a missing, hung or unhappy CLI must degrade rather than stall
+    /// the UI -- but it degrades to `.unknown`, which callers must not confuse
+    /// with `.notServed`. `runner` is injected so the parsing above can be
+    /// tested without a tailnet.
+    static func detectServe(
+        port: UInt16,
+        runner: (String, [String]) -> Data? = runCLI
+    ) -> ServeDetection {
+        var answered = false
+        for path in cliPaths where FileManager.default.isExecutableFile(atPath: path) {
+            guard let data = runner(path, ["serve", "status", "--json"]) else { continue }
+            if let base = parseServeStatus(data, port: port) { return .served(base) }
+            // `parseServeStatus` returns nil both for "valid status, nothing
+            // serving us" and for "output I cannot read". Only the first is a
+            // fact about serve, so only the first counts as having asked.
+            if (try? JSONSerialization.jsonObject(with: data)) != nil { answered = true }
+        }
+        return answered ? .notServed : .unknown
+    }
+
+    /// The base alone, for callers with nothing to decide -- `copyRemoteURL`
+    /// falls back to the bind either way, so "no serve" and "could not ask"
+    /// genuinely are the same answer there.
     static func detectServeBase(
         port: UInt16,
         runner: (String, [String]) -> Data? = runCLI
     ) -> String? {
-        for path in cliPaths where FileManager.default.isExecutableFile(atPath: path) {
-            guard let data = runner(path, ["serve", "status", "--json"]) else { continue }
-            if let base = parseServeStatus(data, port: port) { return base }
+        guard case .served(let base) = detectServe(port: port, runner: runner) else {
+            return nil
         }
-        return nil
+        return base
     }
 
     private static func runCLI(_ path: String, _ args: [String]) -> Data? {

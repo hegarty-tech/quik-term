@@ -78,6 +78,47 @@ final class RemotePublicURLTests: XCTestCase {
         // A CLI that fails or prints nothing degrades to "no serve".
         XCTAssertNil(RemotePublicURL.detectServeBase(port: 7677) { _, _ in nil })
     }
+
+    // MARK: - three-way detection
+
+    /// Fix round 2. `nil` used to mean all of "no CLI", "the CLI failed" and
+    /// "the CLI answered, nothing serves us" -- and the caller deleted its
+    /// remembered serve base on any of them. A login that beats `tailscaled`
+    /// to it therefore wiped the cache, and the *next* launch re-entered the
+    /// self-referential loop. Only a fact may retract, so detection has to
+    /// distinguish "no" from "I don't know".
+    func testAFailedQueryIsUnknownRatherThanNotServed() {
+        XCTAssertEqual(RemotePublicURL.detectServe(port: 7677) { _, _ in nil },
+                       .unknown)
+    }
+
+    func testAnAnswerWithNoMappingForOurPortIsNotServed() {
+        // Valid serve status, but it proxies a different port than ours.
+        let json = serveJSON(proxy: "http://127.0.0.1:9999")
+        let detection = RemotePublicURL.detectServe(port: 7677) { _, _ in json }
+        // Only asserts when a CLI is actually installed; without one there is
+        // nothing to run and `.unknown` is the right answer.
+        if detection != .unknown {
+            XCTAssertEqual(detection, .notServed)
+        }
+    }
+
+    /// Unreadable output is not a fact about serve either -- it is a fact about
+    /// our ability to ask, so it must not be allowed to retract anything.
+    func testUnreadableOutputIsUnknown() {
+        let garbage = Data("not json at all".utf8)
+        XCTAssertEqual(RemotePublicURL.detectServe(port: 7677) { _, _ in garbage },
+                       .unknown)
+    }
+
+    func testAMatchingMappingIsServed() {
+        let json = serveJSON()
+        let detection = RemotePublicURL.detectServe(port: 7677) { _, _ in json }
+        if detection != .unknown {
+            XCTAssertEqual(detection,
+                           .served("https://mac-studio.tail07292f.ts.net"))
+        }
+    }
 }
 
 /// Recognising *our own* remote address, which a browser tab must refuse to

@@ -587,8 +587,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             // in the answer -- and unconditionally, because a serve set up by
             // hand fronts us just as much as one we claimed, and `isOwnRemote`
             // has to recognise both.
-            let base = RemotePublicURL.detectServeBase(port: port)
-            DispatchQueue.main.async { self?.adoptServeBase(base) }
+            let detection = RemotePublicURL.detectServe(port: port)
+            DispatchQueue.main.async { self?.adoptServeBase(detection) }
         }
     }
 
@@ -598,28 +598,50 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func detectOwnRemoteServeBase() {
         let port = config.remote.port
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let base = RemotePublicURL.detectServeBase(port: port)
-            DispatchQueue.main.async { self?.adoptServeBase(base) }
+            let detection = RemotePublicURL.detectServe(port: port)
+            DispatchQueue.main.async { self?.adoptServeBase(detection) }
         }
     }
 
-    /// Puts a freshly detected serve base to work. Main thread.
+    /// Puts a detection result to work. Main thread.
     ///
-    /// Three things, in order, and each is load-bearing:
+    /// Three things, and each is load-bearing:
     ///
     /// 1. `ownRemoteServeBase`, which every later navigation is checked against.
     /// 2. The cache, so the *next* launch knows this before it restores tabs --
     ///    without which the check is nil-and-permissive at exactly the moment a
-    ///    persisted browser tab at our own URL is loaded. Detection reporting no
-    ///    serve clears it, so a mapping that goes away stops being refused.
-    /// 3. A sweep of what is already open. This is the backstop for the launch
-    ///    the cache cannot help with -- the first one ever -- and for a serve
+    ///    persisted browser tab at our own URL is loaded.
+    /// 3. A sweep of what is already open. The backstop for the launch the
+    ///    cache cannot help with -- the first one ever -- and for a serve
     ///    mapping that appears mid-session (`reloadConfig`, or the re-claim in
     ///    `claimTailscaleServe` itself). Without it a tab opened while the
     ///    address was unknown keeps the loop running.
-    func adoptServeBase(_ base: String?) {
-        ownRemoteServeBase = base
-        serveBaseCache.save(base)
+    ///
+    /// Only a *fact* may clear what we remember, which is why detection is
+    /// three-way. QuikTerm launches at login, and can easily get there before
+    /// `tailscaled` does; a Tailscale restart or a VPN toggle does the same
+    /// mid-session. Treating that failure as "nothing serves us" would delete
+    /// the cache, and the next launch would then seed nil, fail to recognise
+    /// the tailnet URL a persisted browser tab still holds, and re-enter the
+    /// loop -- reached by an ordinary login race rather than anything exotic.
+    ///
+    /// The asymmetry only points one way. A stale base costs one false refusal
+    /// of one URL, explained in the pane and editable in the URL bar. A cleared
+    /// base costs re-entering the loop that forced a force-quit. So `.unknown`
+    /// changes nothing and lets the seeded value stand.
+    func adoptServeBase(_ detection: RemotePublicURL.ServeDetection) {
+        switch detection {
+        case .served(let base):
+            ownRemoteServeBase = base
+            serveBaseCache.save(base)
+        case .notServed:
+            // A fact, so it may retract: a serve mapping that has genuinely
+            // gone away must stop being refused rather than be refused forever.
+            ownRemoteServeBase = nil
+            serveBaseCache.save(nil)
+        case .unknown:
+            break
+        }
         refuseOwnRemoteTabs()
     }
 

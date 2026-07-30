@@ -367,7 +367,7 @@ final class OwnRemoteServeBaseSeedTests: XCTestCase {
         navigate(browser(tab)!, to: Self.servedURL)
         XCTAssertNil(browser(tab)?.refusedURL, "not known to be ours yet")
 
-        delegate.adoptServeBase(Self.servedBase)
+        delegate.adoptServeBase(.served(Self.servedBase))
 
         XCTAssertEqual(browser(tab)?.refusedURL?.absoluteString, Self.servedURL)
     }
@@ -380,25 +380,58 @@ final class OwnRemoteServeBaseSeedTests: XCTestCase {
         let other = delegate.newBrowserTab(url: nil)
         navigate(browser(other)!, to: "http://127.0.0.1:2/")
 
-        delegate.adoptServeBase(Self.servedBase)
+        delegate.adoptServeBase(.served(Self.servedBase))
 
         XCTAssertNil(browser(other)?.refusedURL)
         XCTAssertEqual(delegate.tabManager.tabs.count, 2)
     }
 
     /// Adopting is what makes the *next* launch deterministic, so it has to
-    /// write -- and a serve mapping that goes away has to stop being refused
-    /// rather than being refused forever.
-    func testAdoptingPersistsTheBaseAndClearingRemovesIt() {
+    /// write -- and a serve mapping that genuinely went away has to stop being
+    /// refused rather than being refused forever.
+    func testAdoptingPersistsTheBaseAndAFactRetractsIt() {
         let (delegate, cache) = makeDelegate()
 
-        delegate.adoptServeBase(Self.servedBase)
+        delegate.adoptServeBase(.served(Self.servedBase))
         XCTAssertEqual(cache.load(), Self.servedBase)
         XCTAssertEqual(delegate.ownRemoteServeBase, Self.servedBase)
 
-        delegate.adoptServeBase(nil)
+        delegate.adoptServeBase(.notServed)
         XCTAssertNil(cache.load(), "a serve that went away is not refused forever")
         XCTAssertNil(delegate.ownRemoteServeBase)
+    }
+
+    /// Fix round 2. The failure that re-armed the Critical by an ordinary
+    /// route: QuikTerm launches at login before `tailscaled` is ready (or
+    /// during a Tailscale restart, or a VPN toggle), detection cannot ask, and
+    /// treating that as "nothing serves us" deleted the cache. *That* launch
+    /// was fine -- the seed came from the previous one -- but the next seeded
+    /// nil, the persisted tab's tailnet URL matched nothing, and the loop
+    /// fired.
+    func testAFailedQueryLeavesTheRememberedBaseAlone() {
+        let (delegate, cache) = makeDelegate()
+        cache.save(Self.servedBase)
+        delegate.seedOwnRemoteServeBase()
+
+        delegate.adoptServeBase(.unknown)
+
+        XCTAssertEqual(cache.load(), Self.servedBase,
+                       "\"I could not ask\" must not delete what we knew")
+        XCTAssertEqual(delegate.ownRemoteServeBase, Self.servedBase,
+                       "and the seeded value must stand for this session")
+    }
+
+    /// And the refusal still holds across such a launch, which is the point.
+    func testRestoreStillRefusesAfterAFailedQuery() {
+        let (delegate, cache) = makeDelegate()
+        cache.save(Self.servedBase)
+        delegate.seedOwnRemoteServeBase()
+        delegate.adoptServeBase(.unknown)
+
+        let tab = delegate.restoreTab(
+            from: TabSession(cwd: NSHomeDirectory(), browserURL: Self.servedURL))
+
+        XCTAssertEqual(browser(tab)?.refusedURL?.absoluteString, Self.servedURL)
     }
 
     /// Sweeping repeatedly must not re-load the explanation page or recurse:
@@ -409,7 +442,7 @@ final class OwnRemoteServeBaseSeedTests: XCTestCase {
         let tab = delegate.newBrowserTab(url: nil)
         navigate(browser(tab)!, to: Self.servedURL)
 
-        delegate.adoptServeBase(Self.servedBase)
+        delegate.adoptServeBase(.served(Self.servedBase))
         XCTAssertTrue(browser(tab)!.refuseIfOwnRemote(), "still ours")
         XCTAssertEqual(browser(tab)?.refusedURL?.absoluteString, Self.servedURL)
     }

@@ -14,9 +14,21 @@ import QuikTermControl
 ///
 /// A cache, deliberately: it is written from detection, never by the user, and
 /// losing it costs one launch of the sweep in `AppDelegate.adoptServeBase`
-/// rather than any correctness. Detection reporting *no* serve clears it, so a
-/// mapping that goes away stops being refused rather than being refused
-/// forever.
+/// rather than any correctness.
+///
+/// What clears it is the subtle part. Detection is three-way
+/// (`RemotePublicURL.ServeDetection`) precisely so that only
+/// `.notServed` -- the CLI answered, and nothing serves our port -- may remove
+/// this file. `.unknown` (no CLI, the CLI failed, unreadable output) must leave
+/// it alone: QuikTerm launches at login and can easily beat `tailscaled` to it,
+/// and a Tailscale restart or VPN toggle does the same mid-session. Clearing on
+/// that guess would leave the *next* launch seeding nil, failing to recognise
+/// the tailnet URL a persisted browser tab still holds, and re-entering the
+/// loop this whole mechanism exists to prevent.
+///
+/// So the file is deliberately biased towards keeping a stale value: a stale
+/// base costs one false refusal of one URL, explained in the pane and editable
+/// in the URL bar, while a missing one costs a force-quit.
 public final class RemoteServeBaseCache {
     private let url: URL
 
