@@ -87,7 +87,20 @@ final class RemoteBroker {
     /// one, an explicit `list`, and the broadcast — carries the same
     /// `edge`.
     fileprivate func sessionsMessage() -> RemoteServerMessage {
-        .sessions(facade.listTabs(), edge: edge)
+        .sessions(Self.remoteVisibleTabs(facade.listTabs()), edge: edge)
+    }
+
+    /// Browser tabs are local: there is no pty to stream, and mirroring
+    /// whatever page is open onto whatever device happens to be attached is
+    /// not something the user asked for. This is the only gate between
+    /// `listTabs()` and the wire, and `ControlRouter` does not use it, so
+    /// `quikterm list` still shows browser tabs locally.
+    ///
+    /// Positions are deliberately left as the desktop numbered them. The
+    /// client never reads `position` (see `parseSessions` in state.js), so
+    /// renumbering would be churn with no observable effect.
+    static func remoteVisibleTabs(_ tabs: [TabInfo]) -> [TabInfo] {
+        tabs.filter { $0.kind != TabInfo.browserKind }
     }
 
     /// Protocol v2: stream-multiplexed binary frames, colours/layout in
