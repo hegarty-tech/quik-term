@@ -370,6 +370,67 @@ final class CommandPaletteActionTests: XCTestCase {
     }
 }
 
+/// Bookmarks in the palette (Task 9). `CommandPaletteView.PaletteEntry` is
+/// the desktop-only enum -- distinct from the wire `PalettePayload` that
+/// `AppControlFacade.paletteEntries()` builds -- so these tests exercise the
+/// view directly rather than anything remote-reachable.
+final class CommandPaletteBookmarkTests: XCTestCase {
+    private var palette: CommandPaletteView!
+    private let marks = [
+        Bookmark(name: "Docs", url: "https://example.test/docs"),
+        Bookmark(name: "Status Page", url: "https://status.example.test"),
+    ]
+
+    override func setUp() {
+        super.setUp()
+        palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(commands: [PaletteCommand(name: "Status", command: "git status")],
+                        bookmarks: marks)
+        palette.layoutSubtreeIfNeeded()
+    }
+
+    private func sendCommand(_ selector: Selector) {
+        _ = palette.control(palette.searchField, textView: NSTextView(),
+                            doCommandBy: selector)
+    }
+
+    func testBookmarksListedInTheirOwnGroup() {
+        XCTAssertEqual(palette.groups.map(\.title), ["Your Commands", "Bookmarks"])
+        XCTAssertEqual(palette.groups[1].entries.map(\.name), ["Docs", "Status Page"])
+    }
+
+    func testBookmarkDetailShowsTheURL() {
+        let entry = palette.groups[1].entries[0]
+        XCTAssertEqual(entry.detail, "open bookmark — https://example.test/docs")
+    }
+
+    func testFilterMatchesBookmarksByNameOrURL() {
+        palette.searchField.stringValue = "status.example"
+        palette.refilter()
+        XCTAssertEqual(palette.filtered.map(\.name), ["Status Page"])
+    }
+
+    func testSelectingABookmarkDismissesAndCallsOnOpenBookmark() {
+        var opened: Bookmark?
+        palette.onOpenBookmark = { opened = $0 }
+        sendCommand(#selector(NSResponder.moveDown(_:))) // off "Status" onto "Docs"
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(opened, marks[0])
+        XCTAssertFalse(palette.isActive)
+    }
+
+    /// Bookmarks aren't authored in the palette, so cmd+delete on one is a
+    /// no-op rather than silently deleting from `bookmarkStore` -- deleting
+    /// a bookmark is only ever done from the ▾ bookmarks menu's own UI
+    /// (out of this view's scope).
+    func testDeletingABookmarkIsANoOp() {
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        palette.deleteSelected()
+        XCTAssertEqual(palette.groups.last?.entries.map(\.name), ["Docs", "Status Page"])
+    }
+}
+
 final class PaletteActionCoverageTests: XCTestCase {
     func testPaletteActionsCoverAllMenuCapabilities() {
         let delegate = AppDelegate()

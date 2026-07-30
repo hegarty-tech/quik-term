@@ -577,24 +577,70 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             toggleFileBrowser()
             return true
         }
+        if flags == [.command, .shift], chars == "t" {
+            newBrowserTab(url: nil)
+            return true
+        }
         if flags == .command {
             switch chars {
             case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
             case "w": tabManager.closeActivePaneOrTab(); return true
             case "q": NSApp.terminate(nil); return true
+            case "l":
+                // Unclaimed outside a browser tab: nothing else binds cmd+l.
+                guard let browser = tabManager.activeTab?.panes.first?.paneBrowser
+                else { return false }
+                browser.focusURLBar()
+                return true
+            case "r":
+                // Unclaimed outside a browser tab: cmd+r is otherwise free
+                // (the status menu's "Reload Config" key equivalent only
+                // matters while that menu is open, which is a separate
+                // event-tracking loop from this monitor).
+                guard let browser = tabManager.activeTab?.panes.first?.paneBrowser
+                else { return false }
+                browser.reload()
+                return true
             case "d":
+                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                    guard let url = browser.currentURL else { return true }
+                    presentBookmarkSheet(url: url, suggestedName: nil)
+                    return true
+                }
                 splitAndFocus(sideBySide: true)
                 return true
             case "]", "[":
+                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                    chars == "]" ? browser.goForward() : browser.goBack()
+                    return true
+                }
                 guard let tab = tabManager.activeTab, let pane = tab.activePane
                 else { return true }
                 focusPane(tab.pane(after: pane, offset: chars == "]" ? 1 : -1))
                 return true
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
                 tabManager.select(index: Int(chars)! - 1); return true
-            case "=", "+": zoomActivePane(steps: 1); return true
-            case "-": zoomActivePane(steps: -1); return true
-            case "0": zoomActivePane(steps: 0); return true
+            case "=", "+":
+                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                    browser.zoom(steps: 1)
+                    return true
+                }
+                zoomActivePane(steps: 1)
+                return true
+            case "-":
+                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                    browser.zoom(steps: -1)
+                    return true
+                }
+                zoomActivePane(steps: -1)
+                return true
+            case "0":
+                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                    browser.zoom(steps: 0)
+                    return true
+                }
+                zoomActivePane(steps: 0)
+                return true
             case "h": toggleHelp(); return true
             default: return false
             }
@@ -604,6 +650,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return true
         }
         if flags == [.command, .shift], chars == "d" {
+            // splitAndFocus itself refuses when the active pane has no
+            // surface, so this can't splice a terminal pane into a
+            // browser tab -- it just silently does nothing there. cmd+d
+            // (above) already routes to bookmarking in that case; cmd+shift+d
+            // has no browser meaning of its own.
             splitAndFocus(sideBySide: false)
             return true
         }
@@ -660,7 +711,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         ensureCommandPalette().present(
             commands: paletteCommands, savedTabs: savedTabs,
-            actions: paletteActions())
+            actions: paletteActions(), bookmarks: bookmarkStore.load())
     }
 
     /// The menu bar's capabilities, mirrored as palette entries. Built
@@ -756,6 +807,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         palette.onSaveTab = { [weak self] name in
             self?.saveActiveTab(named: name)
         }
+        palette.onOpenBookmark = { [weak self] mark in
+            guard let self, let url = URL(string: mark.url) else { return }
+            self.navigateOrOpenBookmark(url)
+        }
         palette.currentTabName = { [weak self] in
             self?.tabManager.activeTab?.displayTitle
         }
@@ -795,9 +850,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         return tab
     }
 
-    /// Opens a new browser tab, optionally navigating it to `url`. Used both
-    /// for restoring a persisted browser tab and (in a later task) for
-    /// opening one interactively.
+    /// Opens a new browser tab, optionally navigating it to `url`. Used for
+    /// restoring a persisted browser tab, cmd+shift+t, the "New Browser Tab"
+    /// menu item, and opening a bookmark when no browser tab is active.
     @discardableResult
     func newBrowserTab(url: URL?) -> Tab {
         let pane = BrowserPaneView(tokens: peerTokens)
@@ -809,9 +864,72 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             self?.refreshTabBar()
         }
         pane.onURLChange = { [weak self] _ in self?.persistSession() }
+        pane.onBookmarkRequested = { [weak self] url, suggested in
+            self?.presentBookmarkSheet(url: url, suggestedName: suggested)
+        }
+        pane.onShowBookmarks = { [weak self] in self?.showBookmarksMenu(for: pane) }
         if let url { pane.load(url) }
         refreshTabBar()
         return tab
+    }
+
+    /// Adding a bookmark: a sheet pre-filled with the page title, and an
+    /// explicit line when a peer token was moved to the keychain so the
+    /// stripping is never silent -- the URL bar itself already never shows
+    /// a token (see `BrowserPaneView.observeWebView`), but a token silently
+    /// dropped here without a word would be surprising in its own way.
+    func presentBookmarkSheet(url: URL, suggestedName: String?) {
+        let (bare, token) = PeerTokenURL.split(url)
+        if let token {
+            peerTokens.setToken(token, for: PeerTokenURL.origin(of: bare))
+        }
+        let alert = NSAlert()
+        alert.messageText = "Add Bookmark"
+        alert.informativeText = token == nil
+            ? bare.absoluteString
+            : "\(bare.absoluteString)\n\nThis QuikTerm's access token was saved to your keychain and left out of the bookmark."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = suggestedName ?? bare.host ?? bare.absoluteString
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var marks = bookmarkStore.load()
+        marks.append(Bookmark(name: field.stringValue, url: bare.absoluteString))
+        bookmarkStore.save(marks)
+    }
+
+    /// The bookmarks (▾) button: a plain menu, navigating on click.
+    func showBookmarksMenu(for pane: BrowserPaneView) {
+        let menu = NSMenu()
+        for mark in bookmarkStore.load() {
+            let item = NSMenuItem(title: mark.name, action: #selector(openBookmark(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = mark.url
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            menu.addItem(NSMenuItem(title: "No bookmarks yet", action: nil, keyEquivalent: ""))
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    /// Navigates the active browser pane if there is one, else opens a new
+    /// browser tab -- shared by the ▾ menu and the palette's bookmark rows.
+    @objc func openBookmark(_ sender: NSMenuItem) {
+        guard let string = sender.representedObject as? String,
+              let url = URL(string: string) else { return }
+        navigateOrOpenBookmark(url)
+    }
+
+    func navigateOrOpenBookmark(_ url: URL) {
+        if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+            browser.load(url)
+        } else {
+            newBrowserTab(url: url)
+        }
     }
 
     /// Snapshots the active tab (splits, directories, running commands,
@@ -925,7 +1043,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let palette = ensureCommandPalette()
         if !palette.isActive {
             palette.present(commands: paletteCommands, savedTabs: savedTabs,
-                            actions: paletteActions())
+                            actions: paletteActions(), bookmarks: bookmarkStore.load())
         }
         palette.beginSaveTab(existing: nil)
     }
@@ -945,7 +1063,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         persistSession()
     }
 
+    /// The only production caller of `TabManager.splitActivePane` — the
+    /// guard lives here, not at each chord site, so cmd+d, cmd+shift+d, and
+    /// any future caller all get it for free. A browser tab's pane has no
+    /// `paneSurface` (see `PaneBrowserAccessor`), so this is also how a
+    /// browser tab is kept to exactly one pane without duplicating the
+    /// `paneBrowser` check everywhere splitting can be requested.
     func splitAndFocus(sideBySide: Bool) {
+        guard tabManager.activeTab?.activePane?.paneSurface != nil else { return }
         let pane = tabManager.splitActivePane(
             cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
         // Defer one runloop tick so the new surface is attached to the
@@ -987,6 +1112,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                                     action: #selector(togglePanel), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        let browserItem = NSMenuItem(title: "New Browser Tab",
+                                     action: #selector(newBrowserTabMenuAction),
+                                     keyEquivalent: "")
+        browserItem.target = self
+        menu.addItem(browserItem)
 
         let edgeMenu = NSMenu()
         for edge in Edge.allCases {
@@ -1060,6 +1191,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                                 action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         return menu
+    }
+
+    @objc func newBrowserTabMenuAction() {
+        newBrowserTab(url: nil)
     }
 
     @objc func togglePanel() {

@@ -34,6 +34,17 @@ final class HelpViewTests: XCTestCase {
         }
     }
 
+    /// Every chord Task 9 wired up (cmd+l, cmd+r, cmd+shift+t, cmd+opt+i,
+    /// and cmd+d's contextual meaning) must be documented -- an
+    /// undocumented contextual chord is a trap.
+    func testBrowserSectionDocumentsEveryChord() {
+        let hay = haystack(.default)
+        for needle in ["cmd+shift+t", "cmd+l", "cmd+r", "cmd+opt+i",
+                       "bookmark this page"] {
+            XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
+        }
+    }
+
     func testSectionsReflectUserConfig() {
         var config = QuikConfig.default
         config.hotkey = "cmd+f12"
