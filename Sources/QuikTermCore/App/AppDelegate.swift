@@ -395,6 +395,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         sessionStore.scheduleSave(snapshotSession(captureCommands: true))
     }
 
+    /// `persistSession` for a browser pane's URL changes.
+    ///
+    /// `scheduleSave` debounces the *write*, but `snapshotSession` runs
+    /// synchronously in front of it and walks every pane in every tab. The
+    /// `url` KVO is not a navigation counter: `history.replaceState` fires it
+    /// too, QuikTerm's own remote client calls `replaceState` on every load,
+    /// and a single-page app calls it while you scroll -- so this used to run
+    /// a full snapshot per frame.
+    ///
+    /// Coalesced rather than switched to `captureCommands: false`, because
+    /// the commandless snapshot would be the one left on disk: it wins the
+    /// debounce race against the heartbeat's `captureCommands: true` save and
+    /// then sits there until the next heartbeat, so a crash in that window
+    /// would restore the tabs without the commands that were running. The
+    /// leading edge keeps a real navigation as prompt as it was.
+    lazy var browserURLPersist = CoalescingTrigger(interval: 1.0) {
+        [weak self] in self?.persistSession()
+    }
+
     /// GCD-backed scheduler for run --wait polling.
     private final class MainQueueScheduler: ControlScheduling {
         func after(_ seconds: Double, _ work: @escaping () -> Void) {
@@ -914,10 +933,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         tab.title = "Browser"
         pane.onTitleChange = { [weak self, weak tab] title in
             guard let tab else { return }
-            tab.title = (title?.isEmpty == false) ? title! : "Browser"
+            let new = (title?.isEmpty == false) ? title! : "Browser"
+            // `refreshTabBar` tears down and rebuilds every tab item and its
+            // Auto Layout, and a page is free to animate `document.title`
+            // (unread counts, timers, spinners) as fast as it likes. The KVO
+            // fires per assignment, not per distinct value, so the guard is
+            // what keeps that off the tab bar.
+            guard new != tab.title else { return }
+            tab.title = new
             self?.refreshTabBar()
         }
-        pane.onURLChange = { [weak self] _ in self?.persistSession() }
+        pane.onURLChange = { [weak self] _ in self?.browserURLPersist.fire() }
         pane.onBookmarkRequested = { [weak self] url, suggested in
             self?.presentBookmarkSheet(url: url, suggestedName: suggested)
         }
@@ -1178,7 +1204,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         guard let pane, let panelController else { return }
         tabManager.activeTab?.activePane = pane
         panelController.preferredFirstResponder = pane
-        panelController.panel.makeFirstResponder(pane)
+        panelController.panel.makeFirstResponderIfNeeded(pane)
         // makeFirstResponder no-ops when AppKit already considers the pane
         // first responder, skipping becomeFirstResponder — re-assert the
         // ghostty-level focus so keyboard input actually lands there.
