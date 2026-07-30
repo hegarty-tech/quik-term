@@ -268,11 +268,22 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
     /// user before the panel is even up. It also cannot be missed the way a
     /// beep or a log line can -- the requirement was not to leave the user
     /// staring at a blank page.
+    ///
+    /// The state moves synchronously (so `currentURL`, the URL bar and every
+    /// caller see the refusal at once) but the page itself is loaded on the
+    /// next main-queue turn. Two of the three callers are WebKit delegate
+    /// callbacks, and starting a load from inside one -- particularly from the
+    /// `decidePolicyFor` decision handler -- is a known way to have the load
+    /// silently dropped. A dropped explanation page would leave the pane blank,
+    /// which is the one outcome this whole mechanism exists to avoid.
     private func refuse(_ url: URL) {
         refusedURL = url
-        webView.stopLoading()
-        webView.loadHTMLString(Self.ownRemoteRefusalHTML(for: url), baseURL: nil)
         urlField.stringValue = url.absoluteString
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.refusedURL == url, !self.isClosed else { return }
+            self.webView.stopLoading()
+            self.webView.loadHTMLString(Self.ownRemoteRefusalHTML(for: url), baseURL: nil)
+        }
     }
 
     /// The refusal page. Static and pure so its wording can be tested without
@@ -441,6 +452,18 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
         if navigationAction.targetFrame?.isMainFrame ?? true {
             refuse(bare)
         }
+    }
+
+    /// The last line: whatever actually committed, check it.
+    ///
+    /// `decidePolicyFor` above is re-invoked for a main-frame redirect in
+    /// practice, but WebKit does not *guarantee* it -- and that policy is the
+    /// only thing standing between an already-loaded page and a 30x into the
+    /// loop. Checking the committed URL costs one comparison per navigation and
+    /// does not care how the URL got here, so it covers redirects and anything
+    /// else that slips past the action policy with a single check.
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        refuseIfOwnRemote()
     }
 
     // MARK: WKUIDelegate
