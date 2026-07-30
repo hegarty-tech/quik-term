@@ -1170,7 +1170,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     func focusPane(_ pane: NSView?) {
-        guard let pane else { return }
+        // `panelController` is an implicitly-unwrapped optional that's always
+        // set in production (a real window exists before any pane can be
+        // focused); nil-check it anyway so a test harness without one (no
+        // window, no real focus to give) no-ops instead of crashing on the
+        // deferred call from `splitAndFocus`.
+        guard let pane, let panelController else { return }
         tabManager.activeTab?.activePane = pane
         panelController.preferredFirstResponder = pane
         panelController.panel.makeFirstResponder(pane)

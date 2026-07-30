@@ -164,6 +164,16 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertTrue(delegate.handleShortcut(keyEvent("0", .command)))
     }
 
+    /// cmd+shift+= (and cmd+shift+plus, the same physical chord on most
+    /// layouts) is the browser tab's other route to page zoom -- untested
+    /// since Task 9, unlike its cmd+=/-/0 siblings above.
+    func testCmdShiftEqualsZoomsTheBrowserPageInABrowserTab() {
+        let delegate = makeDelegate()
+        _ = addBrowserTab(to: delegate)
+        XCTAssertTrue(delegate.handleShortcut(keyEvent("=", [.command, .shift])))
+        XCTAssertTrue(delegate.handleShortcut(keyEvent("+", [.command, .shift])))
+    }
+
     // MARK: - cmd+shift+t opens a browser tab
 
     func testCmdShiftTOpensABrowserTab() {
@@ -425,5 +435,40 @@ final class BrowserPaneResponderTests: XCTestCase {
     /// live libghostty surface, which this suite cannot build).
     private final class FocusableView: NSView {
         override var acceptsFirstResponder: Bool { true }
+    }
+
+    /// The other half of `newBrowserTab`: with no URL supplied (a fresh
+    /// cmd+shift+t tab), it focuses the URL bar instead of the web view.
+    /// Reaching that through the real `AppDelegate` call needs `contentView`
+    /// wired into an actual window and `tabManager.onChange` wired to
+    /// `tabsDidChange()` -- both are set up by the app at launch, neither by
+    /// `BrowserTabWiringTests`'s harnesses, so this test assembles them by
+    /// hand rather than adding an untested seam to the shared helpers.
+    func testFreshBrowserTabFocusesTheURLBar() {
+        let window = window()
+        let delegate = AppDelegate()
+        delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        delegate.contentView = PanelContentView(tabBar: TabBarView())
+        delegate.contentView.frame = window.contentView!.bounds
+        window.contentView?.addSubview(delegate.contentView)
+        delegate.panelController = PanelController(
+            config: .default, thickness: (450, 650))
+        delegate.tabManager.onChange = { [weak delegate] in delegate?.tabsDidChange() }
+        BrowserTabWiringTests.redirectStores(delegate)
+
+        let tab = delegate.newBrowserTab(url: nil)
+        let pane = tab.panes[0].paneBrowser!
+
+        // `NSTextField.becomeFirstResponder` hands off to a shared field
+        // editor rather than becoming first responder itself, so identity
+        // against the (private) url field isn't available -- assert on the
+        // field editor instead: it conforms to `NSText` (a `WKWebView`'s
+        // internal responder does not) and, like the web view in
+        // `testFocusingThePaneForwardsIntoTheWebView` above, is hosted as a
+        // descendant of the pane.
+        XCTAssertTrue(window.firstResponder is NSText,
+                      "a fresh browser tab should focus the URL field's "
+                      + "field editor, not the web view")
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: pane) == true)
     }
 }
