@@ -322,6 +322,26 @@ final class TabManagerTests: XCTestCase {
         XCTAssertEqual(tab.displayTitle, "Terminal")
     }
 
+    /// A browser tab has no cwd, so it used to fall through the shell-title
+    /// salvage above straight to the hardcoded "Terminal" -- this pins the
+    /// fix: its own title (page title, or "Browser" before one loads) wins.
+    func testDisplayTitleUsesTitleForABrowserTab() {
+        let m = makeManager()
+        let tab = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+        tab.title = "Example Domain"
+        XCTAssertEqual(tab.displayTitle, "Example Domain")
+    }
+
+    /// customName still wins over the page title for a browser tab, exactly
+    /// as it does over a terminal tab's cwd.
+    func testDisplayTitlePrefersCustomNameOverBrowserTitle() {
+        let m = makeManager()
+        let tab = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+        tab.title = "Example Domain"
+        tab.customName = "Docs"
+        XCTAssertEqual(tab.displayTitle, "Docs")
+    }
+
     func testSplitSpecificPaneSplitsThatPaneNotTheActiveOne() {
         let manager = TabManager(viewFactory: { _ in NSView() })
         let tab = manager.newTab(cwd: nil)

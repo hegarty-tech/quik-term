@@ -334,7 +334,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func snapshotSession(captureCommands: Bool = false) -> SessionState {
         var state = SessionState.default
         state.tabs = tabManager.tabs.map { tab in
-            if let browser = tab.panes.first?.paneBrowser {
+            if tab.isBrowser, let browser = tab.panes.first?.paneBrowser {
                 // cwd stays required in the file format, so browser tabs
                 // record home and are recognised by browserURL instead.
                 return TabSession(
