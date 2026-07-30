@@ -6,7 +6,7 @@ import WebKit
 /// Deliberately *not* a `PaneContainer`: it has no `GhosttySurfaceView`, so
 /// `paneSurface` returns nil for it, which every existing pane call site
 /// already tolerates.
-public final class BrowserPaneView: NSView {
+public final class BrowserPaneView: NSView, WKUIDelegate {
     private static let barHeight: CGFloat = 30
 
     private let webView: WKWebView
@@ -22,6 +22,9 @@ public final class BrowserPaneView: NSView {
     /// (url, suggested name) — the page title makes the default name.
     public var onBookmarkRequested: ((URL, String?) -> Void)?
     public var onShowBookmarks: (() -> Void)?
+    /// Whether `close()` has run -- the observable half of a teardown whose
+    /// real effect (WebKit stopping the page) this process cannot assert on.
+    public private(set) var isClosed = false
 
     /// The token-free URL, which is what gets bookmarked and persisted. The
     /// page scrubs its own fragment via replaceState, so `webView.url` is
@@ -38,6 +41,11 @@ public final class BrowserPaneView: NSView {
 
         webView.allowsBackForwardNavigationGestures = true
         webView.isInspectable = true          // macOS 13.3+; target is 14
+        // Without a uiDelegate, WKWebView silently drops every
+        // `createWebViewWith:` and every JS dialog -- so target="_blank"
+        // links and window.open() do nothing at all. See the delegate
+        // methods at the bottom of this file.
+        webView.uiDelegate = self
         addSubview(webView)
 
         backButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")
@@ -66,7 +74,9 @@ public final class BrowserPaneView: NSView {
         bookmarksButton.action = #selector(bookmarksClicked)
         addSubview(bookmarksButton)
 
-        urlField.placeholderString = "Search or enter address"
+        // "Enter address", not "Search or ...": search is out of scope, and a
+        // placeholder promising it made unparseable input look broken.
+        urlField.placeholderString = "Enter address"
         urlField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         urlField.target = self
         urlField.action = #selector(urlEntered)
@@ -77,6 +87,26 @@ public final class BrowserPaneView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
+
+    // MARK: first responder
+
+    // Every focus path in the app targets the *pane*
+    // (`PanelContentView.setTerminalView(_:focus:)`,
+    // `PanelController.preferredFirstResponder`, `AppDelegate.focusPane`), and
+    // a bare `NSView` accepts the role without doing anything with it: it
+    // takes first responder happily (`makeFirstResponder` only asks
+    // `becomeFirstResponder`, never `acceptsFirstResponder`) and then drops
+    // every keystroke, so the browser tab was keyboard-dead until it was
+    // clicked. Forwarding to the web view, the same shape as `PaneContainer`
+    // forwarding to its surface, is what makes typing, space and arrows reach
+    // the page. `acceptsFirstResponder` matters for the paths that *do* ask:
+    // click-to-focus and the key-view loop.
+
+    public override var acceptsFirstResponder: Bool { true }
+
+    public override func becomeFirstResponder() -> Bool {
+        window?.makeFirstResponder(webView) ?? false
+    }
 
     // MARK: layout
 
@@ -125,6 +155,21 @@ public final class BrowserPaneView: NSView {
         urlField.selectText(nil)
     }
 
+    /// Stops the page when its tab closes. WebKit's own teardown is delayed,
+    /// so without this a closed browser tab keeps running JS -- and keeps
+    /// playing audio and video -- for as long as the web view survives.
+    /// Navigating to about:blank (not just `stopLoading()`) is what actually
+    /// tears the media elements down.
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        // Dropped first: the about:blank navigation below would otherwise
+        // report a URL/title change for a tab that no longer exists.
+        observations = []
+        webView.stopLoading()
+        webView.load(URLRequest(url: URL(string: "about:blank")!))
+    }
+
     /// Fires `onBookmarkRequested` with the *raw* URL (token intact, if
     /// present) and the page title — the one path to bookmarking, shared by
     /// the ★ button and cmd+d, so both report a moved-to-keychain token
@@ -154,7 +199,13 @@ public final class BrowserPaneView: NSView {
     @objc private func bookmarkClicked() { requestBookmark() }
 
     @objc private func urlEntered() {
-        guard let url = URLBarInput.url(from: urlField.stringValue) else { return }
+        guard let url = URLBarInput.url(from: urlField.stringValue) else {
+            // There is no search provider (out of scope), so anything that
+            // isn't a URL cannot be acted on -- say so rather than swallowing
+            // the return key silently.
+            NSSound.beep()
+            return
+        }
         load(url)
     }
 
@@ -182,5 +233,72 @@ public final class BrowserPaneView: NSView {
                 self?.forwardButton.isEnabled = webView.canGoForward
             },
         ]
+    }
+
+    // MARK: WKUIDelegate
+
+    /// A browser tab holds exactly one web view (design: "no multiple web
+    /// views inside one tab"), so a request for a new window navigates this
+    /// one instead. Returning nil without loading anything is what WebKit
+    /// does by default when there is no `uiDelegate` at all, and it makes
+    /// every `target="_blank"` link and `window.open()` a dead click.
+    public func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        // A bare `window.open()` -- no URL, or about:blank for a window the
+        // script means to write into itself -- must be ignored rather than
+        // navigated to: replacing the page the user is reading with a blank
+        // one would be worse than the dead click this fixes.
+        guard let url = navigationAction.request.url,
+              url.absoluteString != "about:blank" else { return nil }
+        webView.load(navigationAction.request)
+        return nil
+    }
+
+    /// The JS dialogs. Unimplemented, WebKit drops them: `alert()` never
+    /// appears and `confirm()`/`prompt()` resolve as if cancelled, which reads
+    /// as a broken page. Deliberately minimal -- an NSAlert each, no chrome.
+    public func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        completionHandler()
+    }
+
+    public func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+
+    public func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        NSApp.activate(ignoringOtherApps: true)
+        // Cancel means nil, not "" -- an empty string is a value the page
+        // would treat as the user having answered.
+        completionHandler(
+            alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
     }
 }

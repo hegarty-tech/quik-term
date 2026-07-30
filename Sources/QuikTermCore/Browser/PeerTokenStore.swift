@@ -72,7 +72,9 @@ public final class KeychainPeerTokenStore: PeerTokenStoring {
     }
 }
 
-/// Test double, and the fallback if the Keychain is unavailable.
+/// Test double for `PeerTokenStoring`. Not a production fallback: when the
+/// Keychain is unavailable `KeychainPeerTokenStore` logs and reports no token,
+/// which loads the bare origin (see the design's "Error handling").
 public final class InMemoryPeerTokenStore: PeerTokenStoring {
     private var tokens: [String: String] = [:]
 

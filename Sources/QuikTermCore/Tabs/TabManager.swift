@@ -412,7 +412,13 @@ public final class TabManager {
 
     public func closeTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
-        tabs.remove(at: index)
+        let closed = tabs.remove(at: index)
+        // The one place a tab leaves the app, so the one place a browser pane
+        // can be told to stop: WebKit's dealloc is delayed, and until it runs
+        // a closed browser tab keeps executing JS and playing audio. A
+        // terminal pane needs nothing here -- closing its surface tears the
+        // pty down through ghostty.
+        for pane in closed.panes { pane.paneBrowser?.close() }
         if tabs.isEmpty {
             activeIndex = 0
         } else if activeIndex >= tabs.count {

@@ -32,6 +32,23 @@ final class URLBarInputTests: XCTestCase {
                        "https://example.com/docs#install")
     }
 
+    /// An IPv6 literal is bracketed in a URL. Splitting the bracketed form on
+    /// ":" cannot find the host -- `"::1".split(separator: ":")` drops the
+    /// empty subsequences and yields `["1"]` -- which is why the loopback
+    /// check needs the bracket case rather than a bare `== "::1"`.
+    func testBracketedIPv6LoopbackGetsHTTP() {
+        XCTAssertEqual(URLBarInput.url(from: "[::1]:8443")?.absoluteString,
+                       "http://[::1]:8443")
+        XCTAssertEqual(URLBarInput.url(from: "[::1]:8443/status")?.absoluteString,
+                       "http://[::1]:8443/status")
+    }
+
+    /// A non-loopback IPv6 literal keeps https, and stays bracketed.
+    func testBracketedIPv6NonLoopbackGetsHTTPS() {
+        XCTAssertEqual(URLBarInput.url(from: "[fd7a::1]:8443")?.absoluteString,
+                       "https://[fd7a::1]:8443")
+    }
+
     func testRejectsEmptyAndWhitespace() {
         XCTAssertNil(URLBarInput.url(from: ""))
         XCTAssertNil(URLBarInput.url(from: "   "))
