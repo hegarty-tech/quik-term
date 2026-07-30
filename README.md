@@ -381,6 +381,16 @@ enough for the agent to discover the rest:
 
 `cmd+click` opens detected URLs (and OSC 8 hyperlinks, e.g. from
 `ls --hyperlink=auto`) in their default app, with focus handed over.
+Holding `cmd` underlines the link under the pointer.
+
+**This works inside full-screen TUIs too** — vim, tmux, Claude Code. Such
+programs turn on mouse reporting and would normally take every click,
+which upstream ghostty only lets you override by also holding `shift`.
+QuikTerm reserves `cmd` for the terminal instead, the way Terminal.app and
+iTerm2 do, so one gesture behaves the same at a shell prompt and inside a
+TUI. A cmd-clicked link is swallowed by the terminal and never reaches the
+program underneath. This is a local patch to the vendored ghostty
+(`patches/`), applied by `scripts/build-ghosttykit.sh`.
 
 Set `open_links_in_browser_tab = true` in the config to keep `http`/
 `https` links inside QuikTerm instead: each clicked link opens its own

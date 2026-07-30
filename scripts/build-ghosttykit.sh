@@ -19,6 +19,25 @@ esac
 
 cd "$ROOT/vendor/ghostty"
 
+# QuikTerm carries local changes to the pinned submodule in patches/.
+# Applying them here is what makes them survive `git submodule update`,
+# which would otherwise discard the working tree and silently rebuild
+# stock ghostty. Applying twice is a no-op: a patch that reverse-applies
+# cleanly is already in the tree.
+for patch in "$ROOT"/patches/*.patch; do
+  [ -e "$patch" ] || continue
+  name="$(basename "$patch")"
+  if git apply --check --reverse "$patch" 2>/dev/null; then
+    echo "patch already applied: $name"
+  elif git apply "$patch"; then
+    echo "patch applied: $name"
+  else
+    echo "error: failed to apply $name to vendor/ghostty" >&2
+    echo "       (submodule may have moved off its pinned commit)" >&2
+    exit 1
+  fi
+done
+
 # Remove prior outputs so the existence checks below prove THIS run
 # produced them — any nonzero exit (not only the known libghostty-vt
 # failure) would otherwise pass on stale artifacts.

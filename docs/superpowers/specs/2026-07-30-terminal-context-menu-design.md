@@ -13,13 +13,24 @@ already copies, `⌘V` pastes — but the right-click affordance every other
 terminal offers is absent, and Ghostty.app has one, which is where the
 expectation comes from.
 
-**`⌘`-hover does not highlight links.** Ghostty matches URLs "on hover with
-control (Linux) or command (macOS) pressed" (`Config.zig`, `link-url`,
-default true) and renders the underline itself. It never fires here when the
-modifier is pressed with the mouse stationary, because `GhosttySurfaceView`
-forwards modifiers only inside `sendMousePos`, which runs from `mouseMoved`
-and `mouseDragged`. There is no `flagsChanged` override, so pressing `⌘`
-alone never reaches libghostty and its hover state stays stale.
+**`⌘`-hover does not highlight links.** Ghostty matches URLs on hover with
+command pressed (`Config.zig:3916`, `hover_mods = ctrlOrSuper`) and renders
+the underline itself. Two separate causes were found, and only the second
+remains:
+
+1. **Mouse capture — fixed.** Inside a program that turns on mouse
+   reporting (Claude Code, vim, tmux), ghostty skipped link refresh
+   entirely: `Surface.zig` gated it on "mouse reporting off OR shift held".
+   This is why highlighting and `⌘`-click both appeared broken in Claude
+   Code while working perfectly at a shell prompt — and why no
+   `GHOSTTY_ACTION_OPEN_URL` ever reached us there. Fixed by
+   `patches/0001-cmd-overrides-mouse-capture-for-links.patch`, which lets
+   `cmd` override capture on macOS as Terminal.app and iTerm2 do.
+2. **Stationary `⌘` — open.** Ghostty refreshes links on a modifier change
+   in `keyCallback`, but `GhosttySurfaceView` overrides only `keyDown` and
+   `keyUp`; a bare modifier press produces neither, so nothing reaches
+   `ghostty_surface_key`. Holding `⌘` and *moving* highlights (that is the
+   `cursorPosCallback` path); holding `⌘` dead still does not.
 
 ## Goal
 
@@ -42,26 +53,24 @@ Decisions taken during brainstorming:
 
 ## 1. Modifier state reaches libghostty
 
-Add to `GhosttySurfaceView`:
+**Not via `sendMousePos`.** An earlier draft of this design proposed
+`flagsChanged(with:) { sendMousePos(event) }`. That was wrong: the mouse
+path is not what re-evaluates a hover on a modifier change. Ghostty does
+that in `keyCallback` (`Surface.zig:2718`), which fires on
+`!self.mouse.mods.equal(event.mods)` — a *key* event, not a mouse event.
 
-```swift
-public override func flagsChanged(with event: NSEvent) { sendMousePos(event) }
-```
+So the fix is to forward the modifier change as a key event, the way
+Ghostty.app does: override `flagsChanged` and send it through the existing
+`handleKey` path to `ghostty_surface_key`, deriving press-vs-release from
+whether the modifier's bit is set in `event.modifierFlags`.
 
-`NSEvent.flagsChanged` carries `locationInWindow`, so the existing
-`sendMousePos` works unchanged — it already passes
-`Self.ghosttyMods(event.modifierFlags)`. Libghostty re-evaluates the hover
-with the new modifiers, draws the underline, and raises
-`GHOSTTY_ACTION_MOUSE_OVER_LINK`.
+This is the one remaining piece; §1 of the Problem section records why. It
+is independent of the context menu below and can land separately.
 
-The tracking area is already correct for this: `updateTrackingAreas`
-installs `[.mouseMoved, .activeInKeyWindow, .inVisibleRect]`.
-
-**Prediction that validates the diagnosis:** before this change, holding `⌘`
-and *then moving* over a link already highlights, because `mouseMoved`
-forwards modifiers; holding `⌘` while stationary does not. Confirm this by
-hand before building — if highlighting never works, the cause is elsewhere
-and this design is wrong.
+**Prediction that validates the diagnosis:** holding `⌘` and *then moving*
+over a link highlights today (the `cursorPosCallback` path, now reached
+inside TUIs as well after the capture patch); holding `⌘` while stationary
+does not. If stationary `⌘` already highlights, this section is unnecessary.
 
 ---
 

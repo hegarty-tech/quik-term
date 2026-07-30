@@ -1,0 +1,53 @@
+diff --git a/src/Surface.zig b/src/Surface.zig
+index 2c4edc497..3c1f7bf34 100644
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -2722,8 +2722,11 @@ pub fn keyCallback(
+         // We only refresh links if
+         // 1. mouse reporting is off
+         // OR
+-        // 2. mouse reporting is on and we are not reporting shift to the terminal
++        // 2. the held mods override capture (QuikTerm: cmd on macOS)
++        // OR
++        // 3. mouse reporting is on and we are not reporting shift to the terminal
+         if (self.io.terminal.flags.mouse_event == .none or
++            self.linkModsOverrideCapture() or
+             (self.mouse.mods.shift and !self.mouseShiftCapture(false)))
+         {
+             // Refresh our link state
+@@ -3736,6 +3739,19 @@ fn mouseShiftCapture(self: *const Surface, lock: bool) bool {
+     };
+ }
+ 
++/// QuikTerm patch: true when the held modifiers should reach link handling
++/// even though an application has the mouse captured.
++///
++/// Upstream only lets shift override capture, which is inherited from Kitty.
++/// On macOS the platform convention is that the terminal reserves cmd —
++/// Terminal.app and iTerm2 both open a cmd-clicked link from inside a
++/// full-screen TUI — so cmd-hover and cmd-click stay with the terminal here.
++/// Nothing changes on other platforms, or when cmd is not held.
++fn linkModsOverrideCapture(self: *const Surface) bool {
++    if (comptime !builtin.target.os.tag.isDarwin()) return false;
++    return self.mouse.mods.super;
++}
++
+ /// Returns true if the mouse is currently captured by the terminal
+ /// (i.e. reporting events).
+ pub fn mouseCaptured(self: *Surface) bool {
+@@ -4597,11 +4613,14 @@ pub fn cursorPosCallback(
+     // AND
+     // 1. mouse reporting is off
+     // OR
+-    // 2. mouse reporting is on and we are not reporting shift to the terminal
++    // 2. the held mods override capture (QuikTerm: cmd on macOS)
++    // OR
++    // 3. mouse reporting is on and we are not reporting shift to the terminal
+     if ((over_link or
+         self.mouse.link_point == null or
+         (self.mouse.link_point != null and !self.mouse.link_point.?.eql(pos_vp))) and
+         (self.io.terminal.flags.mouse_event == .none or
++            self.linkModsOverrideCapture() or
+             (self.mouse.mods.shift and !self.mouseShiftCapture(false))))
+     {
+         // If we were previously over a link, we always update. We do this so that if the text
