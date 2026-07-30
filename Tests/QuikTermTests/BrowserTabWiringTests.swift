@@ -346,6 +346,65 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertEqual(delegate.tabManager.tabs.count, 0)
     }
 
+    // MARK: - Manual pass, item 1: right-click -> Inspect actually appears
+
+    /// `isInspectable` is not what gates the context-menu item -- WebKit
+    /// appends "Inspect Element" only when the page's `developerExtrasEnabled`
+    /// setting is on (`ContextMenuController::addDebuggingItems`). The menu
+    /// itself is built in the web content process and is not reachable
+    /// synchronously from here, so this pins the setting the item hangs off.
+    func testBrowserPaneEnablesTheWebInspector() {
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        XCTAssertTrue(pane.webInspectorEnabled,
+                      "right-click -> Inspect (which HelpView documents) needs "
+                      + "developerExtrasEnabled, not just isInspectable")
+    }
+
+    // MARK: - Manual pass, item 3: URL changes must not snapshot per frame
+
+    /// `history.replaceState` fires the `url` KVO as fast as a page likes, and
+    /// each one used to run a full `snapshotSession(captureCommands: true)` --
+    /// a sysctl per pane across every tab -- in front of the debounced write.
+    func testBrowserURLChangesCoalesceIntoOnePersist() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.newBrowserTab(url: nil)
+        let pane = tab.panes[0].paneBrowser!
+        let before = delegate.browserURLPersist.runCount
+        for i in 0..<100 {
+            pane.onURLChange?(URL(string: "https://example.test/\(i)"))
+        }
+        XCTAssertEqual(delegate.browserURLPersist.runCount - before, 1,
+                       "a burst of URL changes is one snapshot, not a hundred")
+    }
+
+    /// ...and the first one still persists immediately, so a single real
+    /// navigation is no less durable than it was before the coalescing.
+    func testTheFirstBrowserURLChangePersistsImmediately() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.newBrowserTab(url: nil)
+        let pane = tab.panes[0].paneBrowser!
+        let before = delegate.browserURLPersist.runCount
+        pane.onURLChange?(URL(string: "https://example.test/"))
+        XCTAssertEqual(delegate.browserURLPersist.runCount - before, 1)
+    }
+
+    // MARK: - Manual pass, item 4: an unchanged title never rebuilds the bar
+
+    /// `refreshTabBar` rebuilds every tab item and its constraints. The title
+    /// KVO fires per assignment, not per distinct value, so a page that
+    /// re-sets the same `document.title` would rebuild the bar each time.
+    func testRepeatedIdenticalTitlesDoNotChangeTheTab() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.newBrowserTab(url: nil)
+        let pane = tab.panes[0].paneBrowser!
+        pane.onTitleChange?("Example")
+        XCTAssertEqual(tab.title, "Example")
+        pane.onTitleChange?("Example")
+        XCTAssertEqual(tab.title, "Example")
+        pane.onTitleChange?(nil)
+        XCTAssertEqual(tab.title, "Browser", "an empty title falls back")
+    }
+
     // MARK: - Fix round 1, Finding 1: onShowBookmarks must not retain its pane
     //
     // A `weak var weakPane: BrowserPaneView?` check after closing the tab
@@ -470,5 +529,138 @@ final class BrowserPaneResponderTests: XCTestCase {
                       "a fresh browser tab should focus the URL field's "
                       + "field editor, not the web view")
         XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: pane) == true)
+    }
+
+    /// Manual pass, item 4. A pane that forwards first responder to a child
+    /// makes every *repeat* `makeFirstResponder(pane)` a resign/become pair on
+    /// that child -- and for a `WKWebView` each pair round-trips the focus and
+    /// activity state to a separate web content process on the main thread.
+    /// `PanelController.grabFocus` re-points at the same pane up to eleven
+    /// times in 275ms, and `tabsDidChange` re-points on any tab-list change,
+    /// so this has to be free once focus is already inside.
+    func testRefocusingAPaneLeavesFocusWhereItIs() {
+        let window = window()
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        pane.frame = window.contentView!.bounds
+        window.contentView?.addSubview(pane)
+
+        XCTAssertTrue(window.makeFirstResponder(pane))
+        let inside = window.firstResponder
+        for _ in 0..<10 { window.makeFirstResponderIfNeeded(pane) }
+        XCTAssertTrue(window.firstResponder === inside,
+                      "re-pointing at a pane that already has focus must not "
+                      + "cycle the responder inside it")
+    }
+
+    /// The user-visible half of the same fix: a fresh browser tab focuses its
+    /// URL bar, and anything that re-asserts focus on the pane (showing the
+    /// panel, a tab rename, a color change) used to yank it into the page.
+    func testRefocusingAPaneDoesNotStealTheURLBar() {
+        let window = window()
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        pane.frame = window.contentView!.bounds
+        window.contentView?.addSubview(pane)
+
+        pane.focusURLBar()
+        XCTAssertTrue(window.firstResponder is NSText)
+        window.makeFirstResponderIfNeeded(pane)
+        XCTAssertTrue(window.firstResponder is NSText,
+                      "focus was already inside the pane -- it belongs to the "
+                      + "URL bar, not to the web view")
+    }
+
+    /// The guard is "already inside", not "always skip": focus somewhere else
+    /// entirely still moves into the pane.
+    func testFocusFromOutsideStillMovesIntoThePane() {
+        let window = window()
+        let other = FocusableView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        window.contentView?.addSubview(other)
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        pane.frame = window.contentView!.bounds
+        window.contentView?.addSubview(pane)
+
+        XCTAssertTrue(window.makeFirstResponder(other))
+        window.makeFirstResponderIfNeeded(pane)
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: pane) == true)
+    }
+}
+
+/// Manual pass, item 3: the burst-collapsing used for browser URL changes.
+final class CoalescingTriggerTests: XCTestCase {
+    /// Hand-driven stand-in for `DispatchQueue.main.asyncAfter`, so the
+    /// window boundary is a function call rather than a sleep.
+    private final class ManualClock {
+        var pending: [() -> Void] = []
+        func schedule(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+            pending.append(work)
+        }
+        func advance() {
+            let due = pending
+            pending = []
+            due.forEach { $0() }
+        }
+    }
+
+    func testTheFirstRequestRunsImmediately() {
+        let clock = ManualClock()
+        var runs = 0
+        let trigger = CoalescingTrigger(
+            interval: 1, schedule: clock.schedule, action: { runs += 1 })
+        trigger.fire()
+        XCTAssertEqual(runs, 1, "leading edge: an isolated request is not delayed")
+    }
+
+    func testABurstInsideOneWindowIsOneRun() {
+        let clock = ManualClock()
+        var runs = 0
+        let trigger = CoalescingTrigger(
+            interval: 1, schedule: clock.schedule, action: { runs += 1 })
+        for _ in 0..<50 { trigger.fire() }
+        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(trigger.runCount, 1)
+    }
+
+    /// Nothing suppressed is dropped: closing the window runs the one that
+    /// stands in for everything that arrived while it was open.
+    func testSuppressedRequestsRunWhenTheWindowCloses() {
+        let clock = ManualClock()
+        var runs = 0
+        let trigger = CoalescingTrigger(
+            interval: 1, schedule: clock.schedule, action: { runs += 1 })
+        for _ in 0..<50 { trigger.fire() }
+        clock.advance()
+        XCTAssertEqual(runs, 2)
+    }
+
+    /// And a window that closes with nothing suppressed does not run again --
+    /// otherwise one navigation would cost two snapshots forever.
+    func testAQuietWindowDoesNotRunAgain() {
+        let clock = ManualClock()
+        var runs = 0
+        let trigger = CoalescingTrigger(
+            interval: 1, schedule: clock.schedule, action: { runs += 1 })
+        trigger.fire()
+        clock.advance()
+        XCTAssertEqual(runs, 1)
+        XCTAssertTrue(clock.pending.isEmpty)
+    }
+
+    /// The reason this is leading-edge rather than a plain trailing debounce:
+    /// a request that never stops arriving must still run, once per window,
+    /// instead of being starved forever.
+    func testAnUnendingStormStillRunsOncePerWindow() {
+        let clock = ManualClock()
+        var runs = 0
+        let trigger = CoalescingTrigger(
+            interval: 1, schedule: clock.schedule, action: { runs += 1 })
+        for _ in 0..<5 {
+            for _ in 0..<20 { trigger.fire() }
+            clock.advance()
+        }
+        // Six, not five: the leading edge of the first burst, then one per
+        // window boundary. What matters is the shape -- a hundred requests
+        // cost six runs, and the count tracks elapsed windows rather than
+        // requests, with no window ever passing unserved.
+        XCTAssertEqual(runs, 6)
     }
 }
