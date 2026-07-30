@@ -86,8 +86,15 @@ enum mechanically.
   palette and on `⌘⇧T`; the browser-tab chords in the key handler; a guard so
   split refuses on a pane with no surface.
 - `CommandPaletteView` — a bookmarks section beside commands and saved tabs.
-- `RemoteBroker` — the visibility filter and the control guard below.
+- `RemoteBroker` — the visibility filters (tabs *and* palette) and the
+  control guard below.
 - `SessionStore.TabSession` — `browserURL: String?`.
+- `SavedTabStore.SavedTab` — `browserURL: String?`, mirroring `TabSession`
+  field for field, so ⌘⇧S round-trips a browser tab. See "Saving a browser
+  tab".
+- `RemotePublicURL` — `isOwnRemote(_:bind:port:serveBase:)`, so a browser tab
+  can recognise and refuse this machine's own remote URL. See "Refusing our
+  own remote".
 - `HelpView` — a browser-tab section, since `⌘D` and `⌘[`/`⌘]` mean different
   things there and an undocumented contextual chord is a trap.
 
@@ -109,6 +116,7 @@ introducing new global ones.
 | `⌘R` | — | reload |
 | `⌘=` `⌘-` `⌘0` | zoom pane font | page zoom |
 | `⌘D` | split side-by-side | bookmark this page |
+| `⌘⇧S` | save the tab under a name | *same* — saves the URL |
 | right-click → Inspect | — | Web Inspector |
 
 Three of these deserve their reasoning recorded:
@@ -125,6 +133,8 @@ Three of these deserve their reasoning recorded:
   `keyEquivalent: "r"` for Reload Config. A status item's menu is not the
   main menu, so its equivalents should not fire globally — **verify this at
   implementation time** and fall back to `⌘⇧R` for page reload if it does.
+- **`⌘⇧S`** is deliberately *not* contextual, which corrects an earlier
+  decision recorded here. See "Saving a browser tab".
 
 **Opening a bookmark.** Two ways, no new concepts:
 
@@ -183,25 +193,42 @@ no error path and leaks nothing about what exists.
 
 Two consequences of the same rule:
 
-- `saveCurrentTab` refuses when the active tab is a browser, so the remote
-  cannot mint a saved tab it can neither see nor open.
+- `saveCurrentTab` refuses when the active tab is a browser. Not because a
+  browser tab cannot be saved — it can, see "Saving a browser tab" — but
+  because this call names *whatever is active on the desktop*, and that is
+  precisely what a remote cannot see. A client asking to save "the current
+  tab" would otherwise mint a saved tab out of a page it has no idea is
+  there, named after it. ⌘⇧S on the desk is fine; this is not.
 - Neither a saved browser tab nor a bookmark can reach the palette the remote
-  receives. Both are structural rather than filtered, which is stronger — as
-  built there is nothing for a filter to remove:
+  receives. The two are closed differently, because only one of them can
+  exist:
   - **Bookmarks** exist only in `CommandPaletteView.PaletteEntry`, the
     desktop's own enum. The wire `PalettePayload` has `commands`, `savedTabs`
     and `actions` and no bookmarks field, and `paletteEntries()` never reads
-    `bookmarkStore`. (This corrects an earlier draft of this section, which
-    assumed one palette type and therefore a filter.)
-  - **Saved browser tabs** cannot exist. `SavedTab` is `id`/`name`/`layout`/
-    `color` with no notion of kind, and a browser tab's `layout` is an
-    ordinary `.leaf`, so a filter would have had nothing to test against.
-    Instead every producer refuses: `AppControlFacade.saveCurrentTab` for the
-    remote, and `AppDelegate.saveActiveTab` plus the ⌘⇧S chord and the
-    "Save Tab As…" palette entry for the desktop. Closing the door *is* this
-    requirement. The desktop half was missed until the final whole-branch
-    review — until then ⌘⇧S on a browser tab minted a saved tab named after
-    the page, and that name reached the remote's palette.
+    `bookmarkStore`. Structural rather than filtered, which is stronger:
+    there is nothing for a filter to remove. (This corrects an earlier draft
+    of this section, which assumed one palette type and therefore a filter.)
+  - **Saved browser tabs** do exist, and are filtered. `SavedTab.browserURL`
+    is what identifies one (see "Saving a browser tab"), so
+    `RemoteBroker.remoteVisiblePalette` drops those rows exactly as
+    `remoteVisibleTabs` drops browser tabs from `sessions` — at the broker,
+    so the desktop palette keeps showing them. A saved browser tab's name is
+    user-chosen and its URL is local browsing history; neither may leave the
+    machine, and the remote could not open one anyway (no pty).
+
+    Two details worth pinning. The marker `PaletteEntryInfo.browser` is
+    deliberately left out of that struct's `CodingKeys`, unlike
+    `TabInfo.kind` which the local CLI has a use for: nothing off-machine has
+    a use for this one, so forgetting the filter could never turn it into a
+    wire field. And the URL is never put into `PalettePayload` at all —
+    `AppControlFacade.savedTabDetail` keeps the directory summary for a saved
+    browser tab while the *desktop* palette shows the URL, which is the
+    useful thing to show locally.
+
+    Filtering the payload is not sufficient on its own, the same lesson this
+    section already records for `sessions`: `palette-run kind:"saved-tab"`
+    takes a raw id string, so the broker also refuses an id that is not in
+    the filtered list, with the same `not_found` a stale entry returns.
 
 ## Bookmarks and peer tokens
 
@@ -264,6 +291,113 @@ Old files decode as terminals unchanged. A newer file opened by an older
 build ignores the unknown key and restores that tab as a home-directory
 terminal — harmless, and recorded here so it is not a surprise.
 
+### Saving a browser tab
+
+`SavedTab` gains `browserURL: String?` too, mirroring `TabSession` field for
+field: additive, optional, defaulted in the initializer, so an existing
+`saved-tabs.json` decodes unchanged and reads back as a terminal tab.
+
+**⌘⇧S behaves the same whichever kind of tab is in front.** An earlier
+version of this design had it beep and refuse on a browser tab, on the
+grounds that `SavedTab` could not represent one and the artifact would
+restore as a terminal at `$HOME`. That reasoning was about the *storage*, and
+the storage was the thing to fix. A saved tab is how a user keeps a working
+layout, and "the docs page beside this project" is such a layout — so the
+refusal has been removed from `AppDelegate.saveActiveTab`, from the ⌘⇧S
+chord, and from the "Save Tab As…" palette entry, whose `canSaveTab` gate
+existed only for this and is gone entirely.
+
+Three rules carry over verbatim from `TabSession`, because they were learned
+there:
+
+- **Browser-ness is the key's presence, not its value.** A never-navigated
+  tab saves `""`, never nil, or it comes back as a terminal at `$HOME`
+  (`URL(string: "")` is non-nil on recent Foundation, so leaning on the
+  optional does not work).
+- **`layout` stays required**, holding a `$HOME` leaf placeholder, so the
+  file format is unchanged for existing readers.
+- **The URL is token-free**: `BrowserPaneView.currentURL`, never
+  `webView.url`. A peer's auth token lives in the Keychain and must never
+  reach `saved-tabs.json` — the same rule bookmarks follow.
+
+Opening one runs the same browser-or-terminal decision `restoreTab` makes,
+and is subject to the refusal below.
+
+The consequence is that saved browser tabs now exist and can reach
+`paletteEntries()`. That is handled at the broker — see "Control".
+
+## Refusing our own remote
+
+**A browser tab must refuse to load *this* QuikTerm's own remote URL.**
+
+Learned from real use, and worth recording in full because the failure is not
+obvious from any one component. Pointing a browser tab at this machine's own
+remote address (`https://mac-studio.tail07292f.ts.net:8443/`) is a loop:
+QuikTerm serves the remote client, its own browser tab loads it, the client
+authenticates and **attaches as a remote**, `hide_panel_on_attach` then slides
+the desktop panel away, and under the default `hidden_only` resize policy the
+now-hidden panel hands the pane grid to the remote. The app hides itself in
+response to its own browser tab. Because the offending tab was the active one
+it was persisted and restored, so it re-ran at every launch and the way out
+was a force-quit.
+
+Every design decision here was individually right — the remote client is
+meant to attach, hiding on attach is meant to clear the desk, `hidden_only`
+is meant to give a hidden panel's grid away. The loop is what they compose
+into. Refusing the URL is the one place to break it.
+
+**What counts as ours.** `RemotePublicURL.isOwnRemote(_:bind:port:serveBase:)`
+— beside the helpers that compose the public URL in the first place, so the
+matching rules cannot drift from the URL construction:
+
+- the configured `remote.bind` on `remote.port`;
+- loopback on that port — `127.0.0.0/8`, `localhost`, `::1` — which is how
+  the default `bind = "127.0.0.1"` is actually typed;
+- the `tailscale serve` base fronting us, host *and* port, which is the form
+  the menu bar's "Copy Remote URL" hands over. It is detected once per server
+  start on a background queue and cached on `AppDelegate`, because the reader
+  is on a browser tab's navigation path and `detectServeBase` shells out.
+
+Deliberately narrow in three ways. Scheme is not compared (whatever answers
+on our host and port *is* us). The whole rule is off when `remote.enabled` is
+false, since nothing is listening and `127.0.0.1:7677` is then somebody
+else's server. And a `bind` of `0.0.0.0` also answers on this Mac's LAN
+address, which is not enumerated — that would mean walking the interface list
+to refuse an address the user would have had to go looking for. **Pointing a
+browser tab at some other machine's QuikTerm is the headline use case and
+must keep working perfectly**; only our own origin is refused.
+
+**Where it is enforced.** `BrowserPaneView.load(_:)` is the single funnel for
+every explicit navigation — the URL bar, a bookmark, session restore, a saved
+tab, the menu — so the guard sits there, before the Keychain write, so a
+refused load leaves no side effect. `WKNavigationDelegate.decidePolicyFor` is
+the backstop for the navigations the page starts itself: a link, a redirect,
+and the `window.open()` that `createWebViewWith` turns into an in-place load.
+A cancelled *subframe* navigation is not given the explanation page — blowing
+away the surrounding page because an iframe pointed at us would be worse than
+the silent cancel.
+
+**How the user is told.** A small generated HTML page, loaded into the web
+view, naming the refused address and explaining the loop. Not an `NSAlert`:
+this is reachable from the global key-monitor callback, where `runModal()` is
+already suspected of wedging the app, and from session restore at launch,
+where a modal would greet the user before the panel is even up. And not a
+beep or a log line, because the requirement was that it must not leave the
+user staring at a blank pane. The URL bar keeps showing the refused address
+rather than the explanation page's `about:blank`, so it can be read and
+edited.
+
+**Session restore self-heals.** A `session.json` already holding such a URL —
+the owner's did — restores as a browser tab showing the explanation rather
+than entering the loop, and the next snapshot no longer carries the URL. One
+code path does both: restore goes through `load(_:)` like everything else.
+
+**Bookmarks are refused on open, not on creation.** Open covers everything: a
+bookmark added before this rule existed, and a hand-edited `bookmarks.json`.
+A creation-time guard would be unreachable code — the only way to make a
+bookmark is from the page you are on, and this rule means you can never be on
+that page.
+
 ## Corrections found during implementation
 
 Three things this design got wrong or left out, recorded here rather than
@@ -315,6 +449,20 @@ stays at 226 green.
   with it, in `SessionStoreTests`.
 - `PeerTokenStore` behind a protocol with an in-memory double; a real
   Keychain in `swift test` is a CI trap.
+- `isOwnRemote` as pure unit tests beside the other `RemotePublicURL` ones:
+  the serve URL, every loopback spelling, and — the ones that matter most —
+  another machine's tailnet host and another port on our own host staying
+  allowed.
+- The refusal reached through the app, in `BrowserOwnRemoteTests`: a refused
+  load stores no peer token, session restore does not resurrect the loop and
+  the next snapshot drops the URL, and a bookmark at our own remote is
+  refused in a new tab and in the active one.
+- A saved browser tab round-tripping (`SavedTabTests`), an existing
+  `saved-tabs.json` without `browserURL` decoding unchanged, and the
+  never-navigated `""` case both ways.
+- A saved browser tab absent from the remote's `PalettePayload`, present in
+  the desktop palette, and a terminal saved tab unaffected — plus the
+  `browser` marker never appearing in the encoded JSON.
 
 Note `swift test` must stay serial — `--parallel` reports "0 tests in 0
 suites" on this machine.
