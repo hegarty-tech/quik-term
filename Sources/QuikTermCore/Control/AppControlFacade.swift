@@ -307,8 +307,14 @@ final class AppControlFacade: AppFacade {
     }
 
     func saveCurrentTab(name: String) -> ControlFailure? {
-        guard tabManager.activeTab != nil else {
+        guard let activeTab = tabManager.activeTab else {
             return ControlFailure(code: .notFound, message: "no active tab")
+        }
+        // A saved browser tab would be a tab the remote can neither see nor
+        // open (there is no pty to reattach to), so refuse rather than mint
+        // one silently.
+        guard !activeTab.isBrowser else {
+            return ControlFailure(code: .notFound, message: "cannot save a browser tab")
         }
         saveActiveTabAction(name)
         return nil

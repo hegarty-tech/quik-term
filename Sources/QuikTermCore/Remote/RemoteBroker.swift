@@ -103,6 +103,40 @@ final class RemoteBroker {
         tabs.filter { $0.kind != TabInfo.browserKind }
     }
 
+    /// Whether a client-supplied target may be acted on. Filtering the
+    /// payload is not enough on its own: `facade.close` and friends take a
+    /// raw target string, and a hand-rolled comparison against `tab.id` /
+    /// `tab.title` / pane `name` would have to reimplement every matching
+    /// rule `ControlNameResolver` already has -- case-insensitive names and
+    /// the `tab/pane` path form included -- and would drift from it the
+    /// next time that resolver changes. So this resolves `target` through
+    /// the *same* resolver, against the full (unfiltered) tab list, and
+    /// refuses only if what it resolves to -- by id, by pane id, or by
+    /// name/path -- belongs to a browser tab.
+    ///
+    /// An *unknown* target -- including one that fails to resolve at all,
+    /// e.g. ambiguous or not found -- stays addressable on purpose: the
+    /// facade already answers not_found for those, with a better message
+    /// than we could construct here.
+    static func isRemotelyAddressable(_ target: String, tabs: [TabInfo]) -> Bool {
+        guard case .success(let resolved) =
+            ControlNameResolver.resolve(target: target, kind: .either, tabs: tabs)
+        else { return true }
+        switch resolved {
+        case .tab(let id):
+            return !tabs.contains { $0.kind == TabInfo.browserKind && $0.id == id }
+        case .pane(let id):
+            return !tabs.contains { tab in
+                tab.kind == TabInfo.browserKind && tab.panes.contains { $0.id == id }
+            }
+        }
+    }
+
+    /// Instance convenience: resolves against the live tab list.
+    func isRemotelyAddressable(_ target: String) -> Bool {
+        Self.isRemotelyAddressable(target, tabs: facade.listTabs())
+    }
+
     /// Protocol v2: stream-multiplexed binary frames, colours/layout in
     /// `sessions`, palette and filesystem APIs. The client refuses to attach
     /// against an unexpected version.
@@ -539,6 +573,10 @@ final class RemoteBroker {
                 _ = facade.newTab(cwd: cwd, title: nil)
                 broker.broadcastSessions()
             case .closeTab(let target):
+                guard broker.isRemotelyAddressable(target) else {
+                    send(.error(code: "not_found", message: "no such tab or pane"))
+                    return
+                }
                 if let failure = facade.close(target: target) {
                     send(.error(code: failure.code.rawValue, message: failure.message))
                 } else {
@@ -560,6 +598,10 @@ final class RemoteBroker {
                     // stream id whose attach failed.
                     send(.error(code: "not_found",
                                 message: "fs-cd on unknown stream \(streamId)"))
+                    return
+                }
+                if let target = stream.target, !broker.isRemotelyAddressable(target) {
+                    send(.error(code: "not_found", message: "no such tab or pane"))
                     return
                 }
                 if let failure = facade.changeDirectory(pane: stream.target, path: path) {
@@ -594,6 +636,10 @@ final class RemoteBroker {
                             message: "split on unknown stream \(streamId)"))
                 return
             }
+            if let target = stream.target, !broker.isRemotelyAddressable(target) {
+                send(.error(code: "not_found", message: "no such tab or pane"))
+                return
+            }
             switch broker.facade.split(pane: stream.target, sideBySide: sideBySide, name: nil) {
             case .success:
                 broker.broadcastSessions()
@@ -625,6 +671,9 @@ final class RemoteBroker {
             case "command":
                 guard let id else { return notFound("palette-run command missing id") }
                 let pane = streamId.flatMap { streams[$0]?.target }
+                if let pane, !broker.isRemotelyAddressable(pane) {
+                    return notFound("no such tab or pane")
+                }
                 fail(facade.runPaletteCommand(id: id, pane: pane))
             case "saved-tab":
                 guard let id else { return notFound("palette-run saved-tab missing id") }
@@ -664,6 +713,10 @@ final class RemoteBroker {
             }
             guard streams.count < RemoteBroker.maxStreams else {
                 protocolError("too many streams (max \(RemoteBroker.maxStreams))")
+                return
+            }
+            if let target, !broker.isRemotelyAddressable(target) {
+                send(.error(code: "not_found", message: "no such tab or pane"))
                 return
             }
             switch broker.facade.muxSession(target: target) {

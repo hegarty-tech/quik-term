@@ -147,4 +147,24 @@ final class RemoteSessionsPayloadTests: XCTestCase {
     func testPaneCustomTitleIsNilForPlainView() {
         XCTAssertNil(paneCustomTitle(NSView()))
     }
+
+    // MARK: - saveCurrentTab refuses a browser tab
+
+    /// A saved browser tab would be a tab the remote can neither see (Task
+    /// 6 filters it out of `sessions`) nor reopen (there is no pty to
+    /// replay into), so `saveCurrentTab` must refuse before minting one.
+    func testSaveCurrentTabRefusesWhenActiveTabIsABrowserTab() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+        XCTAssertTrue(m.activeTab?.isBrowser == true, "test setup: active tab must be a browser tab")
+
+        let failure = makeFacade(m).saveCurrentTab(name: "whatever")
+        XCTAssertEqual(failure?.code, .notFound)
+    }
+
+    func testSaveCurrentTabStillWorksForAnOrdinaryTab() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: nil)
+        XCTAssertNil(makeFacade(m).saveCurrentTab(name: "whatever"))
+    }
 }
