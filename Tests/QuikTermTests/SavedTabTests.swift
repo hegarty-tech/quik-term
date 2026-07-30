@@ -239,6 +239,9 @@ final class SavedTabIntegrationTests: XCTestCase {
             url: base.appendingPathComponent("session.json"))
         delegate.savedTabStore = SavedTabStore(
             url: base.appendingPathComponent("saved-tabs.json"))
+        // cmd+shift+s presents the palette, which loads bookmarks; keep that
+        // off the developer's real bookmarks.json.
+        BrowserTabWiringTests.redirectStores(delegate, base: base)
         return delegate
     }
 

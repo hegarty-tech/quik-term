@@ -421,9 +421,10 @@ final class CommandPaletteBookmarkTests: XCTestCase {
     }
 
     /// Bookmarks aren't authored in the palette, so cmd+delete on one is a
-    /// no-op rather than silently deleting from `bookmarkStore` -- deleting
-    /// a bookmark is only ever done from the ▾ bookmarks menu's own UI
-    /// (out of this view's scope).
+    /// no-op rather than silently deleting from `bookmarkStore`. Removing a
+    /// bookmark is not implemented anywhere in v1 -- neither here nor in the
+    /// book-icon menu, which only opens them -- so today it means editing
+    /// bookmarks.json by hand.
     func testDeletingABookmarkIsANoOp() {
         sendCommand(#selector(NSResponder.moveDown(_:)))
         palette.deleteSelected()
@@ -461,10 +462,55 @@ final class PaletteActionCoverageTests: XCTestCase {
     }
 }
 
+/// Final review, Finding 2: `canSaveTab` is what keeps "Save Tab As…" (and
+/// cmd+shift+s inside the palette) away from a tab that cannot be saved.
+final class PaletteSaveTabGateTests: XCTestCase {
+    private func palette(canSave: Bool) -> CommandPaletteView {
+        let palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.onSaveTab = { _ in }
+        palette.canSaveTab = { canSave }
+        palette.present(commands: [])
+        return palette
+    }
+
+    func testSaveTabEntryIsOfferedWhenTheTabCanBeSaved() {
+        XCTAssertEqual(palette(canSave: true).filtered.map(\.name),
+                       ["Save Tab As…"])
+    }
+
+    func testSaveTabEntryIsHiddenWhenTheTabCannotBeSaved() {
+        XCTAssertEqual(palette(canSave: false).filtered.map(\.name), [])
+    }
+
+    /// No `canSaveTab` at all keeps the old behaviour: wired up means offered.
+    func testMissingGateMeansOffered() {
+        let palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.onSaveTab = { _ in }
+        palette.present(commands: [])
+        XCTAssertEqual(palette.filtered.map(\.name), ["Save Tab As…"])
+    }
+
+    func testCmdShiftSInsideThePaletteIsIgnoredWhenGated() {
+        let palette = palette(canSave: false)
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "s", charactersIgnoringModifiers: "s",
+            isARepeat: false, keyCode: 1)!
+        XCTAssertFalse(palette.handleKeyEquivalent(event))
+        XCTAssertEqual(palette.mode, .list)
+    }
+}
+
 final class CommandPaletteIntegrationTests: XCTestCase {
     func testCmdShiftPTogglesPalette() {
         let delegate = AppDelegate()
         delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        // The palette reads the bookmark store on present; never the
+        // developer's real bookmarks.json.
+        BrowserTabWiringTests.redirectStores(delegate)
         _ = delegate.tabManager.newTab(cwd: nil)
         delegate.panelController = PanelController(
             config: .default, thickness: (450, 650))

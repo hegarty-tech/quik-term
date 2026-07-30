@@ -15,8 +15,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var paletteCommands: [PaletteCommand] = []
     var savedTabStore = SavedTabStore(url: SavedTabStore.defaultURL)
     var savedTabs: [SavedTab] = []
-    let bookmarkStore = BookmarkStore(url: BookmarkStore.defaultURL)
-    let peerTokens: PeerTokenStoring = KeychainPeerTokenStore()
+    /// `var`, like every sibling store, so tests can redirect them: `let`
+    /// meant `swift test` read the developer's real bookmarks.json and hit the
+    /// real login Keychain (`SecItemCopyMatching`) the moment a test opened a
+    /// browser tab.
+    var bookmarkStore = BookmarkStore(url: BookmarkStore.defaultURL)
+    var peerTokens: PeerTokenStoring = KeychainPeerTokenStore()
     var commandPalette: CommandPaletteView?
     var fileBrowser: FileBrowserView?
     var helpView: HelpView?
@@ -169,17 +173,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             _ = tabManager.newTab(cwd: nil)
         } else {
             for tabSession in session.tabs {
-                let tab: Tab
-                if let string = tabSession.browserURL, let url = URL(string: string) {
-                    tab = newBrowserTab(url: url)
-                } else if let layout = tabSession.layout {
-                    tab = openTab(from: layout)
-                    tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
-                } else {
-                    tab = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
-                }
-                tab.color = tabSession.color.flatMap(TabColor.init(rawValue:))
-                tab.customName = tabSession.name
+                restoreTab(from: tabSession)
             }
             tabManager.select(index: min(
                 session.activeTabIndex, tabManager.tabs.count - 1))
@@ -327,6 +321,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         remoteServer?.tabsChanged()
     }
 
+    /// Rebuilds one tab from its persisted `TabSession`. Extracted from the
+    /// restore loop so the browser-or-terminal decision is reachable from a
+    /// test -- `applicationDidFinishLaunching` is not.
+    @discardableResult
+    func restoreTab(from tabSession: TabSession) -> Tab {
+        let tab: Tab
+        if let string = tabSession.browserURL {
+            // The *presence* of the key means "this was a browser tab"; an
+            // empty value means one that was never navigated. Checked
+            // explicitly because `URL(string: "")` is non-nil on recent
+            // Foundation, so leaning on the optional would silently restore an
+            // about:blank-ish browser tab for the empty case and, before the
+            // key was written unconditionally, a terminal at $HOME.
+            tab = newBrowserTab(url: string.isEmpty ? nil : URL(string: string))
+        } else if let layout = tabSession.layout {
+            tab = openTab(from: layout)
+            tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
+        } else {
+            tab = tabManager.newTab(cwd: SessionStore.validatedCwd(tabSession.cwd))
+        }
+        tab.color = tabSession.color.flatMap(TabColor.init(rawValue:))
+        tab.customName = tabSession.name
+        return tab
+    }
+
     /// `captureCommands` records each pane's foreground process for
     /// relaunch (it costs a sysctl per pane). Enabled for every persisted
     /// save so a crash — which never reaches `applicationWillTerminate` —
@@ -337,12 +356,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             if tab.isBrowser, let browser = tab.panes.first?.paneBrowser {
                 // cwd stays required in the file format, so browser tabs
                 // record home and are recognised by browserURL instead.
+                //
+                // The empty string, never nil: `webView.url` is nil until a
+                // load starts, so a fresh cmd+shift+t tab would otherwise
+                // persist as `browserURL: nil` and restore as a *terminal* at
+                // $HOME. Browser-ness is the key's presence, not its value.
                 return TabSession(
                     cwd: NSHomeDirectory(),
                     color: tab.color?.rawValue,
                     layout: nil,
                     name: tab.customName,
-                    browserURL: browser.currentURL?.absoluteString)
+                    browserURL: browser.currentURL?.absoluteString ?? "")
             }
             let layout = tab.layoutSnapshot(
                 cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
@@ -546,6 +570,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             activeIndex: tabManager.activeIndex)
     }
 
+    /// The active tab's browser pane, if it is a browser tab. Goes through
+    /// `Tab.isBrowser` (which asserts the single-pane invariant) rather than
+    /// `panes.first?.paneBrowser`, so a hypothetical multi-pane tab whose first
+    /// pane is a browser cannot be mistaken for a browser tab -- and so the
+    /// chord handler and `snapshotSession` agree on what one is.
+    var activeBrowser: BrowserPaneView? {
+        tabManager.activeTab.flatMap { $0.isBrowser ? $0.panes[0].paneBrowser : nil }
+    }
+
     func handleShortcut(_ event: NSEvent) -> Bool {
         // Arrow keys set .function and .numericPad — strip them so exact
         // modifier comparisons still match.
@@ -570,6 +603,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return true
         }
         if flags == [.command, .shift], chars == "s" {
+            // A browser tab has no layout to save (`saveActiveTab` refuses
+            // one), so opening the form would present a name field that
+            // silently discards on return. Swallowed with a beep rather than
+            // handed to the page: cmd+shift+s means nothing in a web view
+            // either.
+            guard activeBrowser == nil else {
+                NSSound.beep()
+                return true
+            }
             promptSaveTabAs()
             return true
         }
@@ -588,8 +630,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             case "q": NSApp.terminate(nil); return true
             case "l":
                 // Unclaimed outside a browser tab: nothing else binds cmd+l.
-                guard let browser = tabManager.activeTab?.panes.first?.paneBrowser
-                else { return false }
+                guard let browser = activeBrowser else { return false }
                 browser.focusURLBar()
                 return true
             case "r":
@@ -597,12 +638,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 // (the status menu's "Reload Config" key equivalent only
                 // matters while that menu is open, which is a separate
                 // event-tracking loop from this monitor).
-                guard let browser = tabManager.activeTab?.panes.first?.paneBrowser
-                else { return false }
+                guard let browser = activeBrowser else { return false }
                 browser.reload()
                 return true
             case "d":
-                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                if let browser = activeBrowser {
                     // Same path as the ★ button (BrowserPaneView.requestBookmark):
                     // the raw, not-yet-token-stripped URL, so a peer token can
                     // still be reported as moved to the keychain from the
@@ -613,7 +653,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 splitAndFocus(sideBySide: true)
                 return true
             case "]", "[":
-                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                if let browser = activeBrowser {
                     chars == "]" ? browser.goForward() : browser.goBack()
                     return true
                 }
@@ -624,21 +664,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             case "1", "2", "3", "4", "5", "6", "7", "8", "9":
                 tabManager.select(index: Int(chars)! - 1); return true
             case "=", "+":
-                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                if let browser = activeBrowser {
                     browser.zoom(steps: 1)
                     return true
                 }
                 zoomActivePane(steps: 1)
                 return true
             case "-":
-                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                if let browser = activeBrowser {
                     browser.zoom(steps: -1)
                     return true
                 }
                 zoomActivePane(steps: -1)
                 return true
             case "0":
-                if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+                if let browser = activeBrowser {
                     browser.zoom(steps: 0)
                     return true
                 }
@@ -649,6 +689,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             }
         }
         if flags == [.command, .shift], chars == "=" || chars == "+" {
+            // Same physical chord as cmd+= on most layouts, so it routes the
+            // same way -- page zoom in a browser tab, font zoom otherwise.
+            // Left on zoomActivePane it was a silent no-op in a browser tab.
+            if let browser = activeBrowser {
+                browser.zoom(steps: 1)
+                return true
+            }
             zoomActivePane(steps: 1)
             return true
         }
@@ -810,6 +857,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         palette.onSaveTab = { [weak self] name in
             self?.saveActiveTab(named: name)
         }
+        palette.canSaveTab = { [weak self] in
+            guard let self else { return false }
+            return self.activeBrowser == nil
+        }
         palette.onOpenBookmark = { [weak self] mark in
             guard let self, let url = URL(string: mark.url) else { return }
             self.navigateOrOpenBookmark(url)
@@ -870,11 +921,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         pane.onBookmarkRequested = { [weak self] url, suggested in
             self?.presentBookmarkSheet(url: url, suggestedName: suggested)
         }
-        pane.onShowBookmarks = { [weak self, weak pane] in
-            guard let self, let pane else { return }
-            self.showBookmarksMenu(for: pane)
+        pane.onShowBookmarks = { [weak self] in self?.showBookmarksMenu() }
+        if let url {
+            pane.load(url)
+        } else {
+            // A fresh browser tab with nothing to show belongs in the URL bar,
+            // the way every browser opens a new tab. With a URL supplied
+            // (restore, a bookmark, the CLI) the web view keeps focus, which
+            // is what `tabsDidChange` has already given it.
+            pane.focusURLBar()
         }
-        if let url { pane.load(url) }
         refreshTabBar()
         return tab
     }
@@ -886,9 +942,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// dropped here without a word would be surprising in its own way.
     func presentBookmarkSheet(url: URL, suggestedName: String?) {
         let (bare, token) = PeerTokenURL.split(url)
-        if let token {
-            peerTokens.setToken(token, for: PeerTokenURL.origin(of: bare))
-        }
         let alert = NSAlert()
         alert.messageText = "Add Bookmark"
         alert.informativeText = token == nil
@@ -900,14 +953,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
+        // Nothing is written until Add is clicked -- the keychain write used
+        // to happen before the modal, so Cancel still stored the token.
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let token {
+            peerTokens.setToken(token, for: PeerTokenURL.origin(of: bare))
+        }
+        addBookmark(named: field.stringValue, url: bare)
+    }
+
+    /// Adds a bookmark, replacing any existing one for the same URL -- the
+    /// same upsert convention as `saveActiveTab`'s replace-by-name, so
+    /// bookmarking the page you are already on renames it instead of leaving
+    /// two identical rows in the menu and the palette.
+    func addBookmark(named name: String, url: URL) {
         var marks = bookmarkStore.load()
-        marks.append(Bookmark(name: field.stringValue, url: bare.absoluteString))
+        let mark = Bookmark(name: name, url: url.absoluteString)
+        if let i = marks.firstIndex(where: { $0.url == mark.url }) {
+            marks[i] = mark
+        } else {
+            marks.append(mark)
+        }
         bookmarkStore.save(marks)
     }
 
-    /// The bookmarks (▾) button: a plain menu, navigating on click.
-    func showBookmarksMenu(for pane: BrowserPaneView) {
+    /// The bookmarks (book icon) button: a plain menu, navigating on click.
+    /// Deletion is not implemented in v1 -- see `openBookmark`.
+    func showBookmarksMenu() {
         let menu = NSMenu()
         for mark in bookmarkStore.load() {
             let item = NSMenuItem(title: mark.name, action: #selector(openBookmark(_:)),
@@ -923,7 +995,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     /// Navigates the active browser pane if there is one, else opens a new
-    /// browser tab -- shared by the ▾ menu and the palette's bookmark rows.
+    /// browser tab -- shared by the book-icon menu and the palette's bookmark
+    /// rows. Opening is the only thing either offers: removing a bookmark is
+    /// not implemented in v1, so today it means editing bookmarks.json.
     @objc func openBookmark(_ sender: NSMenuItem) {
         guard let string = sender.representedObject as? String,
               let url = URL(string: string) else { return }
@@ -931,7 +1005,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     func navigateOrOpenBookmark(_ url: URL) {
-        if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
+        if let browser = activeBrowser {
             browser.load(url)
         } else {
             newBrowserTab(url: url)
@@ -942,7 +1016,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// zooms) under `name`, replacing a saved tab with the same name.
     /// The tab shows the name from now on.
     func saveActiveTab(named name: String) {
-        guard let tab = tabManager.activeTab else { return }
+        // A browser tab has no layout to snapshot: `layoutSnapshot` would
+        // yield `.leaf(cwd: $HOME)`, so the saved tab would reopen as a
+        // terminal, the tab's label would freeze to the page title, and --
+        // worst of the three -- that SavedTab reaches `paletteEntries()` and
+        // therefore the wire, showing a remote client the page title of a
+        // local browser tab. `AppControlFacade.saveCurrentTab` already refuses
+        // for the remote; this is the same door on the desktop side.
+        guard let tab = tabManager.activeTab, !tab.isBrowser else { return }
         let layout = tab.layoutSnapshot(
             cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
             commandFor: { $0.paneSurface?.foregroundCommand },
@@ -1071,12 +1152,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     /// The only production caller of `TabManager.splitActivePane` — the
     /// guard lives here, not at each chord site, so cmd+d, cmd+shift+d, and
-    /// any future caller all get it for free. A browser tab's pane has no
-    /// `paneSurface` (see `PaneBrowserAccessor`), so this is also how a
-    /// browser tab is kept to exactly one pane without duplicating the
-    /// `paneBrowser` check everywhere splitting can be requested.
+    /// any future caller all get it for free. This is how a browser tab is
+    /// kept to exactly one pane without duplicating the `paneBrowser` check
+    /// everywhere splitting can be requested (the other route in,
+    /// `AppControlFacade.split`, carries the same check).
     func splitAndFocus(sideBySide: Bool) {
-        guard tabManager.activeTab?.activePane?.paneSurface != nil else { return }
+        // Says what it means: refuse a *browser* pane. The equivalent
+        // `paneSurface != nil` read the same way in production but described
+        // the wrong thing.
+        guard let active = tabManager.activeTab?.activePane,
+              active.paneBrowser == nil else { return }
         let pane = tabManager.splitActivePane(
             cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
         // Defer one runloop tick so the new surface is attached to the

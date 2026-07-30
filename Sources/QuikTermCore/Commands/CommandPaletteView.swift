@@ -79,11 +79,16 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     /// Save the current tab under this name. The "Save Tab As…" entry
     /// only appears when this is set.
     public var onSaveTab: ((String) -> Void)?
+    /// Whether the current tab can be saved at all; nil means yes. False
+    /// hides the "Save Tab As…" entry and swallows cmd+shift+s -- a browser
+    /// tab has no splits, directories or commands to snapshot, so offering
+    /// the form would present a name field that discards on return.
+    public var canSaveTab: (() -> Bool)?
     /// Current tab's display name — pre-fills the Save Tab As form.
     public var currentTabName: (() -> String?)?
     public var onSavedTabsChanged: (([SavedTab]) -> Void)?
     /// Navigate to a bookmark — the active browser pane if there is one,
-    /// else a new browser tab (mirrors the ▾ bookmarks menu).
+    /// else a new browser tab (mirrors the book-icon bookmarks menu).
     public var onOpenBookmark: ((Bookmark) -> Void)?
 
     public private(set) var commands: [PaletteCommand] = []
@@ -220,7 +225,7 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
             dismiss()
             return true
         }
-        if flags == [.command, .shift], chars == "s", onSaveTab != nil {
+        if flags == [.command, .shift], chars == "s", offersSaveTab {
             // Only from the list — switching forms mid-edit would drop
             // whatever's typed there. Swallow either way.
             if mode == .list { beginSaveTab(existing: nil) }
@@ -252,6 +257,10 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
 
     // MARK: - List behavior
 
+    /// Whether "Save Tab As…" is on offer right now: wired up at all, and
+    /// applicable to the current tab.
+    var offersSaveTab: Bool { onSaveTab != nil && canSaveTab?() ?? true }
+
     var selectedEntry: PaletteEntry? {
         filtered.indices.contains(selectedIndex) ? filtered[selectedIndex] : nil
     }
@@ -269,7 +278,7 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
                                   haystack: "bookmark \($0.name) \($0.detail)")
         }
         var builtIn: [PaletteEntry] = []
-        if onSaveTab != nil {
+        if offersSaveTab {
             let action = PaletteEntry.saveTab
             if CommandFilter.matches(query: query,
                                      haystack: "\(action.name) \(action.detail)") {

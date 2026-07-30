@@ -28,6 +28,7 @@ final class BrowserTabWiringTests: XCTestCase {
     private func makeDelegate() -> AppDelegate {
         let delegate = AppDelegate()
         delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        Self.redirectStores(delegate)
         _ = delegate.tabManager.newTab(cwd: nil)
         return delegate
     }
@@ -44,7 +45,22 @@ final class BrowserTabWiringTests: XCTestCase {
             config: .default, thickness: (450, 650))
         delegate.sessionStore = SessionStore(
             url: base.appendingPathComponent("session.json"))
+        delegate.savedTabStore = SavedTabStore(
+            url: base.appendingPathComponent("saved-tabs.json"))
+        Self.redirectStores(delegate, base: base)
         return delegate
+    }
+
+    /// Nothing here may touch the developer's real state. Without this,
+    /// `newBrowserTab` -> `pane.load` reaches `KeychainPeerTokenStore` and runs
+    /// a real `SecItemCopyMatching` against the login keychain during `swift
+    /// test`, and the palette reads the real bookmarks.json.
+    static func redirectStores(_ delegate: AppDelegate, base: URL? = nil) {
+        let base = base ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
+        delegate.peerTokens = InMemoryPeerTokenStore()
+        delegate.bookmarkStore = BookmarkStore(
+            url: base.appendingPathComponent("bookmarks.json"))
     }
 
     private func addBrowserTab(to delegate: AppDelegate) -> Tab {
@@ -187,6 +203,138 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertTrue(delegate.tabManager.activeTab?.isBrowser == true)
     }
 
+    // MARK: - Final review, Finding 2: a browser tab cannot be saved
+
+    /// The desktop half of the guard `AppControlFacade.saveCurrentTab`
+    /// already carries. Unguarded, the browser tab's *page title* became a
+    /// SavedTab, which `paletteEntries()` puts on the wire -- so a remote
+    /// client would see the title of a local browser tab.
+    func testSaveActiveTabRefusesABrowserTab() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.newBrowserTab(url: nil)
+        delegate.saveActiveTab(named: "leaky")
+        XCTAssertEqual(delegate.savedTabs, [])
+        XCTAssertEqual(delegate.savedTabStore.load(), [])
+        XCTAssertNil(tab.customName, "the tab's label must not freeze to a saved name")
+    }
+
+    func testSaveActiveTabStillWorksForATerminalTab() {
+        let delegate = makeRichDelegate()
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        delegate.saveActiveTab(named: "work")
+        XCTAssertEqual(delegate.savedTabs.map(\.name), ["work"])
+    }
+
+    /// cmd+shift+s is swallowed rather than opening a form that would
+    /// discard on return: the palette is never even created.
+    func testCmdShiftSIsSwallowedInABrowserTab() {
+        let delegate = makeRichDelegate()
+        _ = delegate.newBrowserTab(url: nil)
+        XCTAssertTrue(delegate.handleShortcut(keyEvent("s", [.command, .shift])))
+        XCTAssertNil(delegate.commandPalette)
+        XCTAssertEqual(delegate.savedTabs, [])
+    }
+
+    /// And the palette's own gate: `canSaveTab` is what hides the entry, so
+    /// the palette route cannot reach `saveActiveTab` either.
+    func testPaletteDoesNotOfferSaveTabInABrowserTab() {
+        let delegate = makeRichDelegate()
+        _ = delegate.newBrowserTab(url: nil)
+        let palette = delegate.ensureCommandPalette()
+        XCTAssertEqual(palette.canSaveTab?(), false)
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        XCTAssertEqual(palette.canSaveTab?(), true)
+    }
+
+    // MARK: - Final review, Finding 6: browser-ness survives with no URL
+
+    /// `webView.url` is nil until a load starts, so a never-navigated
+    /// cmd+shift+t tab used to persist `browserURL: nil` -- and restore as a
+    /// terminal at $HOME.
+    func testSnapshotRecordsABrowserTabThatWasNeverNavigated() {
+        let delegate = makeRichDelegate()
+        _ = delegate.newBrowserTab(url: nil)
+        let state = delegate.snapshotSession()
+        XCTAssertEqual(state.tabs.count, 1)
+        XCTAssertEqual(state.tabs[0].browserURL, "",
+                       "present-but-empty is what marks it a browser tab")
+        XCTAssertNil(state.tabs[0].layout)
+    }
+
+    func testRestoreRebuildsAnEmptyBrowserTab() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.restoreTab(from: TabSession(
+            cwd: NSHomeDirectory(), browserURL: ""))
+        XCTAssertTrue(tab.isBrowser)
+        XCTAssertNil(tab.panes[0].paneBrowser?.currentURL)
+    }
+
+    func testRestoreRebuildsANavigatedBrowserTab() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.restoreTab(from: TabSession(
+            cwd: NSHomeDirectory(), browserURL: "about:blank"))
+        XCTAssertTrue(tab.isBrowser)
+    }
+
+    /// The other direction stays untouched: no key at all is a terminal tab.
+    func testRestoreWithoutABrowserURLIsATerminalTab() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.restoreTab(from: TabSession(cwd: "/tmp"))
+        XCTAssertFalse(tab.isBrowser)
+        XCTAssertEqual(tab.lastCwd, "/tmp")
+    }
+
+    /// End to end through the file format, which is where the nil used to be
+    /// introduced.
+    func testBrowserTabRoundTripsThroughASnapshot() {
+        let delegate = makeRichDelegate()
+        _ = delegate.newBrowserTab(url: nil)
+        let restored = makeRichDelegate()
+        for session in delegate.snapshotSession().tabs {
+            restored.restoreTab(from: session)
+        }
+        XCTAssertEqual(restored.tabManager.tabs.count, 1)
+        XCTAssertTrue(restored.tabManager.tabs[0].isBrowser)
+    }
+
+    // MARK: - Final review, Finding 9: bookmarks upsert by URL
+
+    func testAddBookmarkReplacesTheEntryForTheSameURL() {
+        let delegate = makeRichDelegate()
+        let url = URL(string: "https://example.test/docs")!
+        delegate.addBookmark(named: "Docs", url: url)
+        delegate.addBookmark(named: "Docs (renamed)", url: url)
+        XCTAssertEqual(delegate.bookmarkStore.load().map(\.name), ["Docs (renamed)"])
+    }
+
+    func testAddBookmarkKeepsDistinctURLs() {
+        let delegate = makeRichDelegate()
+        delegate.addBookmark(named: "A", url: URL(string: "https://a.test")!)
+        delegate.addBookmark(named: "B", url: URL(string: "https://b.test")!)
+        XCTAssertEqual(delegate.bookmarkStore.load().map(\.name), ["A", "B"])
+    }
+
+    // MARK: - Final review, Finding 18: closing the tab stops the page
+
+    /// WebKit's dealloc is delayed, so a closed browser tab keeps running JS
+    /// (and playing audio) until it runs. Only the wiring is assertable here
+    /// -- that WebKit really stops is not observable from this process.
+    func testClosingABrowserTabTearsThePaneDown() {
+        let delegate = makeRichDelegate()
+        let tab = delegate.newBrowserTab(url: nil)
+        let pane = tab.panes[0].paneBrowser
+        XCTAssertEqual(pane?.isClosed, false)
+        delegate.tabManager.closeTab(at: 0)
+        XCTAssertEqual(pane?.isClosed, true)
+    }
+
+    func testClosingATerminalTabIsUnaffected() {
+        let delegate = makeRichDelegate()
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        delegate.tabManager.closeTab(at: 0)
+        XCTAssertEqual(delegate.tabManager.tabs.count, 0)
+    }
+
     // MARK: - Fix round 1, Finding 1: onShowBookmarks must not retain its pane
     //
     // A `weak var weakPane: BrowserPaneView?` check after closing the tab
@@ -206,4 +354,75 @@ final class BrowserTabWiringTests: XCTestCase {
     // `onShowBookmarks` specifically. The `[weak self, weak pane]` fix in
     // `AppDelegate.newBrowserTab` is correct standard practice regardless;
     // it just isn't provable via this seam.
+}
+
+/// Final review, Finding 1: the browser tab was keyboard-dead. Every focus
+/// path in the app (`PanelContentView.setTerminalView(_:focus:)`,
+/// `PanelController.preferredFirstResponder`, `AppDelegate.focusPane`) calls
+/// `makeFirstResponder` on the *pane*.
+///
+/// Measured, not assumed: `makeFirstResponder` does *not* consult
+/// `acceptsFirstResponder` -- it only sends `becomeFirstResponder`, whose
+/// `NSView` default returns true. So an unfixed `BrowserPaneView` did take
+/// first responder and then swallowed every keystroke, which is why the
+/// assertions below check *which* view ends up focused rather than merely that
+/// `makeFirstResponder` succeeded.
+final class BrowserPaneResponderTests: XCTestCase {
+    private func window() -> NSWindow {
+        NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                 styleMask: [.borderless], backing: .buffered, defer: false)
+    }
+
+    func testBrowserPaneAcceptsFirstResponder() {
+        XCTAssertTrue(BrowserPaneView(tokens: InMemoryPeerTokenStore())
+            .acceptsFirstResponder)
+    }
+
+    /// The behaviour that matters: focusing the pane lands the keyboard
+    /// *inside* the pane (the web view, or whatever WebKit hands off to)
+    /// rather than failing and leaving the previous responder in place.
+    func testFocusingThePaneForwardsIntoTheWebView() {
+        let window = window()
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        pane.frame = window.contentView!.bounds
+        window.contentView?.addSubview(pane)
+
+        XCTAssertTrue(window.makeFirstResponder(pane))
+        let responder = window.firstResponder as? NSView
+        XCTAssertNotNil(responder)
+        XCTAssertFalse(responder === pane,
+                       "the pane itself as first responder is the bug: it "
+                       + "accepts the role and then drops every keystroke")
+        XCTAssertTrue(responder?.isDescendant(of: pane) == true,
+                      "first responder should be the web view under the pane, "
+                      + "not \(String(describing: responder))")
+    }
+
+    /// Focus really moves off the outgoing tab's view -- `setTerminalView`
+    /// detaches it before focusing the new one, so anything that left the
+    /// window's first responder behind would point at a detached view.
+    func testSwitchingToABrowserPaneMovesFocusOffTheOldView() {
+        let window = window()
+        let content = PanelContentView(tabBar: TabBarView())
+        content.frame = window.contentView!.bounds
+        window.contentView?.addSubview(content)
+
+        let terminalish = FocusableView()
+        content.setTerminalView(terminalish, focus: terminalish)
+        XCTAssertTrue(window.firstResponder === terminalish)
+
+        let pane = BrowserPaneView(tokens: InMemoryPeerTokenStore())
+        content.setTerminalView(pane, focus: pane)
+        XCTAssertFalse(window.firstResponder === terminalish,
+                       "focus must not stay on the detached outgoing view")
+        XCTAssertFalse(window.firstResponder === pane)
+        XCTAssertTrue((window.firstResponder as? NSView)?
+            .isDescendant(of: pane) == true)
+    }
+
+    /// Stand-in for a pane that takes focus (a real `PaneContainer` needs a
+    /// live libghostty surface, which this suite cannot build).
+    private final class FocusableView: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
 }
