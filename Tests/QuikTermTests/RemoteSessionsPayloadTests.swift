@@ -20,7 +20,8 @@ final class RemoteSessionsPayloadTests: XCTestCase {
             savedTabStore: SavedTabStore(url: FileManager.default.temporaryDirectory
                 .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/saved-tabs.json")),
             openSavedTab: { _ in }, saveActiveTab: { _ in },
-            reloadConfig: {}, openExternally: { _ in })
+            reloadConfig: {}, openExternally: { _ in },
+            isOwnRemoteURL: { _ in false })
     }
 
     // MARK: - Layout tree

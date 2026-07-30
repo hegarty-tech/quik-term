@@ -163,7 +163,8 @@ final class SavedBrowserTabPaletteEndsTests: XCTestCase {
                 .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/commands.json")),
             savedTabStore: store([terminalTab, browserTab]),
             openSavedTab: { _ in }, saveActiveTab: { _ in },
-            reloadConfig: {}, openExternally: { _ in })
+            reloadConfig: {}, openExternally: { _ in },
+            isOwnRemoteURL: { _ in false })
 
         let entries = facade.paletteEntries().savedTabs
         XCTAssertEqual(entries.map(\.name), ["work", "private reading"])

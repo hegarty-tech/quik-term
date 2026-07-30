@@ -46,9 +46,10 @@ final class AppControlFacade: AppFacade {
     private let openBrowserAction: (URL) -> Void
     /// Whether a URL addresses *this* QuikTerm's own remote server
     /// (`AppDelegate.isOwnRemoteURL`). Threaded in like every other
-    /// app-side effect rather than reached for. Deliberately not private:
-    /// link routing (Task 4) reads the same predicate.
-    let isOwnRemoteURL: (URL) -> Bool
+    /// app-side effect rather than reached for. No default: forgetting to
+    /// pass it would silently drop `openBrowser`'s own-remote refusal, so a
+    /// construction site must say what it wants.
+    private let isOwnRemoteURL: (URL) -> Bool
     /// Panel visibility, threaded in as a read and a write rather than a
     /// `PanelController` reference: this type is unit-tested without a live
     /// AppKit window, and `AppDelegate` already funnels both directions
@@ -67,7 +68,7 @@ final class AppControlFacade: AppFacade {
          reloadConfig: @escaping () -> Void,
          openExternally: @escaping (URL) -> Void,
          openBrowser: @escaping (URL) -> Void = { _ in },
-         isOwnRemoteURL: @escaping (URL) -> Bool = { _ in false },
+         isOwnRemoteURL: @escaping (URL) -> Bool,
          isPanelVisible: @escaping () -> Bool = { false },
          setPanelVisible: @escaping (Bool) -> Void = { _ in }) {
         self.tabManager = tabManager

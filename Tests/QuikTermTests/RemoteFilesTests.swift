@@ -18,7 +18,8 @@ final class RemoteFilesFacadeTests: XCTestCase {
             commandStore: CommandStore(url: base.appendingPathComponent("commands.json")),
             savedTabStore: SavedTabStore(url: base.appendingPathComponent("saved-tabs.json")),
             openSavedTab: { _ in }, saveActiveTab: { _ in },
-            reloadConfig: {}, openExternally: openExternally)
+            reloadConfig: {}, openExternally: openExternally,
+            isOwnRemoteURL: { _ in false })
     }
 
     /// A small tree with directories in mixed case, files in mixed case,

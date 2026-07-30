@@ -278,7 +278,8 @@ final class RemotePaletteEntriesDestructiveActionsTests: XCTestCase {
             commandStore: CommandStore(url: commandsURL),
             savedTabStore: SavedTabStore(url: savedTabsURL),
             openSavedTab: { _ in }, saveActiveTab: { _ in },
-            reloadConfig: {}, openExternally: { _ in })
+            reloadConfig: {}, openExternally: { _ in },
+            isOwnRemoteURL: { _ in false })
 
         let actions = facade.paletteEntries().actions
 
