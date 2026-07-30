@@ -24,6 +24,7 @@ final class QuikPathsWiringTests: XCTestCase {
             ("SessionStore.defaultURL", SessionStore.defaultURL, QuikPaths.sessionStore()),
             ("CommandStore.defaultURL", CommandStore.defaultURL, QuikPaths.commandStore()),
             ("SavedTabStore.defaultURL", SavedTabStore.defaultURL, QuikPaths.savedTabStore()),
+            ("BookmarkStore.defaultURL", BookmarkStore.defaultURL, QuikPaths.bookmarkStore()),
             ("RemoteTransfer.supportDir", RemoteTransfer.supportDir, QuikPaths.sshSupport()),
         ]
         for (name, actual, expected) in cases {
@@ -42,6 +43,7 @@ final class QuikPathsWiringTests: XCTestCase {
             QuikPaths.sessionStore(environment: scratch),
             QuikPaths.commandStore(environment: scratch),
             QuikPaths.savedTabStore(environment: scratch),
+            QuikPaths.bookmarkStore(environment: scratch),
             QuikPaths.sshSupport(environment: scratch),
             QuikPaths.controlSocket(environment: scratch),
             QuikPaths.crashLog(environment: scratch),
