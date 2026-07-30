@@ -198,11 +198,11 @@ final class TabItemView: NSView {
     var onColor: ((Int, TabColor?) -> Void)?
     weak var bar: TabBarView?
 
-    private static let cross: CGFloat = 22       // size across the bar
-    private static let maxExtent: CGFloat = 160  // size along the bar
-    private static let leadPad: CGFloat = 9      // before the label
-    private static let closeZone: CGFloat = 20   // × hit area at the tail end
-    private static let font = NSFont.systemFont(ofSize: 11)
+    static let cross: CGFloat = 22       // size across the bar
+    static let maxExtent: CGFloat = 160  // size along the bar
+    static let leadPad: CGFloat = 9      // before the label
+    static let closeZone: CGFloat = 20   // × hit area at the tail end
+    static let font = NSFont.systemFont(ofSize: 11)
     // Never smaller than a 10-character label needs.
     private static let minExtent: CGFloat =
         ceil(measure(String(repeating: "0", count: 10)).width) + leadPad + closeZone
@@ -213,8 +213,8 @@ final class TabItemView: NSView {
     private let color: TabColor?
     private let attention: Bool
     private let fittedTitle: String
-    private let textSize: NSSize
-    private let extent: CGFloat
+    let textSize: NSSize
+    let extent: CGFloat
 
     private var vertical: Bool { !placement.isHorizontal }
     // Room reserved at the lead end for the attention dot.
@@ -242,7 +242,7 @@ final class TabItemView: NSView {
         self.textSize = NSSize(width: chordWidth + size.width, height: size.height)
         self.extent = min(Self.maxExtent,
                           max(Self.minExtent,
-                              Self.leadPad + dotPad + size.width + Self.closeZone))
+                              Self.leadPad + dotPad + textSize.width + Self.closeZone))
         super.init(frame: .zero)
     }
 

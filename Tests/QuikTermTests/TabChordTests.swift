@@ -30,4 +30,36 @@ final class TabChordTests: XCTestCase {
         XCTAssertEqual(tab.displayTitle, "Job Costing")
         XCTAssertFalse(tab.displayTitle.contains("\u{2318}"))
     }
+
+    /// The tab's extent must be wide enough to hold its full label
+    /// (chord + title). If extent uses size.width alone, the tab undersizes
+    /// by chordWidth and the label overflows into the close zone.
+    func testTabLabelFitsInReservedSpace() {
+        // Test with and without attention dot
+        for attention in [false, true] {
+            // Short title (should fit easily)
+            let shortTab = TabItemView(index: 0, title: "A", active: true,
+                                       placement: .top, color: nil, attention: attention)
+            let dotPad: CGFloat = attention ? 10 : 0
+            let available = shortTab.extent - TabItemView.leadPad - dotPad - TabItemView.closeZone
+            XCTAssertLessThanOrEqual(shortTab.textSize.width, available,
+                                     "Short title (A) should fit; attention=\(attention)")
+
+            // Common title
+            let commonTab = TabItemView(index: 0, title: "Job Costing", active: true,
+                                        placement: .top, color: nil, attention: attention)
+            let dotPad2: CGFloat = attention ? 10 : 0
+            let available2 = commonTab.extent - TabItemView.leadPad - dotPad2 - TabItemView.closeZone
+            XCTAssertLessThanOrEqual(commonTab.textSize.width, available2,
+                                     "Common title (Job Costing) should fit; attention=\(attention)")
+
+            // Long title (will be truncated)
+            let longTab = TabItemView(index: 0, title: String(repeating: "X", count: 50), active: true,
+                                      placement: .top, color: nil, attention: attention)
+            let dotPad3: CGFloat = attention ? 10 : 0
+            let available3 = longTab.extent - TabItemView.leadPad - dotPad3 - TabItemView.closeZone
+            XCTAssertLessThanOrEqual(longTab.textSize.width, available3,
+                                     "Long truncated title should fit; attention=\(attention)")
+        }
+    }
 }
