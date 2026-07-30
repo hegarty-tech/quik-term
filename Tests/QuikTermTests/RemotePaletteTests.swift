@@ -130,6 +130,31 @@ final class RemotePaletteTests: XCTestCase {
         XCTAssertEqual(texts.last, RemoteServerMessage.palette(payload).encoded())
     }
 
+    /// The boundary consequence of owner decision 2: saved browser tabs exist
+    /// now, and a saved one carries a user-chosen name and a URL that is local
+    /// browsing history. Neither may reach a remote.
+    func testPaletteListDropsSavedBrowserTabs() {
+        facade.paletteEntriesReturn = PalettePayload(
+            commands: [PaletteEntryInfo(id: "c1", name: "Status",
+                                        detail: "git status", color: nil)],
+            savedTabs: [
+                PaletteEntryInfo(id: "t1", name: "work",
+                                 detail: "open saved tab — src", color: "red"),
+                PaletteEntryInfo(id: "t2", name: "private reading",
+                                 detail: "open saved tab — home",
+                                 color: nil, browser: true),
+            ],
+            actions: [])
+
+        conn.handleText(#"{"type":"palette-list"}"#)
+
+        let sent = texts.last!
+        XCTAssertTrue(sent.contains(#""work""#), "terminal saved tabs are unaffected")
+        XCTAssertFalse(sent.contains("private reading"),
+                       "a saved browser tab's name must not reach the wire")
+        XCTAssertFalse(sent.contains("t2"))
+    }
+
     // MARK: - palette-run dispatch
 
     func testPaletteRunCommandReachesFacadeWithNoPaneWhenNoStream() {
@@ -153,9 +178,35 @@ final class RemotePaletteTests: XCTestCase {
     }
 
     func testPaletteRunSavedTabReachesFacade() {
+        facade.paletteEntriesReturn = PalettePayload(
+            commands: [],
+            savedTabs: [PaletteEntryInfo(id: "tab-1", name: "work",
+                                         detail: "open saved tab — src", color: nil)],
+            actions: [])
+
         conn.handleText(#"{"type":"palette-run","kind":"saved-tab","id":"tab-1"}"#)
 
         XCTAssertEqual(facade.openSavedTabCalls, ["tab-1"])
+    }
+
+    /// Filtering the payload is not enough on its own -- the same lesson
+    /// `isRemotelyAddressable` records for `sessions`. The id arrives as a raw
+    /// string, so a client holding a stale or guessed uuid must not be able to
+    /// open a saved browser tab it was never shown.
+    func testPaletteRunSavedTabRefusesASavedBrowserTab() {
+        facade.paletteEntriesReturn = PalettePayload(
+            commands: [],
+            savedTabs: [PaletteEntryInfo(id: "tab-1", name: "private reading",
+                                         detail: "open saved tab — home",
+                                         color: nil, browser: true)],
+            actions: [])
+
+        conn.handleText(#"{"type":"palette-run","kind":"saved-tab","id":"tab-1"}"#)
+
+        XCTAssertEqual(facade.openSavedTabCalls, [],
+                       "the facade must not be reached at all")
+        XCTAssertTrue(texts.last!.contains(#""code":"not_found""#))
+        XCTAssertEqual(closeRequests, 0)
     }
 
     func testPaletteRunSaveTabReachesFacadeWithName() {

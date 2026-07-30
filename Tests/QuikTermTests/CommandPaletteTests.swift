@@ -462,38 +462,46 @@ final class PaletteActionCoverageTests: XCTestCase {
     }
 }
 
-/// Final review, Finding 2: `canSaveTab` is what keeps "Save Tab As…" (and
-/// cmd+shift+s inside the palette) away from a tab that cannot be saved.
+/// Owner decision 2: "Save Tab As…" applies to every tab.
+///
+/// This suite used to pin the opposite -- a `canSaveTab` gate that hid the
+/// entry (and swallowed cmd+shift+s inside the palette) for a browser tab,
+/// because `SavedTab` could not represent one. `SavedTab.browserURL` fixed the
+/// cause, so the gate is gone and only "wired up at all" remains.
 final class PaletteSaveTabGateTests: XCTestCase {
-    private func palette(canSave: Bool) -> CommandPaletteView {
+    private func palette(wired: Bool) -> CommandPaletteView {
         let palette = CommandPaletteView()
         palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        palette.onSaveTab = { _ in }
-        palette.canSaveTab = { canSave }
+        if wired { palette.onSaveTab = { _ in } }
         palette.present(commands: [])
         return palette
     }
 
-    func testSaveTabEntryIsOfferedWhenTheTabCanBeSaved() {
-        XCTAssertEqual(palette(canSave: true).filtered.map(\.name),
+    func testSaveTabEntryIsOfferedWheneverItIsWiredUp() {
+        XCTAssertEqual(palette(wired: true).filtered.map(\.name),
                        ["Save Tab As…"])
     }
 
-    func testSaveTabEntryIsHiddenWhenTheTabCannotBeSaved() {
-        XCTAssertEqual(palette(canSave: false).filtered.map(\.name), [])
+    /// The only remaining reason to hide it: nothing is listening. (No
+    /// production caller leaves it unwired; this pins the contract rather than
+    /// a user-visible state.)
+    func testSaveTabEntryIsAbsentWhenNothingIsWiredUp() {
+        XCTAssertEqual(palette(wired: false).filtered.map(\.name), [])
     }
 
-    /// No `canSaveTab` at all keeps the old behaviour: wired up means offered.
-    func testMissingGateMeansOffered() {
-        let palette = CommandPaletteView()
-        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        palette.onSaveTab = { _ in }
-        palette.present(commands: [])
-        XCTAssertEqual(palette.filtered.map(\.name), ["Save Tab As…"])
+    func testCmdShiftSInsideThePaletteOpensTheFormWhenWiredUp() {
+        let palette = palette(wired: true)
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "s", charactersIgnoringModifiers: "s",
+            isARepeat: false, keyCode: 1)!
+        XCTAssertTrue(palette.handleKeyEquivalent(event))
+        XCTAssertEqual(palette.mode, .saveTab(existing: nil))
     }
 
-    func testCmdShiftSInsideThePaletteIsIgnoredWhenGated() {
-        let palette = palette(canSave: false)
+    func testCmdShiftSInsideThePaletteIsIgnoredWhenNothingIsWiredUp() {
+        let palette = palette(wired: false)
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
             timestamp: 0, windowNumber: 0, context: nil,

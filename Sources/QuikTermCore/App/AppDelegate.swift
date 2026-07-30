@@ -655,15 +655,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return true
         }
         if flags == [.command, .shift], chars == "s" {
-            // A browser tab has no layout to save (`saveActiveTab` refuses
-            // one), so opening the form would present a name field that
-            // silently discards on return. Swallowed with a beep rather than
-            // handed to the page: cmd+shift+s means nothing in a web view
-            // either.
-            guard activeBrowser == nil else {
-                NSSound.beep()
-                return true
-            }
             promptSaveTabAs()
             return true
         }
@@ -909,10 +900,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         palette.onSaveTab = { [weak self] name in
             self?.saveActiveTab(named: name)
         }
-        palette.canSaveTab = { [weak self] in
-            guard let self else { return false }
-            return self.activeBrowser == nil
-        }
         palette.onOpenBookmark = { [weak self] mark in
             guard let self, let url = URL(string: mark.url) else { return }
             self.navigateOrOpenBookmark(url)
@@ -1080,21 +1067,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// zooms) under `name`, replacing a saved tab with the same name.
     /// The tab shows the name from now on.
     func saveActiveTab(named name: String) {
-        // A browser tab has no layout to snapshot: `layoutSnapshot` would
-        // yield `.leaf(cwd: $HOME)`, so the saved tab would reopen as a
-        // terminal, the tab's label would freeze to the page title, and --
-        // worst of the three -- that SavedTab reaches `paletteEntries()` and
-        // therefore the wire, showing a remote client the page title of a
-        // local browser tab. `AppControlFacade.saveCurrentTab` already refuses
-        // for the remote; this is the same door on the desktop side.
-        guard let tab = tabManager.activeTab, !tab.isBrowser else { return }
-        let layout = tab.layoutSnapshot(
-            cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
-            commandFor: { $0.paneSurface?.foregroundCommand },
-            zoomFor: { $0.paneSurface?.zoomSteps ?? 0 },
-            titleFor: { ($0 as? PaneContainer)?.customTitle },
-            colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
-        let saved = SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
+        guard let tab = tabManager.activeTab else { return }
+        let saved = snapshotSavedTab(tab, named: name)
         if let i = savedTabs.firstIndex(where: { $0.name == name }) {
             savedTabs[i] = saved
         } else {
@@ -1104,6 +1078,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         tab.customName = name
         refreshTabBar()
         persistSession()
+    }
+
+    /// One tab as a `SavedTab`, browser or terminal.
+    ///
+    /// The browser branch mirrors `snapshotSession` exactly: `layout` stays
+    /// required in the file format, so a browser tab records a `$HOME` leaf and
+    /// is recognised by `browserURL` instead -- and that URL is the empty
+    /// string, never nil, because a never-navigated tab must still come back as
+    /// a browser rather than as a terminal at `$HOME`.
+    ///
+    /// `currentURL`, never `webView.url`: it is token-stripped, and a peer's
+    /// auth token belongs in the keychain, not in `saved-tabs.json`.
+    func snapshotSavedTab(_ tab: Tab, named name: String) -> SavedTab {
+        if tab.isBrowser, let browser = tab.panes.first?.paneBrowser {
+            return SavedTab(
+                name: name,
+                layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                              title: nil, color: nil),
+                color: tab.color?.rawValue,
+                browserURL: browser.currentURL?.absoluteString ?? "")
+        }
+        let layout = tab.layoutSnapshot(
+            cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
+            commandFor: { $0.paneSurface?.foregroundCommand },
+            zoomFor: { $0.paneSurface?.zoomSteps ?? 0 },
+            titleFor: { ($0 as? PaneContainer)?.customTitle },
+            colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
+        return SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
     }
 
     /// Prompts for a pane's custom title; blank clears it back to the
@@ -1207,7 +1209,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             tabManager.select(index: existing)
             return
         }
-        let tab = openTab(from: saved.layout)
+        // The same browser-or-terminal decision `restoreTab` makes, and for the
+        // same reason: the *presence* of `browserURL` is what says this was a
+        // browser tab, because `URL(string: "")` is non-nil on recent
+        // Foundation and leaning on the optional would restore a
+        // never-navigated one as a terminal at $HOME.
+        //
+        // A URL that points at our own remote is refused inside
+        // `BrowserPaneView.load` -- the tab still opens, showing why.
+        let tab: Tab
+        if let string = saved.browserURL {
+            tab = newBrowserTab(url: string.isEmpty ? nil : URL(string: string))
+        } else {
+            tab = openTab(from: saved.layout)
+        }
         tab.customName = saved.name
         tab.color = saved.color.flatMap(TabColor.init(rawValue:))
         refreshTabBar()

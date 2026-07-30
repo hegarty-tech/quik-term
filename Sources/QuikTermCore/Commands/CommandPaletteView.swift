@@ -43,6 +43,13 @@ enum PaletteEntry {
         switch self {
         case .command(let command): return command.command
         case .openTab(let tab):
+            // A saved browser tab's directories are a `$HOME` placeholder --
+            // the URL is the only thing worth showing. Desktop-only: the wire
+            // payload keeps the directory summary precisely so a page address
+            // never enters it (see `AppControlFacade.savedTabDetail`).
+            if let url = tab.browserURL {
+                return "open saved tab — \(url.isEmpty ? "browser" : url)"
+            }
             let dirs = tab.layout.leafCwds
                 .map { ($0 as NSString).lastPathComponent }
                 .joined(separator: " · ")
@@ -79,11 +86,6 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     /// Save the current tab under this name. The "Save Tab As…" entry
     /// only appears when this is set.
     public var onSaveTab: ((String) -> Void)?
-    /// Whether the current tab can be saved at all; nil means yes. False
-    /// hides the "Save Tab As…" entry and swallows cmd+shift+s -- a browser
-    /// tab has no splits, directories or commands to snapshot, so offering
-    /// the form would present a name field that discards on return.
-    public var canSaveTab: (() -> Bool)?
     /// Current tab's display name — pre-fills the Save Tab As form.
     public var currentTabName: (() -> String?)?
     public var onSavedTabsChanged: (([SavedTab]) -> Void)?
@@ -228,8 +230,8 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
         if flags == [.command, .shift], chars == "s", offersSaveTab {
             // Only from the list — switching forms mid-edit would drop
             // whatever's typed there. Swallowed either way *when this branch
-            // is taken*: when `offersSaveTab` is false the whole `if` is
-            // skipped, this returns false below, and
+            // is taken*: when nothing is wired to `onSaveTab` the whole `if`
+            // is skipped, this returns false below, and
             // `AppDelegate.handleShortcut` gets the event instead --
             // harmless today since nothing else binds cmd+shift+s while the
             // palette is open.
@@ -262,9 +264,10 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
 
     // MARK: - List behavior
 
-    /// Whether "Save Tab As…" is on offer right now: wired up at all, and
-    /// applicable to the current tab.
-    var offersSaveTab: Bool { onSaveTab != nil && canSaveTab?() ?? true }
+    /// Whether "Save Tab As…" is on offer right now -- i.e. wired up at all.
+    /// There is no per-tab gate any more: a browser tab saves its URL like a
+    /// terminal tab saves its directories, so ⌘⇧S applies to every tab.
+    var offersSaveTab: Bool { onSaveTab != nil }
 
     var selectedEntry: PaletteEntry? {
         filtered.indices.contains(selectedIndex) ? filtered[selectedIndex] : nil

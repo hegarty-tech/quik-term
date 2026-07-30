@@ -71,6 +71,128 @@ final class RemoteVisibilityTests: XCTestCase {
     }
 }
 
+/// The palette half of the same boundary. Saved browser tabs became possible
+/// when `SavedTab` learned `browserURL` (owner decision 2: ⌘⇧S behaves the
+/// same on every kind of tab), and a saved one carries a user-chosen *name*
+/// and a URL that is local browsing history.
+///
+/// Filtered at `RemoteBroker`, not inside `AppControlFacade.paletteEntries()`,
+/// exactly like `remoteVisibleTabs` filters `listTabs()` -- so the desktop
+/// keeps full visibility and only the wire is trimmed.
+final class RemotePaletteVisibilityTests: XCTestCase {
+    private func entry(_ id: String, name: String, browser: Bool = false)
+        -> PaletteEntryInfo {
+        PaletteEntryInfo(id: id, name: name, detail: "open saved tab — src",
+                         color: nil, browser: browser)
+    }
+
+    func testSavedBrowserTabsAreDroppedFromThePalettePayload() {
+        let payload = PalettePayload(
+            commands: [entry("c1", name: "Status")],
+            savedTabs: [entry("t1", name: "work"),
+                        entry("t2", name: "private reading", browser: true),
+                        entry("t3", name: "build")],
+            actions: [entry("a1", name: "Reload Config")])
+
+        let visible = RemoteBroker.remoteVisiblePalette(payload)
+
+        XCTAssertEqual(visible.savedTabs.map(\.name), ["work", "build"])
+        XCTAssertEqual(visible.commands, payload.commands, "commands untouched")
+        XCTAssertEqual(visible.actions, payload.actions, "actions untouched")
+    }
+
+    func testATerminalOnlyPaletteIsUnchanged() {
+        let payload = PalettePayload(
+            commands: [], savedTabs: [entry("t1", name: "work")], actions: [])
+        XCTAssertEqual(RemoteBroker.remoteVisiblePalette(payload), payload)
+    }
+
+    /// The normal state once a user keeps a couple of page layouts: every
+    /// saved tab is a browser one, so the remote's Saved Tabs section is
+    /// simply empty rather than malformed.
+    func testAllBrowserSavedTabsYieldAnEmptySection() {
+        let payload = PalettePayload(
+            commands: [],
+            savedTabs: [entry("t1", name: "docs", browser: true),
+                        entry("t2", name: "dashboard", browser: true)],
+            actions: [])
+        XCTAssertTrue(RemoteBroker.remoteVisiblePalette(payload).savedTabs.isEmpty)
+    }
+
+    /// The marker is in-process only. `TabInfo.kind` is encoded because the
+    /// local CLI has a use for it; nothing off-machine has a use for this one,
+    /// so it is left out of `CodingKeys` and forgetting the filter could never
+    /// turn it into a wire field.
+    func testTheBrowserMarkerIsNeverEncoded() throws {
+        let data = try JSONEncoder().encode(
+            entry("t1", name: "private reading", browser: true))
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(json.contains("browser"))
+        XCTAssertTrue(json.contains("\"id\":\"t1\""))
+    }
+}
+
+/// The two ends of that filter: what marks a row, and who still sees it.
+final class SavedBrowserTabPaletteEndsTests: XCTestCase {
+    private func store(_ tabs: [SavedTab]) -> SavedTabStore {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
+            .appendingPathComponent("saved-tabs.json")
+        let store = SavedTabStore(url: url)
+        store.save(tabs)
+        return store
+    }
+
+    private let browserTab = SavedTab(
+        name: "private reading",
+        layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                      title: nil, color: nil),
+        browserURL: "https://example.com/very/personal")
+    private let terminalTab = SavedTab(
+        name: "work",
+        layout: .leaf(cwd: "/tmp/api", command: nil, zoom: nil,
+                      title: nil, color: nil))
+
+    /// The producer end: `paletteEntries()` marks the row so the broker has
+    /// something to filter on -- the same shape as `TabInfo.kind`.
+    func testPaletteEntriesMarksSavedBrowserTabs() {
+        let facade = AppControlFacade(
+            tabManager: TabManager(viewFactory: { _ in NSView() }),
+            appVersion: "test", focusPane: { _ in }, persist: {},
+            commandStore: CommandStore(url: FileManager.default.temporaryDirectory
+                .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/commands.json")),
+            savedTabStore: store([terminalTab, browserTab]),
+            openSavedTab: { _ in }, saveActiveTab: { _ in },
+            reloadConfig: {}, openExternally: { _ in })
+
+        let entries = facade.paletteEntries().savedTabs
+        XCTAssertEqual(entries.map(\.name), ["work", "private reading"])
+        XCTAssertEqual(entries.map(\.browser), [false, true])
+
+        // Defence in depth: the URL is never put in the payload in the first
+        // place, filter or no filter.
+        XCTAssertFalse(entries.contains { $0.detail.contains("example.com") })
+
+        XCTAssertEqual(
+            RemoteBroker.remoteVisiblePalette(facade.paletteEntries()).savedTabs.map(\.name),
+            ["work"])
+    }
+
+    /// The consumer end the filter must *not* touch: the desktop palette is
+    /// fed from `AppDelegate.savedTabs` and never passes through the broker,
+    /// so it keeps showing everything -- with the URL, which is the useful
+    /// thing to show locally.
+    func testTheDesktopPaletteStillShowsSavedBrowserTabs() {
+        let palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(commands: [], savedTabs: [terminalTab, browserTab])
+
+        XCTAssertEqual(palette.filtered.map(\.name), ["work", "private reading"])
+        XCTAssertTrue(palette.filtered.map(\.detail)
+                        .contains("open saved tab — https://example.com/very/personal"))
+    }
+}
+
 /// Visibility (filtering the `sessions` payload) is only half the fix: a
 /// remote can still hand a target string straight to `facade.close` and
 /// friends. `ControlNameResolver` accepts ids, pane ids, bare names

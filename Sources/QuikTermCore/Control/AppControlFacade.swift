@@ -288,7 +288,8 @@ final class AppControlFacade: AppFacade {
         }
         let savedTabs = savedTabStore.load().map { tab in
             PaletteEntryInfo(id: tab.id.uuidString, name: tab.name,
-                             detail: Self.savedTabDetail(tab), color: tab.color)
+                             detail: Self.savedTabDetail(tab), color: tab.color,
+                             browser: tab.browserURL != nil)
         }
         let actions = [PaletteEntryInfo(
             id: Self.reloadConfigActionID, name: "Reload Config",
@@ -297,7 +298,12 @@ final class AppControlFacade: AppFacade {
     }
 
     /// Matches the desktop palette's own "open saved tab — dir1 · dir2"
-    /// summary (`PaletteEntry.detail` in `CommandPaletteView.swift`).
+    /// summary (`PaletteEntry.detail` in `CommandPaletteView.swift`) -- with
+    /// one deliberate divergence: the desktop shows a saved *browser* tab's
+    /// URL here and this does not. A page address is local browsing history,
+    /// and the cheapest way for it never to reach a remote is for it never to
+    /// enter the payload at all, filter or no filter. A saved browser tab's
+    /// directory summary is the `$HOME` placeholder `snapshotSavedTab` writes.
     private static func savedTabDetail(_ tab: SavedTab) -> String {
         let dirs = tab.layout.leafCwds
             .map { ($0 as NSString).lastPathComponent }
@@ -324,9 +330,13 @@ final class AppControlFacade: AppFacade {
         guard let activeTab = tabManager.activeTab else {
             return ControlFailure(code: .notFound, message: "no active tab")
         }
-        // A saved browser tab would be a tab the remote can neither see nor
-        // open (there is no pty to reattach to), so refuse rather than mint
-        // one silently.
+        // `SavedTab` can represent a browser tab now, so this is no longer
+        // about what can be stored -- it is about the remote's blindness.
+        // `saveCurrentTab` names *whatever is active on the desktop*, which the
+        // remote cannot see when that is a browser tab (`remoteVisibleTabs`
+        // filters it out). Saving it would mean a client asking to save "the
+        // current tab" silently minting a saved tab out of a page it has no
+        // idea is there, named after it. ⌘⇧S on the desk is fine; this is not.
         guard !activeTab.isBrowser else {
             return ControlFailure(code: .notFound, message: "cannot save a browser tab")
         }

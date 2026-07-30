@@ -69,6 +69,25 @@ final class BrowserTabWiringTests: XCTestCase {
             pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
     }
 
+    /// Navigates a browser tab and waits for `webView.url` to report it.
+    ///
+    /// The observer has to be attached *before* the load or the first change
+    /// is missed, and nothing listens on 127.0.0.1:1 (a reserved, unassigned
+    /// port) so this never touches the network -- WebKit reports `.url` for
+    /// the provisional navigation as soon as it starts, well before the
+    /// instantly-refused connection resolves. Same technique as
+    /// `BrowserPaneViewBookmarkTests`.
+    private func navigate(_ tab: Tab, to string: String) {
+        guard let pane = tab.panes.first?.paneBrowser else {
+            return XCTFail("not a browser tab")
+        }
+        let urlChanged = expectation(description: "webView.url observed")
+        urlChanged.assertForOverFulfill = false
+        pane.onURLChange = { _ in urlChanged.fulfill() }
+        pane.load(URL(string: string)!)
+        wait(for: [urlChanged], timeout: 5)
+    }
+
     // MARK: - Splitting is refused for a browser tab, from every entry point
 
     func testSplitAndFocusRefusesABrowserTab() {
@@ -214,19 +233,86 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertTrue(delegate.tabManager.activeTab?.isBrowser == true)
     }
 
-    // MARK: - Final review, Finding 2: a browser tab cannot be saved
+    // MARK: - Owner decision 2: a saved tab round-trips a browser tab
 
-    /// The desktop half of the guard `AppControlFacade.saveCurrentTab`
-    /// already carries. Unguarded, the browser tab's *page title* became a
-    /// SavedTab, which `paletteEntries()` puts on the wire -- so a remote
-    /// client would see the title of a local browser tab.
-    func testSaveActiveTabRefusesABrowserTab() {
+    /// A save behaves as any other save. The earlier refusal was the wrong
+    /// fix for `SavedTab` not being able to represent a browser tab -- the
+    /// right one was to teach it.
+    func testSaveActiveTabRecordsABrowserTabsURL() {
         let delegate = makeRichDelegate()
         let tab = delegate.newBrowserTab(url: nil)
-        delegate.saveActiveTab(named: "leaky")
-        XCTAssertEqual(delegate.savedTabs, [])
-        XCTAssertEqual(delegate.savedTabStore.load(), [])
-        XCTAssertNil(tab.customName, "the tab's label must not freeze to a saved name")
+        navigate(tab, to: "http://127.0.0.1:1/")
+
+        delegate.saveActiveTab(named: "docs")
+
+        XCTAssertEqual(delegate.savedTabs.map(\.name), ["docs"])
+        XCTAssertEqual(delegate.savedTabs.first?.browserURL, "http://127.0.0.1:1/")
+        XCTAssertEqual(delegate.savedTabStore.load().first?.browserURL,
+                       "http://127.0.0.1:1/")
+        XCTAssertEqual(tab.customName, "docs", "and it is named, like any saved tab")
+    }
+
+    /// Browser-ness is the *presence* of `browserURL`, never its value: a
+    /// never-navigated tab saves as "" so it cannot come back as a terminal
+    /// at $HOME. Same rule `TabSession` already follows.
+    func testSavingANeverNavigatedBrowserTabStillRecordsItAsOne() {
+        let delegate = makeRichDelegate()
+        _ = delegate.newBrowserTab(url: nil)
+        delegate.saveActiveTab(named: "blank")
+        XCTAssertEqual(delegate.savedTabs.first?.browserURL, "")
+    }
+
+    func testOpeningASavedBrowserTabRebuildsABrowserTab() {
+        let delegate = makeRichDelegate()
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        delegate.openSavedTab(SavedTab(
+            name: "docs",
+            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                          title: nil, color: nil),
+            browserURL: "http://127.0.0.1:1/"))
+
+        let tab = delegate.tabManager.activeTab
+        XCTAssertEqual(tab?.isBrowser, true, "not a terminal at $HOME")
+        XCTAssertEqual(tab?.customName, "docs")
+    }
+
+    /// The empty-string case again, this time on the way back in.
+    func testOpeningASavedBrowserTabWithNoURLIsStillABrowserTab() {
+        let delegate = makeRichDelegate()
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        delegate.openSavedTab(SavedTab(
+            name: "blank",
+            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                          title: nil, color: nil),
+            browserURL: ""))
+        XCTAssertEqual(delegate.tabManager.activeTab?.isBrowser, true)
+    }
+
+    /// A saved *terminal* tab must be untouched by any of this.
+    func testOpeningASavedTerminalTabIsUnchanged() {
+        let delegate = makeRichDelegate()
+        delegate.openSavedTab(SavedTab(
+            name: "work",
+            layout: .leaf(cwd: "/tmp", command: nil, zoom: nil,
+                          title: nil, color: nil)))
+        XCTAssertEqual(delegate.tabManager.activeTab?.isBrowser, false)
+        XCTAssertEqual(delegate.tabManager.activeTab?.customName, "work")
+    }
+
+    /// The token rule: `currentURL` is token-stripped, `webView.url` is not.
+    /// A peer's auth token lives in the keychain and must never reach
+    /// saved-tabs.json.
+    func testASavedBrowserTabCarriesNoPeerToken() {
+        let delegate = makeRichDelegate()
+        let token = String(repeating: "a", count: 64)
+        let tab = delegate.newBrowserTab(url: nil)
+        navigate(tab, to: "http://127.0.0.1:1/#\(token)")
+
+        delegate.saveActiveTab(named: "peer")
+
+        XCTAssertEqual(delegate.savedTabs.first?.browserURL, "http://127.0.0.1:1/")
+        XCTAssertFalse(
+            delegate.savedTabs.first?.browserURL?.contains(token) ?? true)
     }
 
     func testSaveActiveTabStillWorksForATerminalTab() {
@@ -236,25 +322,27 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertEqual(delegate.savedTabs.map(\.name), ["work"])
     }
 
-    /// cmd+shift+s is swallowed rather than opening a form that would
-    /// discard on return: the palette is never even created.
-    func testCmdShiftSIsSwallowedInABrowserTab() {
+    /// Owner decision 2: cmd+shift+s behaves exactly as it does for a terminal
+    /// tab. It used to beep and swallow the event; a save should behave as any
+    /// other save, so it opens the same form.
+    func testCmdShiftSOpensTheSaveFormInABrowserTab() {
         let delegate = makeRichDelegate()
         _ = delegate.newBrowserTab(url: nil)
         XCTAssertTrue(delegate.handleShortcut(keyEvent("s", [.command, .shift])))
-        XCTAssertNil(delegate.commandPalette)
-        XCTAssertEqual(delegate.savedTabs, [])
+        XCTAssertNotNil(delegate.commandPalette,
+                        "the same form a terminal tab gets, not a beep")
+        XCTAssertTrue(delegate.commandPalette?.isActive == true)
     }
 
-    /// And the palette's own gate: `canSaveTab` is what hides the entry, so
-    /// the palette route cannot reach `saveActiveTab` either.
-    func testPaletteDoesNotOfferSaveTabInABrowserTab() {
+    /// And the palette's own list offers the entry -- the gate that hid it is
+    /// gone, so it no longer depends on which kind of tab is in front.
+    func testPaletteOffersSaveTabInABrowserTab() {
         let delegate = makeRichDelegate()
         _ = delegate.newBrowserTab(url: nil)
         let palette = delegate.ensureCommandPalette()
-        XCTAssertEqual(palette.canSaveTab?(), false)
-        _ = delegate.tabManager.newTab(cwd: "/tmp")
-        XCTAssertEqual(palette.canSaveTab?(), true)
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(commands: [])
+        XCTAssertTrue(palette.filtered.map(\.name).contains("Save Tab As…"))
     }
 
     // MARK: - Final review, Finding 6: browser-ness survives with no URL

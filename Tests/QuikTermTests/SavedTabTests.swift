@@ -29,6 +29,55 @@ final class SavedTabStoreTests: XCTestCase {
     func testMissingFileLoadsEmpty() {
         XCTAssertEqual(SavedTabStore(url: temporaryURL()).load(), [])
     }
+
+    // MARK: - Owner decision 2: a saved tab round-trips a browser tab
+
+    func testBrowserURLRoundTrips() {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(
+            at: url.deletingLastPathComponent()) }
+        let store = SavedTabStore(url: url)
+        let tabs = [SavedTab(
+            name: "docs",
+            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                          title: nil, color: nil),
+            browserURL: "https://example.com/docs")]
+        store.save(tabs)
+        XCTAssertEqual(store.load(), tabs)
+        XCTAssertEqual(store.load().first?.browserURL, "https://example.com/docs")
+    }
+
+    /// The owner has a real `saved-tabs.json`. `browserURL` is additive and
+    /// optional, exactly like `TabSession.browserURL`, so an existing file
+    /// must decode unchanged -- and read back as a terminal tab, not a
+    /// never-navigated browser one.
+    func testAnExistingFileWithoutBrowserURLDecodesUnchanged() throws {
+        let json = #"""
+        [{"color":"red","id":"3B2E1F0A-0000-4000-8000-000000000001",
+          "layout":{"leaf":{"cwd":"/tmp"}},"name":"work"}]
+        """#
+        let tabs = try JSONDecoder().decode([SavedTab].self, from: Data(json.utf8))
+
+        XCTAssertEqual(tabs.count, 1)
+        XCTAssertEqual(tabs[0].name, "work")
+        XCTAssertEqual(tabs[0].color, "red")
+        XCTAssertNil(tabs[0].browserURL, "an old file is a terminal tab")
+    }
+
+    /// Browser-ness is the key's *presence*, never its value: a
+    /// never-navigated browser tab saves as "" and must not come back as a
+    /// terminal at $HOME. Same rule `TabSession.browserURL` follows.
+    func testAnEmptyBrowserURLIsStillABrowserTab() throws {
+        let saved = SavedTab(
+            name: "blank",
+            layout: .leaf(cwd: NSHomeDirectory(), command: nil, zoom: nil,
+                          title: nil, color: nil),
+            browserURL: "")
+        let decoded = try JSONDecoder().decode(
+            [SavedTab].self, from: JSONEncoder().encode([saved]))
+        XCTAssertEqual(decoded.first?.browserURL, "")
+        XCTAssertNotNil(decoded.first?.browserURL)
+    }
 }
 
 final class TabCustomNameTests: XCTestCase {

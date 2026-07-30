@@ -150,9 +150,13 @@ final class RemoteSessionsPayloadTests: XCTestCase {
 
     // MARK: - saveCurrentTab refuses a browser tab
 
-    /// A saved browser tab would be a tab the remote can neither see (Task
-    /// 6 filters it out of `sessions`) nor reopen (there is no pty to
-    /// replay into), so `saveCurrentTab` must refuse before minting one.
+    /// `SavedTab` can represent a browser tab now (owner decision 2), so this
+    /// refusal is no longer about what can be stored -- it is about the
+    /// remote's blindness. `saveCurrentTab` names *whatever is active on the
+    /// desktop*, which the remote cannot see when that is a browser tab
+    /// (`remoteVisibleTabs` filters it out), so a client asking to save "the
+    /// current tab" would silently mint one out of a page it has no idea is
+    /// there. ⌘⇧S on the desk is fine; this is not.
     func testSaveCurrentTabRefusesWhenActiveTabIsABrowserTab() {
         let m = TabManager(viewFactory: { _ in NSView() })
         _ = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)

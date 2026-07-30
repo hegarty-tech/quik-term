@@ -103,6 +103,26 @@ final class RemoteBroker {
         tabs.filter { $0.kind != TabInfo.browserKind }
     }
 
+    /// The same rule for the palette: a saved browser tab is dropped from what
+    /// a remote client receives.
+    ///
+    /// Saved browser tabs became possible when `SavedTab` learned `browserURL`
+    /// (⌘⇧S now behaves the same on every kind of tab), and a saved one carries
+    /// two things a remote has no business seeing: a user-chosen *name*, and a
+    /// URL that is local browsing history. Nor could the remote do anything
+    /// with the row -- there is no pty behind a browser tab to attach to.
+    ///
+    /// At the broker, exactly like `remoteVisibleTabs` and for the same reason:
+    /// `paletteEntries()` is the app's own list, and the gate belongs in the
+    /// one place that knows a request came off the network. The desktop palette
+    /// (`CommandPaletteView`, fed from `AppDelegate.savedTabs`) never passes
+    /// through here and keeps showing everything.
+    static func remoteVisiblePalette(_ payload: PalettePayload) -> PalettePayload {
+        PalettePayload(commands: payload.commands,
+                       savedTabs: payload.savedTabs.filter { !$0.browser },
+                       actions: payload.actions)
+    }
+
     /// Whether a client-supplied target may be acted on. Filtering the
     /// payload is not enough on its own: `facade.close` and friends take a
     /// raw target string, and a hand-rolled comparison against `tab.id` /
@@ -604,7 +624,7 @@ final class RemoteBroker {
                     broker.broadcastSessions()
                 }
             case .paletteList:
-                send(.palette(facade.paletteEntries()))
+                send(.palette(RemoteBroker.remoteVisiblePalette(facade.paletteEntries())))
             case .paletteRun(let kind, let id, let streamId, let name):
                 handlePaletteRun(kind: kind, id: id, streamId: streamId, name: name)
             case .fsList(let path):
@@ -698,6 +718,15 @@ final class RemoteBroker {
                 fail(facade.runPaletteCommand(id: id, pane: pane))
             case "saved-tab":
                 guard let id else { return notFound("palette-run saved-tab missing id") }
+                // Filtering the payload is not enough on its own -- the same
+                // lesson `isRemotelyAddressable` records for `sessions`. The id
+                // arrives as a raw string, so a client holding a stale (or
+                // guessed) uuid could otherwise open a saved browser tab it was
+                // never shown. `not_found` is what a stale entry already
+                // returns, so this leaks nothing about what exists.
+                guard RemoteBroker.remoteVisiblePalette(facade.paletteEntries())
+                    .savedTabs.contains(where: { $0.id == id })
+                else { return notFound("no saved tab \(id)") }
                 fail(facade.openSavedTab(id: id))
             case "save-tab":
                 guard let name else { return notFound("palette-run save-tab missing name") }

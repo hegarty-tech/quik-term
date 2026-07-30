@@ -58,15 +58,16 @@ final class HelpViewTests: XCTestCase {
                        "nothing implements cmd+opt+i, so help must not promise it")
     }
 
-    /// cmd+shift+s beeps and does nothing in a browser tab -- there's no
-    /// layout to save, and no way for a `SavedTab` to represent one. Same
-    /// defect class the cmd+opt+i fix above caught, inverted: help must say
-    /// the chord doesn't apply rather than advertise it flatly.
-    func testSaveTabDocumentsItDoesNotApplyToABrowserTab() {
+    /// Owner decision 2: cmd+shift+s applies to every tab again. Help used to
+    /// say the chord "doesn't apply to a browser tab" and beeps -- true of the
+    /// code at the time, and the code was what was wrong.
+    func testSaveTabIsDocumentedAsApplyingToBrowserTabsToo() {
         let hay = haystack(.default)
         XCTAssertTrue(hay.contains("cmd+shift+s"))
-        XCTAssertTrue(hay.contains("doesn't apply to a browser tab"),
-                      "help must say cmd+shift+s doesn't work in a browser tab")
+        XCTAssertFalse(hay.contains("doesn't apply to a browser tab"),
+                       "cmd+shift+s saves a browser tab now, so help must not deny it")
+        XCTAssertTrue(hay.contains("a browser tab saves its URL"),
+                      "help must say what a browser tab's save records")
     }
 
     func testSectionsReflectUserConfig() {

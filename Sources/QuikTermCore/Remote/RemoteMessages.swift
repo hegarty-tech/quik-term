@@ -119,6 +119,17 @@ struct PaletteEntryInfo: Encodable, Equatable {
     var name: String
     var detail: String
     var color: String?
+    /// Whether this row is a saved *browser* tab. The mirror of `TabInfo.kind`
+    /// for the palette: the producer marks the row and `RemoteBroker` filters
+    /// on it, so the desktop keeps full visibility while the wire does not.
+    ///
+    /// Deliberately absent from `CodingKeys`, unlike `TabInfo.kind`, which the
+    /// local CLI has a use for. Nothing off-machine has any use for this one,
+    /// and leaving it unencodable means forgetting the filter could never turn
+    /// it into a wire field.
+    var browser: Bool = false
+
+    private enum CodingKeys: String, CodingKey { case id, name, detail, color }
 }
 
 struct PalettePayload: Encodable, Equatable {
