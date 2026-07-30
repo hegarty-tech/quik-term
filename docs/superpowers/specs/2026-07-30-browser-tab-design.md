@@ -396,6 +396,15 @@ dropped — and a dropped explanation page leaves the pane blank, the one
 outcome this mechanism exists to prevent. The *state* (`refusedURL`, the URL
 bar, `currentURL`) still moves synchronously, so nothing observes a gap.
 
+That deferral needs a generation counter rather than a re-read of
+`refusedURL`. Cancelling a **redirect** cancels a navigation already in
+flight, so WebKit reverts `webView.url` to the previously committed page —
+which fires the `url` KVO and clears `refusedURL` before the deferred block
+runs. A block that re-read it would conclude it had been superseded and drop
+the explanation silently, leaving a reverted URL bar and a link that appeared
+to do nothing. Only an allowed load or a newer refusal bumps the generation;
+WebKit reverting a URL does not.
+
 **How the user is told.** A small generated HTML page, loaded into the web
 view, naming the refused address and explaining the loop. Not an `NSAlert`:
 this is reachable from the global key-monitor callback, where `runModal()` is
@@ -421,9 +430,21 @@ that mattered, and the loop ran again. Three parts fix it:
    `~/.config/quik-term/remote-serve-base` (`QuikPaths.remoteServeBase`), and
    seeded into memory *synchronously before the restore loop*. Beside
    `remote-token` rather than in `session.json`: it is remote-server state,
-   not window state, and it must be readable before the session is. A cache,
-   never user config — detection reporting no serve deletes it, so a mapping
-   that goes away stops being refused rather than being refused forever.
+   not window state, it must be readable before the session is, and storing
+   the guard inside the thing it guards would make it a hostage of it.
+
+   **Only a fact may clear it.** Detection is three-way
+   (`RemotePublicURL.ServeDetection`): `.served`, `.notServed` (the CLI
+   answered and nothing serves our port), and `.unknown` (no CLI, the CLI
+   failed, unreadable output). A single `nil` covering all three was a real
+   defect: QuikTerm launches at login and can beat `tailscaled` to it — a
+   Tailscale restart or VPN toggle does the same mid-session — so a transient
+   failure deleted the cache, and the *next* launch seeded nil, failed to
+   recognise the tailnet URL the persisted tab still held, and re-entered the
+   loop by an ordinary login race. The asymmetry only points one way: a stale
+   base costs one false refusal of one URL, explained in the pane and editable
+   in the URL bar, while a missing one costs a force-quit. So `.unknown`
+   changes nothing.
 2. **A sweep when detection lands.** `AppDelegate.adoptServeBase` re-checks
    every open browser pane through `BrowserPaneView.refuseIfOwnRemote()`. This
    covers the one launch the cache cannot help with — the first one ever — and
@@ -510,7 +531,15 @@ stays at 226 green.
   production condition — plus the negative case (no seed, so it would load)
   that keeps it from passing for an unrelated reason, and the sweep landing
   after a tab is already open. `OwnRemoteServeBaseSeedTests`.
-- `RemoteServeBaseCache` round-trip, clearing, and whitespace handling.
+- `RemoteServeBaseCache` round-trip, clearing, and whitespace handling; and
+  each arm of `ServeDetection` — a failed query leaves an existing cache
+  intact, an answer with no mapping clears it.
+
+One thing deliberately **not** pinned: the *call-site ordering*. If the seed
+were moved below the restore loop the whole suite would stay green and the
+loop would return in full. `applicationDidFinishLaunching` cannot be driven
+from this suite, so this is a structural limit, recorded rather than papered
+over with a test that does not really test it.
 - A saved browser tab round-tripping (`SavedTabTests`), an existing
   `saved-tabs.json` without `browserURL` decoding unchanged, and the
   never-navigated `""` case both ways.
