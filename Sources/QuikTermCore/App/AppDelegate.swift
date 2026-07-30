@@ -1809,7 +1809,15 @@ extension AppDelegate: GhosttyRuntimeDelegate {
             NSLog("QuikTerm: unopenable URL from terminal: \(rawURL)")
             return
         }
-        openExternally(url)
+        switch LinkRouting.destination(
+            for: url,
+            openInBrowserTab: config.openLinksInBrowserTab,
+            openWith: config.openWith,
+            isOwnRemote: isOwnRemoteURL
+        ) {
+        case .browserTab: navigateOrOpenBookmark(url)
+        case .external: openExternally(url)
+        }
     }
 
     public func newTabRequested() {

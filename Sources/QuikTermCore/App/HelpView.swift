@@ -15,7 +15,10 @@ public final class HelpView: NSView {
     /// open_with mappings, AI CLI list, …) show their actual values.
     static func sections(config: QuikConfig) -> [Section] {
         var links: [(key: String, text: String)] = [
-            ("cmd+click", "open URLs, OSC 8 hyperlinks, and plain file paths (resolved against the pane's directory; compiler file:line refs work)"),
+            ("cmd+click", "open URLs, OSC 8 hyperlinks, and plain file paths (resolved against the pane's directory; compiler file:line refs work); http(s) links "
+                + (config.openLinksInBrowserTab
+                    ? "open in a browser tab (open_links_in_browser_tab = true)"
+                    : "open in the default browser (open_links_in_browser_tab = true keeps them in a browser tab)")),
         ]
         if config.openWith.isEmpty {
             links.append(("[open_with] config",
@@ -123,6 +126,8 @@ public final class HelpView: NSView {
                  "macOS notification when a watched AI CLI finishes or waits"),
                 ("ai_clis = [\"claude\", …]",
                  "process names watched as AI CLIs (\(config.aiCLIs.count) configured — listed above)"),
+                ("open_links_in_browser_tab = \(config.openLinksInBrowserTab)",
+                 "cmd+clicked http(s) links open in a QuikTerm browser tab; an [open_with] entry for the scheme still wins, and other schemes are unaffected"),
                 ("[open_with]",
                  "table of scheme/extension → app overrides, e.g. md = \"Typora\" (\(config.openWith.count) configured)"),
             ]),

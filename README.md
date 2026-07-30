@@ -243,6 +243,12 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
                                 # the icon or switching to the app shows
                                 # the terminal
     confirm_quit = true         # false: cmd+q quits without asking
+    open_links_in_browser_tab = false
+                                # true: cmd+clicked http(s) links open in a
+                                # QuikTerm browser tab instead of the default
+                                # browser (an [open_with] entry for the
+                                # scheme still wins; other schemes are
+                                # unaffected)
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload)
@@ -374,6 +380,14 @@ enough for the agent to discover the rest:
 
 `cmd+click` opens detected URLs (and OSC 8 hyperlinks, e.g. from
 `ls --hyperlink=auto`) in their default app, with focus handed over.
+
+Set `open_links_in_browser_tab = true` in the config to keep `http`/
+`https` links inside QuikTerm instead: they load in the active browser
+tab, or open a new one. An `[open_with]` entry for the scheme outranks
+the setting (mapping `https` to Firefox by hand means it), and every
+other scheme — `mailto:`, `ssh:`, file paths — is unaffected. A link to
+QuikTerm's own remote URL still goes to the default browser, where
+opening your own remote client actually works.
 
 Plain file paths work too — no URL scheme needed: `cmd+click` any word
 that resolves to an existing file or directory (bare names from `ls`

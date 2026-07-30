@@ -96,6 +96,10 @@ public struct QuikConfig: Equatable {
     /// `[open_with]` overrides: URL scheme or file extension → app
     /// (name, bundle id, or .app path) used instead of the OS default.
     public var openWith: [String: String] = [:]
+    /// Clicked http(s) links open in a QuikTerm browser tab rather than the
+    /// default browser. Off by default so an update changes nothing; an
+    /// explicit `[open_with]` entry for the scheme still wins.
+    public var openLinksInBrowserTab: Bool = false
     /// Remote access configuration.
     public var remote = RemoteConfig()
 
@@ -158,6 +162,9 @@ public struct QuikConfig: Equatable {
         if let b = table["show_in_dock"]?.bool { c.showInDock = b }
         if let b = table["confirm_quit"]?.bool { c.confirmQuit = b }
         if let b = table["ai_notify"]?.bool { c.aiNotify = b }
+        if let b = table["open_links_in_browser_tab"]?.bool {
+            c.openLinksInBrowserTab = b
+        }
         if let arr = table["ai_clis"]?.array {
             c.aiCLIs = arr.compactMap(\.string)
         }
@@ -222,6 +229,7 @@ public struct QuikConfig: Equatable {
         show_in_dock = \(showInDock)
         confirm_quit = \(confirmQuit)
         ai_notify = \(aiNotify)
+        open_links_in_browser_tab = \(openLinksInBrowserTab)
         ai_clis = [\(clis)]
         """
         if !openWith.isEmpty {
