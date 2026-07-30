@@ -95,6 +95,9 @@ enum mechanically.
 - `RemotePublicURL` — `isOwnRemote(_:bind:port:serveBase:)`, so a browser tab
   can recognise and refuse this machine's own remote URL. See "Refusing our
   own remote".
+- `RemoteServeBaseCache` + `QuikPaths.remoteServeBase()` — the detected serve
+  base, remembered across launches so the refusal holds during session
+  restore, which is the launch that matters.
 - `HelpView` — a browser-tab section, since `⌘D` and `⌘[`/`⌘]` mean different
   things there and an undocumented contextual chord is a trap.
 
@@ -354,9 +357,10 @@ matching rules cannot drift from the URL construction:
 - loopback on that port — `127.0.0.0/8`, `localhost`, `::1` — which is how
   the default `bind = "127.0.0.1"` is actually typed;
 - the `tailscale serve` base fronting us, host *and* port, which is the form
-  the menu bar's "Copy Remote URL" hands over. It is detected once per server
-  start on a background queue and cached on `AppDelegate`, because the reader
-  is on a browser tab's navigation path and `detectServeBase` shells out.
+  the menu bar's "Copy Remote URL" hands over. Detected once per server start
+  on a background queue and held in memory, because the reader is on a browser
+  tab's navigation path and `detectServeBase` shells out — and remembered on
+  disk between launches, for the reason in "Session restore" below.
 
 Deliberately narrow in three ways. Scheme is not compared (whatever answers
 on our host and port *is* us). The whole rule is off when `remote.enabled` is
@@ -367,15 +371,30 @@ to refuse an address the user would have had to go looking for. **Pointing a
 browser tab at some other machine's QuikTerm is the headline use case and
 must keep working perfectly**; only our own origin is refused.
 
-**Where it is enforced.** `BrowserPaneView.load(_:)` is the single funnel for
-every explicit navigation — the URL bar, a bookmark, session restore, a saved
-tab, the menu — so the guard sits there, before the Keychain write, so a
-refused load leaves no side effect. `WKNavigationDelegate.decidePolicyFor` is
-the backstop for the navigations the page starts itself: a link, a redirect,
-and the `window.open()` that `createWebViewWith` turns into an in-place load.
-A cancelled *subframe* navigation is not given the explanation page — blowing
-away the surrounding page because an iframe pointed at us would be worse than
-the silent cancel.
+**Where it is enforced.** Three layers, each catching what the one before
+cannot:
+
+- `BrowserPaneView.load(_:)` — the single funnel for every explicit
+  navigation: the URL bar, a bookmark, session restore, a saved tab, the menu.
+  The guard sits ahead of the Keychain write, so a refused load leaves no side
+  effect.
+- `WKNavigationDelegate.decidePolicyFor` — the navigations the page starts
+  itself: a link, and the `window.open()` that `createWebViewWith` turns into
+  an in-place load. A cancelled *subframe* navigation is not given the
+  explanation page: blowing away the surrounding page because an iframe
+  pointed at us would be worse than the silent cancel.
+- `didCommitNavigation` → `refuseIfOwnRemote()` — whatever actually committed.
+  The action policy above is re-invoked for a main-frame redirect in practice
+  but is not *guaranteed* to be, and it is the only thing between an
+  already-loaded page and a 30x into the loop. Checking the committed URL
+  costs one comparison per navigation and does not care how the URL got there.
+
+The refusal is applied on the next main-queue turn rather than inside the
+delegate callback that noticed it. Starting a load from inside
+`decidePolicyFor`'s decision handler is a known way to have it silently
+dropped — and a dropped explanation page leaves the pane blank, the one
+outcome this mechanism exists to prevent. The *state* (`refusedURL`, the URL
+bar, `currentURL`) still moves synchronously, so nothing observes a gap.
 
 **How the user is told.** A small generated HTML page, loaded into the web
 view, naming the refused address and explaining the loop. Not an `NSAlert`:
@@ -387,10 +406,40 @@ user staring at a blank pane. The URL bar keeps showing the refused address
 rather than the explanation page's `about:blank`, so it can be read and
 edited.
 
-**Session restore self-heals.** A `session.json` already holding such a URL —
-the owner's did — restores as a browser tab showing the explanation rather
-than entering the loop, and the next snapshot no longer carries the URL. One
-code path does both: restore goes through `load(_:)` like everything else.
+**Session restore is where this has to hold, and it is the hardest place to
+hold it.** A `session.json` already holding such a URL — the owner's did — is
+the whole reason the loop repeated rather than happening once.
+
+The trap, found in review of the first implementation: `restoreTab` runs
+*synchronously* inside `applicationDidFinishLaunching`, while
+`detectServeBase` shells out to the tailscale CLI and hops back to main. The
+detected address therefore **cannot** be in hand at restore, under any
+ordering — so a check that relied on it refused nothing at exactly the launch
+that mattered, and the loop ran again. Three parts fix it:
+
+1. **The serve base is remembered across launches**, in
+   `~/.config/quik-term/remote-serve-base` (`QuikPaths.remoteServeBase`), and
+   seeded into memory *synchronously before the restore loop*. Beside
+   `remote-token` rather than in `session.json`: it is remote-server state,
+   not window state, and it must be readable before the session is. A cache,
+   never user config — detection reporting no serve deletes it, so a mapping
+   that goes away stops being refused rather than being refused forever.
+2. **A sweep when detection lands.** `AppDelegate.adoptServeBase` re-checks
+   every open browser pane through `BrowserPaneView.refuseIfOwnRemote()`. This
+   covers the one launch the cache cannot help with — the first one ever — and
+   a serve mapping that appears mid-session, via `reloadConfig` or the
+   re-claim in `claimTailscaleServe`.
+3. **Detection runs even when our own listener fails to bind.** A serve
+   mapping fronting a *previous* instance is still an address a browser tab
+   must not load.
+
+What the user sees: the tab comes back as a browser tab showing the
+explanation. The refused address is **kept**, not discarded —
+`BrowserPaneView.currentURL` reports it in preference to the explanation
+page's `about:blank`, so the session and any saved tab keep it and the user is
+not left with a blank tab and no idea what it used to be. Restoring it simply
+re-runs the refusal. That is only safe because the refusal is now
+deterministic at launch; without the seed it would be the loop coming back.
 
 **Bookmarks are refused on open, not on creation.** Open covers everything: a
 bookmark added before this rule existed, and a hand-edited `bookmarks.json`.
@@ -454,9 +503,14 @@ stays at 226 green.
   another machine's tailnet host and another port on our own host staying
   allowed.
 - The refusal reached through the app, in `BrowserOwnRemoteTests`: a refused
-  load stores no peer token, session restore does not resurrect the loop and
-  the next snapshot drops the URL, and a bookmark at our own remote is
-  refused in a new tab and in the active one.
+  load stores no peer token, a bookmark at our own remote is refused in a new
+  tab and in the active one, and the refused address is reported by
+  `currentURL` while never being loaded (`loadedURL`).
+- **A restore that refuses with `ownRemoteServeBase` still nil**, which is the
+  production condition — plus the negative case (no seed, so it would load)
+  that keeps it from passing for an unrelated reason, and the sweep landing
+  after a tab is already open. `OwnRemoteServeBaseSeedTests`.
+- `RemoteServeBaseCache` round-trip, clearing, and whitespace handling.
 - A saved browser tab round-tripping (`SavedTabTests`), an existing
   `saved-tabs.json` without `browserURL` decoding unchanged, and the
   never-navigated `""` case both ways.
