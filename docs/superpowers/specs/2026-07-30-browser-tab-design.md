@@ -109,7 +109,7 @@ introducing new global ones.
 | `⌘R` | — | reload |
 | `⌘=` `⌘-` `⌘0` | zoom pane font | page zoom |
 | `⌘D` | split side-by-side | bookmark this page |
-| `⌥⌘I` | — | Web Inspector |
+| right-click → Inspect | — | Web Inspector |
 
 Three of these deserve their reasoning recorded:
 
@@ -185,10 +185,23 @@ Two consequences of the same rule:
 
 - `saveCurrentTab` refuses when the active tab is a browser, so the remote
   cannot mint a saved tab it can neither see nor open.
-- `paletteEntries()` filters both saved browser tabs **and the whole
-  bookmarks section** out of the palette sent to the remote. Bookmark names
-  and URLs are local browsing history by another name, and a remote that
-  could select one would silently open a browser tab on the desk.
+- Neither a saved browser tab nor a bookmark can reach the palette the remote
+  receives. Both are structural rather than filtered, which is stronger — as
+  built there is nothing for a filter to remove:
+  - **Bookmarks** exist only in `CommandPaletteView.PaletteEntry`, the
+    desktop's own enum. The wire `PalettePayload` has `commands`, `savedTabs`
+    and `actions` and no bookmarks field, and `paletteEntries()` never reads
+    `bookmarkStore`. (This corrects an earlier draft of this section, which
+    assumed one palette type and therefore a filter.)
+  - **Saved browser tabs** cannot exist. `SavedTab` is `id`/`name`/`layout`/
+    `color` with no notion of kind, and a browser tab's `layout` is an
+    ordinary `.leaf`, so a filter would have had nothing to test against.
+    Instead every producer refuses: `AppControlFacade.saveCurrentTab` for the
+    remote, and `AppDelegate.saveActiveTab` plus the ⌘⇧S chord and the
+    "Save Tab As…" palette entry for the desktop. Closing the door *is* this
+    requirement. The desktop half was missed until the final whole-branch
+    review — until then ⌘⇧S on a browser tab minted a saved tab named after
+    the page, and that name reached the remote's palette.
 
 ## Bookmarks and peer tokens
 
@@ -250,6 +263,34 @@ file format is unchanged for existing readers. On load, a non-nil
 Old files decode as terminals unchanged. A newer file opened by an older
 build ignores the unknown key and restores that tab as a home-directory
 terminal — harmless, and recorded here so it is not a surprise.
+
+## Corrections found during implementation
+
+Three things this design got wrong or left out, recorded here rather than
+quietly patched, since the code now differs from what the sections above
+originally promised.
+
+**New windows and JS dialogs were overlooked, and the omission made the
+browser look broken.** With no `WKUIDelegate`, WKWebView silently drops
+`createWebViewWith:` — so every `target="_blank"` link, `window.open()` and
+JS `alert`/`confirm`/`prompt` did nothing at all, on exactly the PR and
+dashboard pages this feature exists for. `BrowserPaneView` now conforms to
+`WKUIDelegate`: a new-window request loads in the same web view (there is no
+second web view to hand it to), and the three JS dialogs are plain
+`NSAlert`s. A request carrying no URL, or `about:blank`, is dropped rather
+than loaded in place — loading it would blank the page being read.
+
+**The Web Inspector is a context-menu item, not a chord.** `isInspectable`
+adds "Inspect Element" to the web view's own menu; it does not install ⌥⌘I.
+In Safari that chord comes from Safari's Develop menu, and QuikTerm is
+`LSUIElement` with no main menu to carry it — and there is no public API to
+open the inspector programmatically. This design promised ⌥⌘I and `HelpView`
+documented it; both were wrong, which is worse than documenting nothing.
+
+**Bookmark deletion is not in v1.** Bookmarks can be added (⌘D or the book
+icon) and opened (the book menu or the palette), but the only way to remove
+one is to edit `bookmarks.json`. An omission noticed late rather than a
+decision; recorded so it is a known limitation and not a surprise.
 
 ## Error handling
 
