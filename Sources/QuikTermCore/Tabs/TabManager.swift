@@ -303,6 +303,17 @@ public final class TabManager {
         return tab
     }
 
+    /// Adds a tab around an already-built pane. Used for a browser tab,
+    /// whose view `viewFactory` cannot make: keeping the factory
+    /// terminal-only is what stops TabManager needing WebKit.
+    public func newTab(pane: NSView, cwd: String?) -> Tab {
+        let tab = Tab(pane: pane, cwd: cwd)
+        tabs.append(tab)
+        activeIndex = tabs.count - 1
+        onChange?()
+        return tab
+    }
+
     /// Rebuilds a tab from a persisted split layout.
     @discardableResult
     public func newTab(layout: PaneLayoutSession) -> Tab {

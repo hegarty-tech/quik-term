@@ -113,7 +113,8 @@ final class AppControlFacade: AppFacade {
                 color: tab.color?.rawValue,
                 layout: tab.view.subviews.first.flatMap {
                     layoutNode($0, panes: Set(tab.panes.map(ObjectIdentifier.init)))
-                })
+                },
+                kind: tab.isBrowser ? TabInfo.browserKind : nil)
         }
     }
 
