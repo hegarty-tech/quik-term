@@ -236,7 +236,10 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
         // Cleared here rather than waiting for the `\.url` KVO: until it is,
         // `currentURL` still reports the refused address, and anything that
         // snapshots in that window (the session heartbeat, cmd+shift+s) would
-        // record an address the pane has already navigated away from.
+        // record an address the pane has already navigated away from. Bumping
+        // the generation is what stops a still-pending refusal from painting
+        // over this load a moment later.
+        navigationGeneration += 1
         refusedURL = nil
         webView.load(URLRequest(url: target))
     }
@@ -277,14 +280,34 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
     /// silently dropped. A dropped explanation page would leave the pane blank,
     /// which is the one outcome this whole mechanism exists to avoid.
     private func refuse(_ url: URL) {
+        navigationGeneration += 1
+        let generation = navigationGeneration
         refusedURL = url
         urlField.stringValue = url.absoluteString
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.refusedURL == url, !self.isClosed else { return }
+            guard let self, self.navigationGeneration == generation, !self.isClosed
+            else { return }
+            // Re-asserted rather than assumed: cancelling a *redirect* cancels
+            // a navigation already in flight, so WebKit reverts `webView.url`
+            // to the previously committed page. That fires the `\.url` KVO,
+            // which clears `refusedURL` -- and a guard that re-read it would
+            // conclude it had been superseded and drop the explanation
+            // silently, leaving the user with a reverted URL bar and no idea
+            // why the link did nothing. The generation counter is the honest
+            // test of "am I still the latest word", because only a load or a
+            // newer refusal bumps it; WebKit reverting a URL does not.
+            self.refusedURL = url
+            self.urlField.stringValue = url.absoluteString
             self.webView.stopLoading()
             self.webView.loadHTMLString(Self.ownRemoteRefusalHTML(for: url), baseURL: nil)
         }
     }
+
+    /// Bumped by anything that decides what this pane should be showing: an
+    /// allowed load, or a refusal. Lets a deferred refusal tell whether it is
+    /// still current without re-reading state WebKit is free to change under
+    /// it (see `refuse`).
+    private var navigationGeneration = 0
 
     /// The refusal page. Static and pure so its wording can be tested without
     /// a web view.

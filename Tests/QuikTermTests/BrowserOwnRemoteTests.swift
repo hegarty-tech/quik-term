@@ -107,6 +107,25 @@ final class BrowserOwnRemoteRefusalTests: XCTestCase {
         XCTAssertNil(view.refusedURL)
     }
 
+    /// The refusal page is loaded a runloop turn after it is decided, and it
+    /// re-asserts `refusedURL` when it runs (a cancelled redirect makes WebKit
+    /// revert the URL, which would otherwise clear it and drop the
+    /// explanation). So the "am I still current" test cannot be `refusedURL`
+    /// itself -- it is a generation counter, and an intervening legitimate load
+    /// has to win. Without that, this pane would snap back to the refusal after
+    /// the user had already navigated away.
+    func testAPendingRefusalDoesNotPaintOverALaterLoad() {
+        let view = pane()
+        view.load(URL(string: Self.ourRemote)!)
+        view.load(URL(string: "http://127.0.0.1:1/")!)
+
+        let turn = expectation(description: "the deferred refusal has had its turn")
+        DispatchQueue.main.async { turn.fulfill() }
+        wait(for: [turn], timeout: 5)
+
+        XCTAssertNil(view.refusedURL, "the later load is the latest word")
+    }
+
     // MARK: - refuseIfOwnRemote, the seam for the sweep and didCommit
 
     func testRefuseIfOwnRemoteDoesNothingWithNothingLoaded() {
