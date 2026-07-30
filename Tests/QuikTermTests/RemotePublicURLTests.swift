@@ -160,8 +160,17 @@ final class OwnRemoteRecognitionTests: XCTestCase {
         XCTAssertFalse(isOwn("file:///tmp/index.html"))
     }
 
-    /// With no serve detected there is nothing to compare a public name
-    /// against, and guessing would refuse innocent hosts.
+    /// With no serve base supplied there is nothing to compare a public name
+    /// against, and guessing would refuse innocent hosts. So this is the right
+    /// answer *for this function* — and precisely why the caller must never be
+    /// in this state when it matters.
+    ///
+    /// The first version of the feature let `AppDelegate.ownRemoteServeBase` be
+    /// nil during session restore, which turned this correct-in-isolation
+    /// behaviour into "the loop re-runs at every launch". Fixed one layer up,
+    /// not here: `seedOwnRemoteServeBase` reads a remembered base before the
+    /// restore loop, and `adoptServeBase` sweeps what is already open. See
+    /// `OwnRemoteServeBaseSeedTests`.
     func testWithoutAServeBaseOnlyBindAndLoopbackCount() {
         XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net:8443/"))
         XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net:8443/",

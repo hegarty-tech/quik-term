@@ -62,6 +62,10 @@ final class BrowserTabWiringTests: XCTestCase {
         delegate.peerTokens = InMemoryPeerTokenStore()
         delegate.bookmarkStore = BookmarkStore(
             url: base.appendingPathComponent("bookmarks.json"))
+        // `adoptServeBase` writes this one; without the redirect a test would
+        // rewrite the developer's real ~/.config/quik-term/remote-serve-base.
+        delegate.serveBaseCache = RemoteServeBaseCache(
+            url: base.appendingPathComponent("remote-serve-base"))
     }
 
     private func addBrowserTab(to delegate: AppDelegate) -> Tab {

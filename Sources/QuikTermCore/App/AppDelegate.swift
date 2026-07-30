@@ -40,15 +40,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var controlFacade: AppControlFacade?
     private var remoteServer: RemoteServer?
     /// The `tailscale serve` base that currently fronts our remote port, e.g.
-    /// `https://mac-studio.tail07292f.ts.net:8443` — detected in the background
-    /// at every server start (see `claimTailscaleServe`) and nil until then, or
-    /// when nothing serves us.
+    /// `https://mac-studio.tail07292f.ts.net:8443`.
     ///
-    /// Cached rather than detected on demand because the one reader,
-    /// `isOwnRemoteURL`, runs on the navigation path of a browser tab:
-    /// `detectServeBase` shells out to the tailscale CLI, which is fine on a
-    /// menu click (`copyRemoteURL`) and not fine per page load.
+    /// Held in memory because the one reader, `isOwnRemoteURL`, runs on the
+    /// navigation path of a browser tab: `detectServeBase` shells out to the
+    /// tailscale CLI, which is fine on a menu click (`copyRemoteURL`) and not
+    /// fine per page load.
+    ///
+    /// Seeded from `serveBaseCache` *synchronously* before the session is
+    /// restored, and refreshed from real detection afterwards. Both halves
+    /// matter -- see `seedOwnRemoteServeBase` and `adoptServeBase`.
     var ownRemoteServeBase: String?
+    /// Where `ownRemoteServeBase` survives a relaunch. A `var` like every
+    /// sibling store so tests can redirect it off the developer's real
+    /// `~/.config/quik-term`.
+    var serveBaseCache = RemoteServeBaseCache(url: RemoteServeBaseCache.defaultURL)
 
     /// QuikTermRelay sits next to the main executable both in the bundle
     /// (Contents/MacOS) and in a bare `swift build` (.build/release).
@@ -178,6 +184,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         tabManager.onChange = { [weak self] in self?.tabsDidChange() }
         ghostty.delegate = self
+
+        // Before the restore loop, and synchronously. A browser tab persisted
+        // at our own remote URL is loaded a few lines below, inside this
+        // method, so anything the own-remote check needs has to be in hand
+        // *now* -- real detection shells out and could not land before this
+        // returns under any ordering.
+        seedOwnRemoteServeBase()
 
         if session.tabs.isEmpty {
             _ = tabManager.newTab(cwd: nil)
@@ -532,6 +545,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 body: "cannot listen on \(config.remote.bind):\(config.remote.port) — \(error)",
                 tabID: nil)
             remoteServer = nil
+            // Our own listener never came up, but a serve mapping may still be
+            // out there fronting a *previous* instance -- and that address is
+            // still one a browser tab must not load. Learn it anyway; only the
+            // re-claim below is conditional on having started.
+            detectOwnRemoteServeBase()
             return
         }
         claimTailscaleServe()
@@ -570,7 +588,59 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             // hand fronts us just as much as one we claimed, and `isOwnRemote`
             // has to recognise both.
             let base = RemotePublicURL.detectServeBase(port: port)
-            DispatchQueue.main.async { self?.ownRemoteServeBase = base }
+            DispatchQueue.main.async { self?.adoptServeBase(base) }
+        }
+    }
+
+    /// `claimTailscaleServe` without the claiming: learn our public address and
+    /// nothing else. For the paths where re-registering would be wrong (our
+    /// listener failed to come up) but the address still matters.
+    private func detectOwnRemoteServeBase() {
+        let port = config.remote.port
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let base = RemotePublicURL.detectServeBase(port: port)
+            DispatchQueue.main.async { self?.adoptServeBase(base) }
+        }
+    }
+
+    /// Puts a freshly detected serve base to work. Main thread.
+    ///
+    /// Three things, in order, and each is load-bearing:
+    ///
+    /// 1. `ownRemoteServeBase`, which every later navigation is checked against.
+    /// 2. The cache, so the *next* launch knows this before it restores tabs --
+    ///    without which the check is nil-and-permissive at exactly the moment a
+    ///    persisted browser tab at our own URL is loaded. Detection reporting no
+    ///    serve clears it, so a mapping that goes away stops being refused.
+    /// 3. A sweep of what is already open. This is the backstop for the launch
+    ///    the cache cannot help with -- the first one ever -- and for a serve
+    ///    mapping that appears mid-session (`reloadConfig`, or the re-claim in
+    ///    `claimTailscaleServe` itself). Without it a tab opened while the
+    ///    address was unknown keeps the loop running.
+    func adoptServeBase(_ base: String?) {
+        ownRemoteServeBase = base
+        serveBaseCache.save(base)
+        refuseOwnRemoteTabs()
+    }
+
+    /// Reads the remembered serve base into `ownRemoteServeBase`.
+    ///
+    /// Called before the restore loop, and only when the remote is on: with
+    /// `remote.enabled` false nothing is listening, so refusing loopback (or a
+    /// stale serve name) would be a bug rather than a guard -- and
+    /// `isOwnRemoteURL` would ignore the value anyway.
+    func seedOwnRemoteServeBase() {
+        guard config.remote.enabled else { return }
+        ownRemoteServeBase = serveBaseCache.load()
+    }
+
+    /// Re-checks every open browser tab against what is now known to be our own
+    /// remote address, refusing any that has become one.
+    func refuseOwnRemoteTabs() {
+        for tab in tabManager?.tabs ?? [] {
+            for pane in tab.panes {
+                pane.paneBrowser?.refuseIfOwnRemote()
+            }
         }
     }
 

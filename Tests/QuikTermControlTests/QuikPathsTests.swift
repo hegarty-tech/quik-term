@@ -43,6 +43,7 @@ final class QuikPathsTests: XCTestCase {
             QuikPaths.configDirectory(environment: scratch),
             QuikPaths.configFile(environment: scratch),
             QuikPaths.remoteToken(environment: scratch),
+            QuikPaths.remoteServeBase(environment: scratch),
             QuikPaths.sessionStore(environment: scratch),
             QuikPaths.commandStore(environment: scratch),
             QuikPaths.savedTabStore(environment: scratch),
@@ -118,6 +119,8 @@ final class QuikPathsTests: XCTestCase {
              home.appendingPathComponent(".config/quik-term/config.toml").path),
             ("remote-token", QuikPaths.remoteToken(environment: [:]).path,
              home.appendingPathComponent(".config/quik-term/remote-token").path),
+            ("remote-serve-base", QuikPaths.remoteServeBase(environment: [:]).path,
+             home.appendingPathComponent(".config/quik-term/remote-serve-base").path),
         ]
         for (name, actual, expected) in cases {
             XCTAssertEqual(actual, expected,

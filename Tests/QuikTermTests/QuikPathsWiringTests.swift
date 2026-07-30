@@ -25,6 +25,8 @@ final class QuikPathsWiringTests: XCTestCase {
             ("CommandStore.defaultURL", CommandStore.defaultURL, QuikPaths.commandStore()),
             ("SavedTabStore.defaultURL", SavedTabStore.defaultURL, QuikPaths.savedTabStore()),
             ("BookmarkStore.defaultURL", BookmarkStore.defaultURL, QuikPaths.bookmarkStore()),
+            ("RemoteServeBaseCache.defaultURL", RemoteServeBaseCache.defaultURL,
+             QuikPaths.remoteServeBase()),
             ("RemoteTransfer.supportDir", RemoteTransfer.supportDir, QuikPaths.sshSupport()),
         ]
         for (name, actual, expected) in cases {
@@ -48,6 +50,7 @@ final class QuikPathsWiringTests: XCTestCase {
             QuikPaths.controlSocket(environment: scratch),
             QuikPaths.crashLog(environment: scratch),
             QuikPaths.remoteToken(environment: scratch),
+            QuikPaths.remoteServeBase(environment: scratch),
         ]
         for url in rooted {
             XCTAssertTrue(url.path.hasPrefix("/tmp/qt-wiring-test/"),

@@ -43,9 +43,23 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
     /// The token-free URL, which is what gets bookmarked and persisted. The
     /// page scrubs its own fragment via replaceState, so `webView.url` is
     /// normally already bare; this strips it again rather than trusting that.
+    ///
+    /// A refused address wins over the web view's `about:blank`. The pane *is*
+    /// showing that address' refusal, and reporting `about:blank` instead would
+    /// silently drop the URL out of the session and out of any saved tab -- the
+    /// user would come back to a blank browser tab with no way to know what it
+    /// used to be. Restoring it re-runs the refusal, which is cheap and honest;
+    /// it cannot re-enter the loop, because the refusal is what restore hits.
     public var currentURL: URL? {
-        webView.url.map { PeerTokenURL.split($0).bare }
+        refusedURL ?? webView.url.map { PeerTokenURL.split($0).bare }
     }
+
+    /// What the web view itself is showing, with no refusal shadowing it.
+    ///
+    /// The distinction `currentURL` deliberately blurs, and the only way to
+    /// state the property that matters most here: a refused address is
+    /// *reported* but never *loaded*.
+    var loadedURL: URL? { webView.url }
 
     public init(tokens: PeerTokenStoring,
                 isOwnRemote: @escaping (URL) -> Bool = { _ in false }) {
@@ -219,7 +233,30 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
             tokens.setToken(inlineToken, for: origin)
         }
         let target = tokens.token(for: origin).map { PeerTokenURL.join(bare, token: $0) } ?? bare
+        // Cleared here rather than waiting for the `\.url` KVO: until it is,
+        // `currentURL` still reports the refused address, and anything that
+        // snapshots in that window (the session heartbeat, cmd+shift+s) would
+        // record an address the pane has already navigated away from.
+        refusedURL = nil
         webView.load(URLRequest(url: target))
+    }
+
+    /// Refuses `url` if it turns out to be our own remote after all.
+    ///
+    /// The seam for the two cases `load(_:)` cannot catch by itself: a page
+    /// already open when the app *learns* its own public address (see
+    /// `AppDelegate.adoptServeBase`), and a navigation that reached
+    /// `didCommit` without the action policy stopping it.
+    ///
+    /// Idempotent: after a refusal `currentURL` is the refused address, whose
+    /// re-refusal is a no-op assignment, so a repeated sweep neither loops nor
+    /// reloads the explanation page.
+    @discardableResult
+    public func refuseIfOwnRemote() -> Bool {
+        guard let url = currentURL, isOwnRemote(url) else { return false }
+        guard refusedURL != url else { return true }
+        refuse(url)
+        return true
     }
 
     /// Says why a load was refused, in the pane itself.
@@ -292,8 +329,12 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
         guard !isClosed else { return }
         isClosed = true
         // Dropped first: the about:blank navigation below would otherwise
-        // report a URL/title change for a tab that no longer exists.
+        // report a URL/title change for a tab that no longer exists -- and
+        // drive `didCommit`, and through it the own-remote sweep, during
+        // teardown.
         observations = []
+        webView.navigationDelegate = nil
+        refusedURL = nil
         webView.stopLoading()
         webView.load(URLRequest(url: URL(string: "about:blank")!))
     }
