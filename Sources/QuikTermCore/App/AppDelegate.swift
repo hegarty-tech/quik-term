@@ -15,6 +15,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var paletteCommands: [PaletteCommand] = []
     var savedTabStore = SavedTabStore(url: SavedTabStore.defaultURL)
     var savedTabs: [SavedTab] = []
+    let bookmarkStore = BookmarkStore(url: BookmarkStore.defaultURL)
+    let peerTokens: PeerTokenStoring = KeychainPeerTokenStore()
     var commandPalette: CommandPaletteView?
     var fileBrowser: FileBrowserView?
     var helpView: HelpView?
@@ -168,7 +170,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         } else {
             for tabSession in session.tabs {
                 let tab: Tab
-                if let layout = tabSession.layout {
+                if let string = tabSession.browserURL, let url = URL(string: string) {
+                    tab = newBrowserTab(url: url)
+                } else if let layout = tabSession.layout {
                     tab = openTab(from: layout)
                     tab.lastCwd = SessionStore.validatedCwd(tabSession.cwd)
                 } else {
@@ -330,6 +334,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func snapshotSession(captureCommands: Bool = false) -> SessionState {
         var state = SessionState.default
         state.tabs = tabManager.tabs.map { tab in
+            if let browser = tab.panes.first?.paneBrowser {
+                // cwd stays required in the file format, so browser tabs
+                // record home and are recognised by browserURL instead.
+                return TabSession(
+                    cwd: NSHomeDirectory(),
+                    color: tab.color?.rawValue,
+                    layout: nil,
+                    name: tab.customName,
+                    browserURL: browser.currentURL?.absoluteString)
+            }
             let layout = tab.layoutSnapshot(
                 cwdFor: { $0.paneSurface?.currentPwd ?? tab.lastCwd },
                 commandFor: { pane in
@@ -778,6 +792,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 surfaceView.adjustFontSize(steps: zooms[i])
             }
         }
+        return tab
+    }
+
+    /// Opens a new browser tab, optionally navigating it to `url`. Used both
+    /// for restoring a persisted browser tab and (in a later task) for
+    /// opening one interactively.
+    @discardableResult
+    func newBrowserTab(url: URL?) -> Tab {
+        let pane = BrowserPaneView(tokens: peerTokens)
+        let tab = tabManager.newTab(pane: pane, cwd: nil)
+        tab.title = "Browser"
+        pane.onTitleChange = { [weak self, weak tab] title in
+            guard let tab else { return }
+            tab.title = (title?.isEmpty == false) ? title! : "Browser"
+            self?.refreshTabBar()
+        }
+        pane.onURLChange = { [weak self] _ in self?.persistSession() }
+        if let url { pane.load(url) }
+        refreshTabBar()
         return tab
     }
 

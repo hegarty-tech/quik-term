@@ -257,6 +257,13 @@ public final class Tab {
         if let customName, !customName.isEmpty {
             return customName
         }
+        // A browser tab has no cwd to fall back on -- its title already
+        // tracks the page (or "Browser" before one loads), so use it as-is
+        // rather than falling through to the shell-title salvage below,
+        // which would misread it and show "Terminal".
+        if isBrowser {
+            return title
+        }
         if let cwd = lastCwd, !cwd.isEmpty {
             return Tab.directoryLabel(cwd)
         }

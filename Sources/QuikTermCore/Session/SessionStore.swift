@@ -139,12 +139,19 @@ public struct TabSession: Codable, Equatable {
     public var layout: PaneLayoutSession?
     /// User-chosen tab name (saved tabs); nil shows the directory.
     public var name: String?
+    /// Set for a browser tab; its URL, always token-free -- a peer token is
+    /// re-fetched from the keychain on load and never written here. Nil for a
+    /// terminal tab, and absent in files written before browser tabs, so old
+    /// sessions decode unchanged.
+    public var browserURL: String?
     public init(cwd: String, color: String? = nil,
-                layout: PaneLayoutSession? = nil, name: String? = nil) {
+                layout: PaneLayoutSession? = nil, name: String? = nil,
+                browserURL: String? = nil) {
         self.cwd = cwd
         self.color = color
         self.layout = layout
         self.name = name
+        self.browserURL = browserURL
     }
 }
 

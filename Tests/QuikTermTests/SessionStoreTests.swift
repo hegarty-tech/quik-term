@@ -138,4 +138,26 @@ final class SessionStoreTests: XCTestCase {
             second: .leaf(cwd: "/x", command: nil, zoom: nil, title: nil, color: "blue"))
         XCTAssertFalse(split.hasTitle); XCTAssertTrue(split.hasColor)
     }
+
+    func testBrowserURLRoundTrips() throws {
+        let state = SessionState(
+            tabs: [TabSession(cwd: NSHomeDirectory(),
+                              browserURL: "https://example.com/docs")],
+            activeTabIndex: 0)
+        let data = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(SessionState.self, from: data)
+        XCTAssertEqual(decoded.tabs.first?.browserURL, "https://example.com/docs")
+    }
+
+    /// Existing session.json files predate this field and must still load.
+    func testOldFileWithoutBrowserURLStillDecodes() throws {
+        let json = """
+        {"tabs":[{"cwd":"/tmp"}],"activeTabIndex":0,
+         "horizontalThickness":450,"verticalThickness":650}
+        """
+        let state = try JSONDecoder().decode(SessionState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.tabs.count, 1)
+        XCTAssertNil(state.tabs[0].browserURL)
+        XCTAssertEqual(state.tabs[0].cwd, "/tmp")
+    }
 }
