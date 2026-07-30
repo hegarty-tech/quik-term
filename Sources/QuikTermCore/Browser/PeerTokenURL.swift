@@ -12,8 +12,9 @@ public enum PeerTokenURL {
     /// lowercase hex. Deliberately exact — a looser pattern would eat
     /// ordinary anchors like `#installation`.
     static func isToken(_ fragment: String) -> Bool {
+        // ASCII-only check: Unicode digits (U+0663, U+FF10, etc) must not match.
         fragment.count == 64 && fragment.allSatisfy {
-            $0.isNumber || ("a"..."f").contains($0)
+            ("0"..."9").contains($0) || ("a"..."f").contains($0)
         }
     }
 

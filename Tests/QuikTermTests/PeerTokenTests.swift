@@ -33,6 +33,21 @@ final class PeerTokenURLTests: XCTestCase {
         }
     }
 
+    func testRejectsUnicodeDigits() {
+        // Unicode digits must not match. Regression test for isToken using
+        // Character.isNumber instead of ASCII-only checks.
+        let arabicThree = String(repeating: "\u{0663}", count: 64)
+        let fullwidthZero = String(repeating: "\u{FF10}", count: 64)
+        let superscriptTwo = String(repeating: "\u{00B2}", count: 64)
+
+        for fragment in [arabicThree, fullwidthZero, superscriptTwo] {
+            let url = URL(string: "https://host/#\(fragment)")!
+            let (bare, found) = PeerTokenURL.split(url)
+            XCTAssertNil(found, "Unicode digits must not be accepted as tokens")
+            XCTAssertEqual(bare, url, "URL with Unicode digit fragment must survive untouched")
+        }
+    }
+
     func testNoFragmentIsUnchanged() {
         let url = URL(string: "https://example.com/a/b")!
         let (bare, found) = PeerTokenURL.split(url)
