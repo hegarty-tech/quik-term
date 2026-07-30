@@ -79,7 +79,7 @@ public final class HelpView: NSView {
                 ("return", "run the selection — your commands run in the focused pane; App Commands act on QuikTerm itself"),
                 ("cmd+n / cmd+e / cmd+delete", "create / edit / delete your commands and saved tabs (App Commands are fixed)"),
                 ("{branch} or {branch:main}", "placeholders in your commands prompt for values before running"),
-                ("App Commands", "every menu bar item — hide, edges, configs, dock, help, quit"),
+                ("App Commands", "every menu bar item — hide, edges, configs, browser tab, remote URL, install CLI, dock, help, quit"),
             ]),
             Section(title: "Saved tabs", items: [
                 ("cmd+shift+s", "save the current tab under a name — splits, dirs, running commands, zoom; a browser tab saves its URL"),
@@ -87,7 +87,7 @@ public final class HelpView: NSView {
             ]),
             Section(title: "Control CLI", items: [
                 ("quikterm", "bundled CLI drives QuikTerm (menu bar → Install CLI…)"),
-                ("list / new-tab / split / run / read", "agents can open, name, drive, and inspect panes"),
+                ("list / new-tab / split / run / read / panel / browser", "agents can open, name, drive, and inspect panes — and the panel and browser tabs"),
                 ("names as targets", "run logs …, read build/logs — %N/@N ids always work"),
                 ("--json", "machine-readable output for scripts and AI agents"),
             ]),
