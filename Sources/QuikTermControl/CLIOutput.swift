@@ -41,6 +41,8 @@ public enum CLIOutput {
             return [data.tab, data.pane].compactMap { $0 }.joined(separator: " ")
         }
         if let text = data.text { return text }
+        // A browser tab's address, on its own line, for `browser --url`.
+        if let url = data.url { return url }
         // Ahead of the bare "ok" but behind `text`, so a `panel` reply reads
         // as its resulting state rather than a shrug.
         if let visible = data.visible { return visible ? "shown" : "hidden" }

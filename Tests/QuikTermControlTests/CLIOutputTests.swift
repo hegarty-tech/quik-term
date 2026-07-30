@@ -75,6 +75,13 @@ final class CLIOutputTests: XCTestCase {
         """)
     }
 
+    func testBrowserURLRendersOnItsOwnLine() {
+        let resp = ControlResponse(ok: true, data: ControlData(url: "https://example.com/docs"))
+        let (text, code) = CLIOutput.render(resp, rawLine: "raw", json: false)
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(text, "https://example.com/docs")
+    }
+
     func testPanelVisibilityRendersAsShownOrHidden() {
         for (visible, expected) in [(true, "shown"), (false, "hidden")] {
             let resp = ControlResponse(ok: true, data: ControlData(visible: visible))

@@ -70,6 +70,20 @@ final class FakeFacade: AppFacade {
         panelSets.append(visible)
         panelVisibleValue = visible
     }
+
+    var openedBrowserURLs: [String] = []
+    var browserURLReturn: Result<String, ControlFailure> =
+        .failure(.init(code: .notFound, message: "no browser"))
+    var browserURLTargets: [String?] = []
+    func openBrowser(url: String) -> ControlFailure? {
+        if let f = failEverythingWith { return f }
+        openedBrowserURLs.append(url)
+        return nil
+    }
+    func browserURL(target: String?) -> Result<String, ControlFailure> {
+        browserURLTargets.append(target)
+        return browserURLReturn
+    }
 }
 
 /// Test scheduler: work runs only when the test calls advance().

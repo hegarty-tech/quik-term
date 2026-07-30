@@ -457,6 +457,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             saveActiveTab: { [weak self] name in self?.saveActiveTab(named: name) },
             reloadConfig: { [weak self] in self?.reloadConfig() },
             openExternally: { [weak self] url in self?.openExternally(url) },
+            // The same helper the book menu uses: reuse the active tab when
+            // it is already a browser, else open a new one.
+            openBrowser: { [weak self] url in self?.navigateOrOpenBookmark(url) },
+            isOwnRemoteURL: { [weak self] url in self?.isOwnRemoteURL(url) ?? false },
             isPanelVisible: { [weak self] in self?.panelController.isShown ?? false },
             // show()/hide() rather than toggle(): the router has already
             // decided the target state, and these are the two methods

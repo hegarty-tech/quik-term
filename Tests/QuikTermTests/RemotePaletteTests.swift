@@ -62,6 +62,14 @@ private final class PaletteFakeFacade: AppFacade {
     }
     func changeDirectory(pane: String?, path: String) -> ControlFailure? { nil }
     func openPath(_ path: String) -> ControlFailure? { nil }
+    // Browser verbs are the local CLI's concern; the router's own tests
+    // cover them.
+    func openBrowser(url: String) -> ControlFailure? {
+        .init(code: .badRequest, message: "unused")
+    }
+    func browserURL(target: String?) -> Result<String, ControlFailure> {
+        .failure(.init(code: .notFound, message: "unused"))
+    }
     // Panel visibility is not this suite's concern; the router's own
     // tests cover the `panel` command.
     var panelVisibleValue = false

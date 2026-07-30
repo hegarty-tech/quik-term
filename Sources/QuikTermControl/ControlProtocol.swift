@@ -162,13 +162,17 @@ public struct ControlData: Codable, Equatable {
     /// Whether the slide-out panel is on screen, after a `panel` command.
     /// Additive/optional.
     public var visible: Bool?
+    /// A browser tab's current address, for `quikterm browser --url`.
+    /// Additive/optional.
+    public var url: String?
 
     public init(version: String? = nil, tabs: [TabInfo]? = nil,
                 tab: String? = nil, pane: String? = nil, text: String? = nil,
-                candidates: [CandidateInfo]? = nil, visible: Bool? = nil) {
+                candidates: [CandidateInfo]? = nil, visible: Bool? = nil,
+                url: String? = nil) {
         self.version = version; self.tabs = tabs; self.tab = tab
         self.pane = pane; self.text = text; self.candidates = candidates
-        self.visible = visible
+        self.visible = visible; self.url = url
     }
 }
 

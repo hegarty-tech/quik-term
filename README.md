@@ -331,11 +331,21 @@ updates — no reinstall needed.
     quikterm read build/logs --history 200 # dump a pane's screen (+ scrollback)
     quikterm name %2 "api server"       # rename a pane
     quikterm panel show                 # show/hide/toggle/status the panel
+    quikterm browser https://grafana.local # open a browser tab there
+    quikterm browser --url              # print a browser tab's address
 
 `panel` prints the resulting state (`shown` / `hidden`); `panel status`
 reports it without moving anything. It is the same code path as the
 hotkey, so it drives `resize_policy` too — which is how the remote resize
 behaviour is tested end to end.
+
+`browser <url>` reuses the active tab when it is already a browser and
+opens a new one otherwise — the same rule bookmarks follow, so the CLI
+and the book menu behave alike. This machine's own remote URL is refused
+with an error and nothing opens (loading it here would attach a remote
+client to this very app). `browser --url [target]` prints a browser
+tab's current address — the active tab by default, or a `@tab`/`%pane`
+id or name; a target that isn't a browser tab answers `not_found`.
 
 Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't

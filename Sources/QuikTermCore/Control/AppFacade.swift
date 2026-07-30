@@ -57,6 +57,19 @@ protocol AppFacade: AnyObject {
     /// Runs a built-in app action by id. v1: "reload-config" only.
     func runPaletteAction(id: String) -> ControlFailure?
 
+    // MARK: - Browser
+
+    /// Opens `url` in a browser tab — reusing the active tab when it is
+    /// already a browser, else opening a new one (the rule bookmarks
+    /// follow). Refuses this QuikTerm's own remote address with a failure
+    /// and opens *nothing*: a script must be told, where a human typing
+    /// the same URL gets a rendered explanation page instead.
+    func openBrowser(url: String) -> ControlFailure?
+    /// A browser tab's current address. `target` is a resolved %/@ id, or
+    /// nil for the active tab; a target that is not a browser answers
+    /// not_found.
+    func browserURL(target: String?) -> Result<String, ControlFailure>
+
     // MARK: - Filesystem
 
     /// Lists `path` (nil = the focused pane's cwd, else `NSHomeDirectory()`).
