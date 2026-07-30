@@ -437,6 +437,8 @@ final class PaletteActionCoverageTests: XCTestCase {
         let delegate = AppDelegate()
         let names = delegate.paletteActions().map(\.name)
         XCTAssertTrue(names.contains("Hide Terminal"))
+        XCTAssertTrue(names.contains("New Browser Tab"))
+        XCTAssertTrue(names.contains("Install CLI"))
         for edge in ["Top", "Bottom", "Left", "Right"] {
             XCTAssertTrue(
                 names.contains { $0.hasPrefix("Slide-In Edge: \(edge)") },
@@ -451,7 +453,9 @@ final class PaletteActionCoverageTests: XCTestCase {
         XCTAssertTrue(names.contains { $0.hasPrefix("Confirm Before Quit:") })
         XCTAssertTrue(names.contains("Help"))
         XCTAssertTrue(names.contains("Quit QuikTerm"))
-        XCTAssertEqual(names.count, 14)
+        // 16 with remote disabled (the default here); Copy Remote URL joins
+        // only while config.remote.enabled -- see MenuPaletteParityTests.
+        XCTAssertEqual(names.count, 16)
     }
 
     func testCurrentEdgeIsMarked() {

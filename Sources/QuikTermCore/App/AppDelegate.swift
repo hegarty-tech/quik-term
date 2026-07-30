@@ -908,6 +908,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             name: "Hide Terminal",
             detail: "slide the panel away — the hotkey brings it back",
             run: { [weak self] in self?.togglePanel() }))
+        actions.append(PaletteAction(
+            name: "New Browser Tab",
+            detail: "open a browser tab (cmd+shift+t)",
+            run: { [weak self] in self?.newBrowserTab(url: nil) }))
         for edge in Edge.allCases {
             let current = edge == config.edge ? " ✓" : ""
             actions.append(PaletteAction(
@@ -932,6 +936,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             detail: (QuikConfig.defaultURL.path as NSString)
                 .abbreviatingWithTildeInPath,
             run: { [weak self] in self?.editConfig() }))
+        if config.remote.enabled {
+            // Gated exactly as the menu item is: present iff remote is on.
+            actions.append(PaletteAction(
+                name: "Copy Remote URL",
+                detail: "copy this machine's remote address to the clipboard",
+                run: { [weak self] in self?.copyRemoteURL() }))
+        }
+        actions.append(PaletteAction(
+            name: "Install CLI",
+            detail: "symlink the quikterm command into /usr/local/bin",
+            run: { [weak self] in self?.installCLI() }))
         actions.append(PaletteAction(
             name: "Edit Ghostty Config",
             detail: (QuikConfig.ghosttyConfigURL().path as NSString)
