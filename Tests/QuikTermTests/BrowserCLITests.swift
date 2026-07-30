@@ -123,6 +123,23 @@ final class BrowserCLIFacadeTests: XCTestCase {
         XCTAssertEqual(opened, [])
     }
 
+    /// Only http(s) reaches a browser tab. A `file:` or `javascript:` URL
+    /// would render nothing useful, but it would still reach
+    /// `BrowserPaneView.load`'s `#token=` handling -- a keychain write for
+    /// an arbitrary caller-chosen origin. Refused the same way a malformed
+    /// URL is: an error, and nothing opens.
+    func testNonHTTPSchemesAreRefused() {
+        let facade = makeFacade(emptyManager())
+        for string in ["file:///etc/hosts",
+                       "javascript:alert(1)",
+                       "ftp://example.com/",
+                       "data:text/html,hi"] {
+            let failure = facade.openBrowser(url: string)
+            XCTAssertEqual(failure?.code, .badRequest, string)
+        }
+        XCTAssertEqual(opened, [], "no tab may open for a refused scheme")
+    }
+
     // MARK: - Reading
 
     func testBrowserURLWithNoTabsIsNotFound() {

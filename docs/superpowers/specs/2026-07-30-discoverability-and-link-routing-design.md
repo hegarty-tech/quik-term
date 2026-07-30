@@ -127,6 +127,11 @@ separate message sets; a verb added to the router is not reachable from the
 network. This is the same structural argument the browser-tab design used
 for keeping bookmarks off the wire, and it is why no filter is needed here.
 
+**Only `http`/`https` URLs are accepted.** Any other scheme — `file:`,
+`javascript:`, `data:` — is refused the same way a malformed URL is:
+nothing else renders in a browser tab, and any URL handed on would still
+reach `BrowserPaneView.load`'s `#token=` handling.
+
 **Our own remote URL is refused with an error, and no tab is opened.**
 `BrowserPaneView` would otherwise open a tab showing the refusal page,
 which is right for a human who typed it and wrong for a script: a CLI

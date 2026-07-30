@@ -369,8 +369,15 @@ final class AppControlFacade: AppFacade {
     // MARK: - Browser
 
     func openBrowser(url string: String) -> ControlFailure? {
-        guard let url = URL(string: string), url.scheme != nil else {
-            return ControlFailure(code: .badRequest, message: "not a URL: \(string)")
+        // http(s) only, not merely "has a scheme": nothing else renders in
+        // a browser tab, and any URL handed on still reaches
+        // `BrowserPaneView.load`, whose `#token=` handling persists a peer
+        // token for whatever origin the caller named. Refusing here keeps
+        // that path to addresses a browser tab can actually show.
+        guard let url = URL(string: string),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return ControlFailure(code: .badRequest, message: "not an http(s) URL: \(string)")
         }
         // Refused *here*, before anything opens. `BrowserPaneView` refuses
         // the same URL with a rendered explanation page, which is right for
