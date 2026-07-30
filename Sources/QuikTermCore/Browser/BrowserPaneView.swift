@@ -125,6 +125,17 @@ public final class BrowserPaneView: NSView {
         urlField.selectText(nil)
     }
 
+    /// Fires `onBookmarkRequested` with the *raw* URL (token intact, if
+    /// present) and the page title — the one path to bookmarking, shared by
+    /// the ★ button and cmd+d, so both report a moved-to-keychain token
+    /// identically. `webView.url` is deliberately used here rather than
+    /// `currentURL`: the latter is always token-stripped, which would make
+    /// the sheet's "token moved to keychain" case unreachable from here.
+    public func requestBookmark() {
+        guard let url = webView.url else { return }
+        onBookmarkRequested?(url, webView.title)
+    }
+
     /// 0 resets, matching `zoomActivePane(steps: 0)` for terminals.
     public func zoom(steps: Int) {
         if steps == 0 {
@@ -140,12 +151,7 @@ public final class BrowserPaneView: NSView {
     @objc private func goForwardClicked() { goForward() }
     @objc private func bookmarksClicked() { onShowBookmarks?() }
 
-    @objc private func bookmarkClicked() {
-        guard let url = webView.url else { return }
-        // Pass the raw URL: the sheet decides whether a token was present so
-        // it can say the token was moved to the keychain.
-        onBookmarkRequested?(url, webView.title)
-    }
+    @objc private func bookmarkClicked() { requestBookmark() }
 
     @objc private func urlEntered() {
         guard let url = URLBarInput.url(from: urlField.stringValue) else { return }

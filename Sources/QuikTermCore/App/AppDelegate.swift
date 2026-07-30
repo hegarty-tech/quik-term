@@ -603,8 +603,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 return true
             case "d":
                 if let browser = tabManager.activeTab?.panes.first?.paneBrowser {
-                    guard let url = browser.currentURL else { return true }
-                    presentBookmarkSheet(url: url, suggestedName: nil)
+                    // Same path as the ★ button (BrowserPaneView.requestBookmark):
+                    // the raw, not-yet-token-stripped URL, so a peer token can
+                    // still be reported as moved to the keychain from the
+                    // keyboard too.
+                    browser.requestBookmark()
                     return true
                 }
                 splitAndFocus(sideBySide: true)
@@ -867,7 +870,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         pane.onBookmarkRequested = { [weak self] url, suggested in
             self?.presentBookmarkSheet(url: url, suggestedName: suggested)
         }
-        pane.onShowBookmarks = { [weak self] in self?.showBookmarksMenu(for: pane) }
+        pane.onShowBookmarks = { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            self.showBookmarksMenu(for: pane)
+        }
         if let url { pane.load(url) }
         refreshTabBar()
         return tab

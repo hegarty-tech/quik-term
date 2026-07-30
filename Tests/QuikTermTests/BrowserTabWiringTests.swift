@@ -186,4 +186,24 @@ final class BrowserTabWiringTests: XCTestCase {
         XCTAssertEqual(delegate.tabManager.tabs.count, 2)
         XCTAssertTrue(delegate.tabManager.activeTab?.isBrowser == true)
     }
+
+    // MARK: - Fix round 1, Finding 1: onShowBookmarks must not retain its pane
+    //
+    // A `weak var weakPane: BrowserPaneView?` check after closing the tab
+    // (built and closed inside a nested function so the local `Tab`
+    // reference genuinely goes out of scope first) DOES catch the bug when
+    // it's present -- reverting the `[weak self, weak pane]` fix below makes
+    // exactly this assertion fail. But it is not usable as a committed
+    // regression test: even a bare, unmodified `WKWebView` dropped into a
+    // plain `NSView` with zero app code and zero retain cycles fails the
+    // same "went to nil" check in this environment, including after pumping
+    // the run loop for several seconds -- confirmed with a disposable
+    // diagnostic test (not committed), which is why none appears here. See
+    // the task report for the exact numbers and the conclusion: WKWebView's
+    // own teardown is not synchronous (or not within a runloop-based wait's
+    // reach here) independent of anything this fix does, so a weak-reference
+    // check at this seam would fail unconditionally and prove nothing about
+    // `onShowBookmarks` specifically. The `[weak self, weak pane]` fix in
+    // `AppDelegate.newBrowserTab` is correct standard practice regardless;
+    // it just isn't provable via this seam.
 }
