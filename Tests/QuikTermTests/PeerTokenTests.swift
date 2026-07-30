@@ -67,3 +67,33 @@ final class PeerTokenURLTests: XCTestCase {
         XCTAssertEqual(PeerTokenURL.origin(of: url), "https://host:8443")
     }
 }
+
+/// The Keychain implementation is deliberately not exercised here: a real
+/// Keychain in `swift test` prompts, needs an entitlement, and pollutes the
+/// developer's login keychain. `PeerTokenStoring` exists so everything above
+/// it is testable against a double, and `KeychainPeerTokenStore` is kept thin
+/// enough to review by eye.
+final class InMemoryPeerTokenStoreTests: XCTestCase {
+    func testRoundTripPerOrigin() {
+        let store = InMemoryPeerTokenStore()
+        store.setToken("aaa", for: "https://one:8443")
+        store.setToken("bbb", for: "https://two:8443")
+        XCTAssertEqual(store.token(for: "https://one:8443"), "aaa")
+        XCTAssertEqual(store.token(for: "https://two:8443"), "bbb")
+        XCTAssertNil(store.token(for: "https://three:8443"))
+    }
+
+    func testSetOverwrites() {
+        let store = InMemoryPeerTokenStore()
+        store.setToken("old", for: "https://one:8443")
+        store.setToken("new", for: "https://one:8443")
+        XCTAssertEqual(store.token(for: "https://one:8443"), "new")
+    }
+
+    func testRemove() {
+        let store = InMemoryPeerTokenStore()
+        store.setToken("aaa", for: "https://one:8443")
+        store.removeToken(for: "https://one:8443")
+        XCTAssertNil(store.token(for: "https://one:8443"))
+    }
+}
