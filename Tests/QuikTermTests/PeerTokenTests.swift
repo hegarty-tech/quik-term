@@ -83,11 +83,17 @@ final class InMemoryPeerTokenStoreTests: XCTestCase {
         XCTAssertNil(store.token(for: "https://three:8443"))
     }
 
+    /// Pins the upsert contract: setting a token twice for the same origin
+    /// leaves the second value in place (this is what makes the Keychain
+    /// store's add-then-fall-back-to-update path safe), and does not
+    /// disturb a different origin's token.
     func testSetOverwrites() {
         let store = InMemoryPeerTokenStore()
         store.setToken("old", for: "https://one:8443")
+        store.setToken("untouched", for: "https://two:8443")
         store.setToken("new", for: "https://one:8443")
         XCTAssertEqual(store.token(for: "https://one:8443"), "new")
+        XCTAssertEqual(store.token(for: "https://two:8443"), "untouched")
     }
 
     func testRemove() {

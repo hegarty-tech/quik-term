@@ -39,16 +39,31 @@ public final class KeychainPeerTokenStore: PeerTokenStoring {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Upsert, never delete-then-add: a delete followed by a failed add
+    /// would leave the origin with no token at all and no way for the
+    /// caller to know. Trying the add first and falling back to an update
+    /// on `errSecDuplicateItem` means a failed write always leaves the
+    /// previous token (if any) intact.
     public func setToken(_ token: String, for origin: String) {
-        removeToken(for: origin)
         var attributes = baseQuery(origin)
         attributes[kSecValueData as String] = Data(token.utf8)
         attributes[kSecAttrAccessible as String] =
             kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        if status != errSecSuccess {
+        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            return
+        }
+        guard addStatus == errSecDuplicateItem else {
             // Never log the token itself.
-            NSLog("QuikTerm: keychain write failed for \(origin): \(status)")
+            NSLog("QuikTerm: keychain write failed for \(origin): \(addStatus)")
+            return
+        }
+        let updateStatus = SecItemUpdate(
+            baseQuery(origin) as CFDictionary,
+            [kSecValueData as String: Data(token.utf8)] as CFDictionary)
+        if updateStatus != errSecSuccess {
+            // Never log the token itself.
+            NSLog("QuikTerm: keychain update failed for \(origin): \(updateStatus)")
         }
     }
 
