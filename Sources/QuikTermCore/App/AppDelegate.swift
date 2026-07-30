@@ -1815,6 +1815,13 @@ extension AppDelegate: GhosttyRuntimeDelegate {
             openWith: config.openWith,
             isOwnRemote: isOwnRemoteURL
         ) {
+        // `navigateOrOpenBookmark`'s reuse-the-active-browser arm never
+        // fires from here: a cmd+click needs a focused terminal surface, so
+        // the active tab is a terminal and `activeBrowser` is nil -- every
+        // clicked link opens its own browser tab. That is the decided
+        // behaviour, not an accident; the reuse rule exists for bookmarks,
+        // which are invoked *from* a browser tab. Do not "fix" this by
+        // adding reuse for clicked links.
         case .browserTab: navigateOrOpenBookmark(url)
         case .external: openExternally(url)
         }

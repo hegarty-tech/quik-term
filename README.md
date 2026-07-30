@@ -383,8 +383,8 @@ enough for the agent to discover the rest:
 `ls --hyperlink=auto`) in their default app, with focus handed over.
 
 Set `open_links_in_browser_tab = true` in the config to keep `http`/
-`https` links inside QuikTerm instead: they load in the active browser
-tab, or open a new one. An `[open_with]` entry for the scheme outranks
+`https` links inside QuikTerm instead: each clicked link opens its own
+browser tab. An `[open_with]` entry for the scheme outranks
 the setting (mapping `https` to Firefox by hand means it), and every
 other scheme — `mailto:`, `ssh:`, file paths — is unaffected. A link to
 QuikTerm's own remote URL still goes to the default browser, where
