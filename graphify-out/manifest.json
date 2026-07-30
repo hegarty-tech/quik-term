@@ -1,877 +1,862 @@
 {
   "Package.swift": {
-    "mtime": 1785256004.546309,
+    "mtime": 1785224382.7216961,
     "ast_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68",
-    "semantic_hash": ""
+    "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785257929.2126918,
-    "ast_hash": "2023687388bdba4209eb9f77e366ec0a",
-    "semantic_hash": ""
+    "mtime": 1785381083.348807,
+    "ast_hash": "21440b10a1ec30fa78cba214b232552a",
+    "semantic_hash": "21440b10a1ec30fa78cba214b232552a"
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
-    "mtime": 1785256004.560634,
+    "mtime": 1785252559.8476171,
     "ast_hash": "a2b34945951d63ad34d60867cbc5b237",
-    "semantic_hash": ""
+    "semantic_hash": "a2b34945951d63ad34d60867cbc5b237"
   },
   "Sources/QuikTermCore/Config/HotkeySpec.swift": {
-    "mtime": 1785256004.5620806,
+    "mtime": 1783817106.0388978,
     "ast_hash": "31c21e9a8438ad5112bb84462a9efb31",
-    "semantic_hash": ""
+    "semantic_hash": "31c21e9a8438ad5112bb84462a9efb31"
   },
   "Sources/QuikTermCore/Config/QuikConfig.swift": {
-    "mtime": 1785256444.523937,
-    "ast_hash": "0892783252b20cfb28e31ff87e3d1c6b",
-    "semantic_hash": ""
+    "mtime": 1785381043.8171225,
+    "ast_hash": "64263d83f60c2b56ecc4461c7c48df35",
+    "semantic_hash": "64263d83f60c2b56ecc4461c7c48df35"
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
-    "mtime": 1785256004.5644112,
+    "mtime": 1784556043.6151254,
     "ast_hash": "75360498118e42298390da3e79a4a983",
-    "semantic_hash": ""
+    "semantic_hash": "75360498118e42298390da3e79a4a983"
   },
   "Sources/QuikTermCore/Ghostty/GhosttySurfaceView.swift": {
-    "mtime": 1785256004.564618,
+    "mtime": 1785224382.7278998,
     "ast_hash": "d6a796382c851d337ad5bcabe8139244",
-    "semantic_hash": ""
+    "semantic_hash": "d6a796382c851d337ad5bcabe8139244"
   },
   "Sources/QuikTermCore/Panel/HotkeyManager.swift": {
-    "mtime": 1785256004.565315,
+    "mtime": 1783817106.0403829,
     "ast_hash": "b4cb97919b508ef025c19bb80c83335d",
-    "semantic_hash": ""
+    "semantic_hash": "b4cb97919b508ef025c19bb80c83335d"
   },
   "Sources/QuikTermCore/Panel/PanelContentView.swift": {
-    "mtime": 1785256004.5654318,
+    "mtime": 1783824787.5163667,
     "ast_hash": "0203a00ae5d35e487ad5eec13834f43f",
-    "semantic_hash": ""
+    "semantic_hash": "0203a00ae5d35e487ad5eec13834f43f"
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1785256004.5656,
+    "mtime": 1784296673.0896113,
     "ast_hash": "8c8e37d4a2ea7585eba253be3462a26d",
-    "semantic_hash": ""
+    "semantic_hash": "8c8e37d4a2ea7585eba253be3462a26d"
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
-    "mtime": 1785256004.5656917,
+    "mtime": 1783817106.0415728,
     "ast_hash": "0b1f5078ec0c881d63d65e83d4d6ebbe",
-    "semantic_hash": ""
+    "semantic_hash": "0b1f5078ec0c881d63d65e83d4d6ebbe"
   },
   "Sources/QuikTermCore/Panel/ResizeHandleView.swift": {
-    "mtime": 1785256004.5657754,
+    "mtime": 1783817106.0418458,
     "ast_hash": "0f08f482111980c0a3f0d4ed5a47f820",
-    "semantic_hash": ""
+    "semantic_hash": "0f08f482111980c0a3f0d4ed5a47f820"
   },
   "Sources/QuikTermCore/Panel/SlidePanel.swift": {
-    "mtime": 1785256004.5658643,
+    "mtime": 1784296673.0897758,
     "ast_hash": "99a6668606201af9a3d28160590d2b61",
-    "semantic_hash": ""
+    "semantic_hash": "99a6668606201af9a3d28160590d2b61"
   },
   "Sources/QuikTermCore/Session/SessionStore.swift": {
-    "mtime": 1785256004.5683477,
+    "mtime": 1785252559.8515673,
     "ast_hash": "b147a1793afa4dae2dcbc66f9c9b3bc0",
-    "semantic_hash": ""
+    "semantic_hash": "b147a1793afa4dae2dcbc66f9c9b3bc0"
   },
   "Sources/QuikTermCore/Tabs/TabBarPlacement.swift": {
-    "mtime": 1785256004.5689197,
+    "mtime": 1783817106.0428863,
     "ast_hash": "7cac482d023d1b5e8dd59586c6ee2d20",
-    "semantic_hash": ""
+    "semantic_hash": "7cac482d023d1b5e8dd59586c6ee2d20"
   },
   "Sources/QuikTermCore/Tabs/TabBarView.swift": {
-    "mtime": 1785256004.5690913,
+    "mtime": 1784316995.8986726,
     "ast_hash": "6623b27bb2c77693bb33a07c1865ba89",
-    "semantic_hash": ""
+    "semantic_hash": "6623b27bb2c77693bb33a07c1865ba89"
   },
   "Sources/QuikTermCore/Tabs/TabManager.swift": {
-    "mtime": 1785256004.5694523,
+    "mtime": 1784899135.0928123,
     "ast_hash": "0a4e9eb682b901e21a8452142857cb21",
-    "semantic_hash": ""
+    "semantic_hash": "0a4e9eb682b901e21a8452142857cb21"
   },
   "Sources/QuikTermMain/main.swift": {
-    "mtime": 1785256004.5697172,
+    "mtime": 1783817106.0437756,
     "ast_hash": "fe85f2146b5062a33e533189ec3ec25f",
-    "semantic_hash": ""
+    "semantic_hash": "fe85f2146b5062a33e533189ec3ec25f"
   },
   "Tests/QuikTermTests/HotkeySpecTests.swift": {
-    "mtime": 1785256004.5731165,
+    "mtime": 1783817106.044124,
     "ast_hash": "963ed1a5e71b6ffae8bee955aa8878b6",
-    "semantic_hash": ""
+    "semantic_hash": "963ed1a5e71b6ffae8bee955aa8878b6"
   },
   "Tests/QuikTermTests/PanelGeometryTests.swift": {
-    "mtime": 1785256004.5737267,
+    "mtime": 1783817106.044384,
     "ast_hash": "29272401aebdb3ffeb56275a2e5dc87c",
-    "semantic_hash": ""
+    "semantic_hash": "29272401aebdb3ffeb56275a2e5dc87c"
   },
   "Tests/QuikTermTests/QuikConfigTests.swift": {
-    "mtime": 1785256382.1481202,
+    "mtime": 1785258979.0692112,
     "ast_hash": "080b74ca48800b68e3194f596d0489df",
-    "semantic_hash": ""
+    "semantic_hash": "080b74ca48800b68e3194f596d0489df"
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
-    "mtime": 1785256004.5774188,
+    "mtime": 1784316995.899578,
     "ast_hash": "fd329f5cbf24e030c90e3bc46efa536e",
-    "semantic_hash": ""
+    "semantic_hash": "fd329f5cbf24e030c90e3bc46efa536e"
   },
   "Tests/QuikTermTests/SmokeTests.swift": {
-    "mtime": 1785256004.5778935,
+    "mtime": 1783817106.0451264,
     "ast_hash": "c1779552c6a5ea2b2de638841331be45",
-    "semantic_hash": ""
+    "semantic_hash": "c1779552c6a5ea2b2de638841331be45"
   },
   "Tests/QuikTermTests/TabManagerTests.swift": {
-    "mtime": 1785256004.5784047,
+    "mtime": 1784899135.0951583,
     "ast_hash": "c9d1cac4e071444bb7484f294d061818",
-    "semantic_hash": ""
+    "semantic_hash": "c9d1cac4e071444bb7484f294d061818"
   },
   "scripts/build-ghosttykit.sh": {
-    "mtime": 1785256004.5894952,
+    "mtime": 1783995174.6183841,
     "ast_hash": "3f1cfe836fe0e1b4279983e4c2176276",
-    "semantic_hash": ""
+    "semantic_hash": "3f1cfe836fe0e1b4279983e4c2176276"
   },
   "README.md": {
-    "mtime": 1785258462.1096284,
-    "ast_hash": "0e0a003cf6d53412f5665296bc73165e",
+    "mtime": 1785381328.5142534,
+    "ast_hash": "c64bda8d0adc7ba08c5c7a5438009ae9",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-11-quikterm.md": {
-    "mtime": 1785256004.5825696,
+    "mtime": 1783794152.1952531,
     "ast_hash": "3cff5740f74133a051dae60520317fbe",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-11-quik-term-design.md": {
-    "mtime": 1785256004.5848494,
+    "mtime": 1783793004.4214482,
     "ast_hash": "ad7b344378eac03c36910a2b6925c12e",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabColor.swift": {
-    "mtime": 1785256004.5691807,
+    "mtime": 1783822788.4701877,
     "ast_hash": "ac1db99bc195f3c69c5e77f0b12c9f1c",
-    "semantic_hash": ""
+    "semantic_hash": "ac1db99bc195f3c69c5e77f0b12c9f1c"
   },
   "Sources/QuikTermCore/Tabs/PaneLayout.swift": {
-    "mtime": 1785256004.5686681,
+    "mtime": 1783824014.615647,
     "ast_hash": "3b3d3ed4fb4fc631f5d8316ef2e8674c",
-    "semantic_hash": ""
+    "semantic_hash": "3b3d3ed4fb4fc631f5d8316ef2e8674c"
   },
   "Tests/QuikTermTests/ShortcutTests.swift": {
-    "mtime": 1785256004.577641,
+    "mtime": 1783833384.3954802,
     "ast_hash": "77c242414b835030d8f1d18e414a4fce",
-    "semantic_hash": ""
+    "semantic_hash": "77c242414b835030d8f1d18e414a4fce"
   },
   "Sources/QuikTermCore/Session/ForegroundCommand.swift": {
-    "mtime": 1785256004.5679922,
+    "mtime": 1783826777.8400116,
     "ast_hash": "56175299640e8a750e4375ce416c7d38",
-    "semantic_hash": ""
+    "semantic_hash": "56175299640e8a750e4375ce416c7d38"
   },
   "Tests/QuikTermTests/ForegroundCommandTests.swift": {
-    "mtime": 1785256004.5727706,
+    "mtime": 1783826901.3134677,
     "ast_hash": "a562581d7a2eefb6df425abd9c9d2b63",
-    "semantic_hash": ""
+    "semantic_hash": "a562581d7a2eefb6df425abd9c9d2b63"
   },
   "Tests/QuikTermTests/TabBarDragTests.swift": {
-    "mtime": 1785256004.5781398,
+    "mtime": 1783829778.644499,
     "ast_hash": "8ccd7f2cfed6014d0efac84adc1e428f",
-    "semantic_hash": ""
+    "semantic_hash": "8ccd7f2cfed6014d0efac84adc1e428f"
   },
   "Sources/QuikTermCore/Commands/CommandPaletteView.swift": {
-    "mtime": 1785256004.5609,
+    "mtime": 1783977181.211003,
     "ast_hash": "584409d15bed52492f4fcc964f5e0472",
-    "semantic_hash": ""
+    "semantic_hash": "584409d15bed52492f4fcc964f5e0472"
   },
   "Sources/QuikTermCore/Commands/CommandStore.swift": {
-    "mtime": 1785256004.5615551,
+    "mtime": 1785252559.8481984,
     "ast_hash": "eb31f16219f485ff30aa5fcd0faf2ca1",
-    "semantic_hash": ""
+    "semantic_hash": "eb31f16219f485ff30aa5fcd0faf2ca1"
   },
   "Tests/QuikTermTests/CommandPaletteTests.swift": {
-    "mtime": 1785256004.5718908,
+    "mtime": 1783979026.2172716,
     "ast_hash": "837f64627e8596af3d383769ded0748b",
-    "semantic_hash": ""
+    "semantic_hash": "837f64627e8596af3d383769ded0748b"
   },
   "Sources/QuikTermCore/AI/AIActivityMonitor.swift": {
-    "mtime": 1785256004.5586731,
+    "mtime": 1784316995.8971658,
     "ast_hash": "4c914dfbc848973074b6f75580fcf222",
-    "semantic_hash": ""
+    "semantic_hash": "4c914dfbc848973074b6f75580fcf222"
   },
   "Sources/QuikTermCore/App/NotificationPoster.swift": {
-    "mtime": 1785256004.5600452,
+    "mtime": 1783953952.985162,
     "ast_hash": "2d930da32f316ee5942ec8ebb775ec01",
-    "semantic_hash": ""
+    "semantic_hash": "2d930da32f316ee5942ec8ebb775ec01"
   },
   "Tests/QuikTermTests/AIActivityTests.swift": {
-    "mtime": 1785256004.5714772,
+    "mtime": 1784002545.8593826,
     "ast_hash": "81edcea68af6256d39780a9a755b0ff9",
-    "semantic_hash": ""
+    "semantic_hash": "81edcea68af6256d39780a9a755b0ff9"
   },
   "Sources/QuikTermCore/Commands/SavedTabStore.swift": {
-    "mtime": 1785256004.5618453,
+    "mtime": 1785252559.8490167,
     "ast_hash": "06ebc1f41dedafc5cb88a4298f3d86a6",
-    "semantic_hash": ""
+    "semantic_hash": "06ebc1f41dedafc5cb88a4298f3d86a6"
   },
   "Tests/QuikTermTests/SavedTabTests.swift": {
-    "mtime": 1785256004.5772126,
+    "mtime": 1784316995.899424,
     "ast_hash": "0e7c5a276e8d2ff62fd527ac4daff3f1",
-    "semantic_hash": ""
+    "semantic_hash": "0e7c5a276e8d2ff62fd527ac4daff3f1"
   },
   "Sources/QuikTermCore/App/AppOpener.swift": {
-    "mtime": 1785256004.5596166,
+    "mtime": 1783967709.7079647,
     "ast_hash": "be5ce2b96947bfc47d9a699f7184b08b",
-    "semantic_hash": ""
+    "semantic_hash": "be5ce2b96947bfc47d9a699f7184b08b"
   },
   "Tests/QuikTermTests/AppOpenerTests.swift": {
-    "mtime": 1785256004.5716603,
+    "mtime": 1784040015.0268013,
     "ast_hash": "6baefa746346edbb5715849c787ecdb5",
-    "semantic_hash": ""
+    "semantic_hash": "6baefa746346edbb5715849c787ecdb5"
   },
   "Sources/QuikTermCore/Files/FileBrowserView.swift": {
-    "mtime": 1785256004.5640013,
+    "mtime": 1783972674.2919,
     "ast_hash": "1ba88fad2386f105e76c39a6cf703d3f",
-    "semantic_hash": ""
+    "semantic_hash": "1ba88fad2386f105e76c39a6cf703d3f"
   },
   "Tests/QuikTermTests/FileBrowserTests.swift": {
-    "mtime": 1785256004.5726812,
+    "mtime": 1783972739.853642,
     "ast_hash": "2f57f414d1964b6d6967619c2b5acc20",
-    "semantic_hash": ""
+    "semantic_hash": "2f57f414d1964b6d6967619c2b5acc20"
   },
   "Sources/QuikTermCore/App/HelpView.swift": {
-    "mtime": 1785256004.5597868,
+    "mtime": 1784927918.3318076,
     "ast_hash": "f8acfd09eaee45f0fb41cc22d06d5854",
-    "semantic_hash": ""
+    "semantic_hash": "f8acfd09eaee45f0fb41cc22d06d5854"
   },
   "Tests/QuikTermTests/HelpViewTests.swift": {
-    "mtime": 1785256004.5730252,
+    "mtime": 1783979028.6533728,
     "ast_hash": "b6a063b264db7defa54711dac23be552",
-    "semantic_hash": ""
+    "semantic_hash": "b6a063b264db7defa54711dac23be552"
   },
   "Sources/QuikTermCore/App/AppIcon.swift": {
-    "mtime": 1785256004.5594869,
+    "mtime": 1783976206.622899,
     "ast_hash": "9ddad0a74d524d6b762cbbaabc968123",
-    "semantic_hash": ""
+    "semantic_hash": "9ddad0a74d524d6b762cbbaabc968123"
   },
   "Tests/QuikTermTests/AppIconTests.swift": {
-    "mtime": 1785256004.5715702,
+    "mtime": 1783974916.1604881,
     "ast_hash": "bd7b9fa3c89ae80d95acc2fbb03ac974",
-    "semantic_hash": ""
+    "semantic_hash": "bd7b9fa3c89ae80d95acc2fbb03ac974"
   },
   "scripts/appicon/main.swift": {
-    "mtime": 1785256004.5893688,
+    "mtime": 1783975667.8508792,
     "ast_hash": "58ddf93e18b8b4c31716120a8b2ab5cb",
-    "semantic_hash": ""
+    "semantic_hash": "58ddf93e18b8b4c31716120a8b2ab5cb"
   },
   ".github/workflows/release.yml": {
-    "mtime": 1785256004.5447407,
+    "mtime": 1784914081.2938023,
     "ast_hash": "da01e5f2ae8e7e906f26aa66a155f446",
     "semantic_hash": ""
   },
   "THIRD-PARTY-LICENSES.md": {
-    "mtime": 1785256004.5703702,
+    "mtime": 1783979433.8345194,
     "ast_hash": "946ea015dc060df4e0788dab48cf6623",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/KeyInputTests.swift": {
-    "mtime": 1785256004.5732048,
+    "mtime": 1784058186.4738367,
     "ast_hash": "45d86f9534813e2ba8a38ae26f70bc49",
-    "semantic_hash": ""
+    "semantic_hash": "45d86f9534813e2ba8a38ae26f70bc49"
   },
   "Sources/QuikTermCore/Ghostty/ClipboardPaste.swift": {
-    "mtime": 1785256004.5642204,
+    "mtime": 1784125078.5211208,
     "ast_hash": "546a132e82b2b6554b440a3b8dced6f6",
-    "semantic_hash": ""
+    "semantic_hash": "546a132e82b2b6554b440a3b8dced6f6"
   },
   "Tests/QuikTermTests/ClipboardPasteTests.swift": {
-    "mtime": 1785256004.5717523,
+    "mtime": 1784125078.522116,
     "ast_hash": "dcedca4ac7fe1aedff3042f33f1c51f7",
-    "semantic_hash": ""
+    "semantic_hash": "dcedca4ac7fe1aedff3042f33f1c51f7"
   },
   "Sources/QuikTermCore/SSH/RemotePaste.swift": {
-    "mtime": 1785256004.5670621,
+    "mtime": 1784125078.5216668,
     "ast_hash": "494a46bddfb30a3e52c8f0c303843c3a",
-    "semantic_hash": ""
+    "semantic_hash": "494a46bddfb30a3e52c8f0c303843c3a"
   },
   "Sources/QuikTermCore/SSH/RemoteTransfer.swift": {
-    "mtime": 1785256004.567421,
+    "mtime": 1785252559.851136,
     "ast_hash": "5192c9af7783faf08c7953ff378084c9",
-    "semantic_hash": ""
+    "semantic_hash": "5192c9af7783faf08c7953ff378084c9"
   },
   "Sources/QuikTermCore/SSH/SSHDestination.swift": {
-    "mtime": 1785256004.5678463,
+    "mtime": 1784125078.5219367,
     "ast_hash": "ca1e89205c48abde70a0d29810142700",
-    "semantic_hash": ""
+    "semantic_hash": "ca1e89205c48abde70a0d29810142700"
   },
   "Tests/QuikTermTests/RemotePasteTests.swift": {
-    "mtime": 1785256004.5761247,
+    "mtime": 1784125078.5222237,
     "ast_hash": "0b93e7d5163745c2581754c21e14b97a",
-    "semantic_hash": ""
+    "semantic_hash": "0b93e7d5163745c2581754c21e14b97a"
   },
   "Tests/QuikTermTests/RemoteTransferTests.swift": {
-    "mtime": 1785256004.576645,
+    "mtime": 1784125078.522343,
     "ast_hash": "430c81e774f2c808f89b847daaf49f63",
-    "semantic_hash": ""
+    "semantic_hash": "430c81e774f2c808f89b847daaf49f63"
   },
   "Tests/QuikTermTests/SSHDestinationTests.swift": {
-    "mtime": 1785256004.576872,
+    "mtime": 1784125078.5224512,
     "ast_hash": "872cc96e323ff825f48230668c04ed37",
-    "semantic_hash": ""
+    "semantic_hash": "872cc96e323ff825f48230668c04ed37"
   },
   "docs/superpowers/plans/2026-07-14-ssh-remote-paste.md": {
-    "mtime": 1785256004.5827808,
+    "mtime": 1784078194.2031088,
     "ast_hash": "27982ee48b1a9b220195160e1c54b499",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-14-ssh-remote-paste-design.md": {
-    "mtime": 1785256004.5849607,
+    "mtime": 1784077414.2308648,
     "ast_hash": "88585ed9d4267aadf698b035b946920f",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/CrashLogTests.swift": {
-    "mtime": 1785256004.5725787,
+    "mtime": 1784296672.5960274,
     "ast_hash": "817a0d0ceb979e199dbd45b2e2dd238c",
-    "semantic_hash": ""
+    "semantic_hash": "817a0d0ceb979e199dbd45b2e2dd238c"
   },
   "Sources/QuikTermCore/Tabs/PaneTitle.swift": {
-    "mtime": 1785256004.568752,
+    "mtime": 1784316995.8983574,
     "ast_hash": "9e39607b022048429a9e3c6271e4212a",
-    "semantic_hash": ""
+    "semantic_hash": "9e39607b022048429a9e3c6271e4212a"
   },
   "Sources/QuikTermCore/Tabs/TabColorMenu.swift": {
-    "mtime": 1785256004.5692647,
+    "mtime": 1784316995.8987603,
     "ast_hash": "e4bdb9aa6e47e1854a49877885ad36a5",
-    "semantic_hash": ""
+    "semantic_hash": "e4bdb9aa6e47e1854a49877885ad36a5"
   },
   "Tests/QuikTermTests/PaneTitleTests.swift": {
-    "mtime": 1785256004.573619,
+    "mtime": 1784316995.8992147,
     "ast_hash": "91447300309e91e38f51b0da24f5f53d",
-    "semantic_hash": ""
+    "semantic_hash": "91447300309e91e38f51b0da24f5f53d"
   },
   "Tests/QuikTermTests/TabColorMenuTests.swift": {
-    "mtime": 1785256004.5782373,
+    "mtime": 1784316995.8996615,
     "ast_hash": "50a3595657086f1473ed2d6580c13d4c",
-    "semantic_hash": ""
+    "semantic_hash": "50a3595657086f1473ed2d6580c13d4c"
   },
   "docs/superpowers/plans/2026-07-17-pane-title-strip.md": {
-    "mtime": 1785256004.5829678,
+    "mtime": 1784316995.8999562,
     "ast_hash": "e649170993046e117da4631aaf2f53b4",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-17-pane-title-strip-design.md": {
-    "mtime": 1785256004.585124,
+    "mtime": 1784316995.9000885,
     "ast_hash": "29e20fb02018eafbfa3f3b2bfbf5e129",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/PaneSurfaceAccessor.swift": {
-    "mtime": 1785256004.5647676,
+    "mtime": 1784316995.8979454,
     "ast_hash": "df345d2d493f2497717832bc9ef7fe7e",
-    "semantic_hash": ""
+    "semantic_hash": "df345d2d493f2497717832bc9ef7fe7e"
   },
   "Sources/QuikTermCore/Tabs/PaneContainer.swift": {
-    "mtime": 1785256004.5685682,
+    "mtime": 1784316995.8982666,
     "ast_hash": "11a5ec133acb8791311f457e5d732263",
-    "semantic_hash": ""
+    "semantic_hash": "11a5ec133acb8791311f457e5d732263"
   },
   "Sources/QuikTermCore/Tabs/PaneTitleBar.swift": {
-    "mtime": 1785256004.56884,
+    "mtime": 1784316995.8984802,
     "ast_hash": "482e600afbf7ec32c6577d719b468276",
-    "semantic_hash": ""
+    "semantic_hash": "482e600afbf7ec32c6577d719b468276"
   },
   "Tests/QuikTermTests/PaneTitleBarTests.swift": {
-    "mtime": 1785256004.5735345,
+    "mtime": 1784316995.8991234,
     "ast_hash": "a677e9664f979e07faaf910cd5b4f4f2",
-    "semantic_hash": ""
+    "semantic_hash": "a677e9664f979e07faaf910cd5b4f4f2"
   },
   "Tests/QuikTermTests/GhosttyDefaultsTests.swift": {
-    "mtime": 1785256004.5728652,
+    "mtime": 1784556146.3838136,
     "ast_hash": "f0448dbcc1fb41391c28301af953e5d1",
-    "semantic_hash": ""
+    "semantic_hash": "f0448dbcc1fb41391c28301af953e5d1"
   },
   "Resources/remote/addon-fit.js": {
-    "mtime": 1785256004.551541,
+    "mtime": 1785224382.7229621,
     "ast_hash": "26a74b2a8d070a7effd418ad9f0cdb87",
-    "semantic_hash": ""
+    "semantic_hash": "26a74b2a8d070a7effd418ad9f0cdb87"
   },
   "Resources/remote/app.js": {
-    "mtime": 1785256962.3212793,
-    "ast_hash": "44437381e755a2679064b1a805607eac",
-    "semantic_hash": ""
-  },
-  "Resources/remote/xterm.js": {
-    "mtime": 1785256004.55692,
-    "ast_hash": "046fc1281533f609c1e51925e54608c7",
-    "semantic_hash": ""
+    "mtime": 1785382194.172963,
+    "ast_hash": "21d7288a4fe6d948052eb4720380f89f",
+    "semantic_hash": "21d7288a4fe6d948052eb4720380f89f"
   },
   "Sources/QuikTermCLI/main.swift": {
-    "mtime": 1785256004.5573902,
+    "mtime": 1785252559.845249,
     "ast_hash": "8da9092fd11c27bd34fd8e4542f654ca",
-    "semantic_hash": ""
+    "semantic_hash": "8da9092fd11c27bd34fd8e4542f654ca"
   },
   "Sources/QuikTermControl/CLICommand.swift": {
-    "mtime": 1785257888.5429268,
+    "mtime": 1785258979.060299,
     "ast_hash": "b7425ad55ca08f6a49654bb8713c62ff",
-    "semantic_hash": ""
+    "semantic_hash": "b7425ad55ca08f6a49654bb8713c62ff"
   },
   "Sources/QuikTermControl/CLIOutput.swift": {
-    "mtime": 1785257897.939237,
+    "mtime": 1785258979.060827,
     "ast_hash": "bc040d10d4edd45683a5d811c2830073",
-    "semantic_hash": ""
+    "semantic_hash": "bc040d10d4edd45683a5d811c2830073"
   },
   "Sources/QuikTermControl/ControlProtocol.swift": {
-    "mtime": 1785257845.8693156,
-    "ast_hash": "2a4e80bbc6c1d22fbf473e25bb79b28f",
-    "semantic_hash": ""
+    "mtime": 1785267722.8799274,
+    "ast_hash": "4f9ea8f60fd32093b0eeb54f5502f7f8",
+    "semantic_hash": "4f9ea8f60fd32093b0eeb54f5502f7f8"
   },
   "Sources/QuikTermCore/Control/AppControlFacade.swift": {
-    "mtime": 1785257919.5221508,
-    "ast_hash": "731f24a0f884abe07301afcd7791533c",
-    "semantic_hash": ""
+    "mtime": 1785267731.1033645,
+    "ast_hash": "5e78004cf2cef8cae03cf75c46b4ead0",
+    "semantic_hash": "5e78004cf2cef8cae03cf75c46b4ead0"
   },
   "Sources/QuikTermCore/Control/AppFacade.swift": {
-    "mtime": 1785257853.4499328,
+    "mtime": 1785258979.0633564,
     "ast_hash": "9ee090af6c1ae819d0b78797f54f1611",
-    "semantic_hash": ""
+    "semantic_hash": "9ee090af6c1ae819d0b78797f54f1611"
   },
   "Sources/QuikTermCore/Control/ControlIDs.swift": {
-    "mtime": 1785256004.563008,
+    "mtime": 1784899135.0913668,
     "ast_hash": "a1998eb6ce76a518601b8a60da94e923",
-    "semantic_hash": ""
+    "semantic_hash": "a1998eb6ce76a518601b8a60da94e923"
   },
   "Sources/QuikTermCore/Control/ControlNameResolver.swift": {
-    "mtime": 1785256004.5631223,
+    "mtime": 1784927918.3319435,
     "ast_hash": "5ae5462313a417f88ed8f072b1e057b6",
-    "semantic_hash": ""
+    "semantic_hash": "5ae5462313a417f88ed8f072b1e057b6"
   },
   "Sources/QuikTermCore/Control/ControlRouter.swift": {
-    "mtime": 1785257860.6460917,
+    "mtime": 1785258979.0637794,
     "ast_hash": "3c67a473edbdac77944ef8578227e47b",
-    "semantic_hash": ""
+    "semantic_hash": "3c67a473edbdac77944ef8578227e47b"
   },
   "Sources/QuikTermCore/Control/ControlServer.swift": {
-    "mtime": 1785256004.563638,
+    "mtime": 1785224382.7275205,
     "ast_hash": "9060ab80e46fe5e69bb88296974c1e49",
-    "semantic_hash": ""
+    "semantic_hash": "9060ab80e46fe5e69bb88296974c1e49"
   },
   "Sources/QuikTermCore/Mux/PtySession.swift": {
-    "mtime": 1785256402.5083935,
-    "ast_hash": "5a2ee6de4bf88ad0193fa64e6f802a8c",
-    "semantic_hash": ""
+    "mtime": 1785266029.5852919,
+    "ast_hash": "cdee9730a7a6c66156fb4bfcb1742ee1",
+    "semantic_hash": "cdee9730a7a6c66156fb4bfcb1742ee1"
   },
   "Sources/QuikTermCore/Mux/RingBuffer.swift": {
-    "mtime": 1785256004.5650735,
+    "mtime": 1785224382.7284777,
     "ast_hash": "ac2372e4b29975ecee33084c8dd63b10",
-    "semantic_hash": ""
+    "semantic_hash": "ac2372e4b29975ecee33084c8dd63b10"
   },
   "Sources/QuikTermCore/Mux/ShellEnvironment.swift": {
-    "mtime": 1785256004.5651636,
+    "mtime": 1785224382.7285726,
     "ast_hash": "8f1057055487d9c4496900b92ada0cd3",
-    "semantic_hash": ""
+    "semantic_hash": "8f1057055487d9c4496900b92ada0cd3"
   },
   "Sources/QuikTermCore/Remote/HTTPRequest.swift": {
-    "mtime": 1785256004.5660124,
+    "mtime": 1785224382.7286994,
     "ast_hash": "91f680d2a2f86f3a28d33542e8985212",
-    "semantic_hash": ""
+    "semantic_hash": "91f680d2a2f86f3a28d33542e8985212"
   },
   "Sources/QuikTermCore/Remote/RemoteAuth.swift": {
-    "mtime": 1785256004.566129,
+    "mtime": 1785224382.7289433,
     "ast_hash": "38341b04a9ca5f7925bee95b047d4d38",
-    "semantic_hash": ""
+    "semantic_hash": "38341b04a9ca5f7925bee95b047d4d38"
   },
   "Sources/QuikTermCore/Remote/RemoteBroker.swift": {
-    "mtime": 1785256652.1318727,
-    "ast_hash": "264419a315984d8d3b1ba9d8157430df",
-    "semantic_hash": ""
+    "mtime": 1785333678.564883,
+    "ast_hash": "af70939c42e4b26da5c86c615ff50e02",
+    "semantic_hash": "af70939c42e4b26da5c86c615ff50e02"
   },
   "Sources/QuikTermCore/Remote/RemoteMessages.swift": {
-    "mtime": 1785256623.0424917,
-    "ast_hash": "43670ab270a7a96b5e6140a9b8effde3",
-    "semantic_hash": ""
+    "mtime": 1785264745.728614,
+    "ast_hash": "ffbcffbab234b684751e8220f9f40ce9",
+    "semantic_hash": "ffbcffbab234b684751e8220f9f40ce9"
   },
   "Sources/QuikTermCore/Remote/RemoteServer.swift": {
-    "mtime": 1785256659.7256947,
-    "ast_hash": "6923f6cc9aa03d52cdc6b7919d16e1a9",
-    "semantic_hash": ""
+    "mtime": 1785333742.623033,
+    "ast_hash": "b8e1dc67f3fde11e0b4239156d46378c",
+    "semantic_hash": "b8e1dc67f3fde11e0b4239156d46378c"
   },
   "Sources/QuikTermCore/Remote/WebSocketCodec.swift": {
-    "mtime": 1785256004.5669115,
+    "mtime": 1785224382.730712,
     "ast_hash": "697f5d708f12effb7dcf96545919ae1a",
-    "semantic_hash": ""
+    "semantic_hash": "697f5d708f12effb7dcf96545919ae1a"
   },
   "Sources/QuikTermMuxShared/MuxFrame.swift": {
-    "mtime": 1785256004.5698733,
+    "mtime": 1785224382.7309146,
     "ast_hash": "c9b1f2296e935617a697d873d86fa371",
-    "semantic_hash": ""
+    "semantic_hash": "c9b1f2296e935617a697d873d86fa371"
   },
   "Sources/QuikTermMuxShared/RelayLoop.swift": {
-    "mtime": 1785256004.570013,
+    "mtime": 1785224382.731812,
     "ast_hash": "6e6889dec5fb3526175550f2df1fb6da",
-    "semantic_hash": ""
+    "semantic_hash": "6e6889dec5fb3526175550f2df1fb6da"
   },
   "Sources/QuikTermMuxShared/UnixSocketAddress.swift": {
-    "mtime": 1785256004.570123,
+    "mtime": 1785224382.7333133,
     "ast_hash": "d5b8f906c661862104b57df9585cb12f",
-    "semantic_hash": ""
+    "semantic_hash": "d5b8f906c661862104b57df9585cb12f"
   },
   "Sources/QuikTermRelay/main.swift": {
-    "mtime": 1785256004.570285,
+    "mtime": 1785224382.7337701,
     "ast_hash": "7b581e3a5b93ed046a32ff0478b61486",
-    "semantic_hash": ""
+    "semantic_hash": "7b581e3a5b93ed046a32ff0478b61486"
   },
   "Tests/QuikTermControlTests/CLICommandTests.swift": {
-    "mtime": 1785258017.9842415,
+    "mtime": 1785258979.0674493,
     "ast_hash": "8d2b7ee3ac80825ddd4a382d4832c289",
-    "semantic_hash": ""
+    "semantic_hash": "8d2b7ee3ac80825ddd4a382d4832c289"
   },
   "Tests/QuikTermControlTests/CLIOutputTests.swift": {
-    "mtime": 1785257982.725265,
+    "mtime": 1785258979.0677385,
     "ast_hash": "d3aab5b6ae852df7793930623f5192f9",
-    "semantic_hash": ""
+    "semantic_hash": "d3aab5b6ae852df7793930623f5192f9"
   },
   "Tests/QuikTermControlTests/ControlProtocolTests.swift": {
-    "mtime": 1785256004.57081,
+    "mtime": 1784927918.3326085,
     "ast_hash": "b0ba445df4ddc1f7652e0481cfde6840",
-    "semantic_hash": ""
+    "semantic_hash": "b0ba445df4ddc1f7652e0481cfde6840"
   },
   "Tests/QuikTermTests/ControlIDsTests.swift": {
-    "mtime": 1785256004.5719936,
+    "mtime": 1784899135.0940087,
     "ast_hash": "78676781eff8bfb5f1781fb3648e399c",
-    "semantic_hash": ""
+    "semantic_hash": "78676781eff8bfb5f1781fb3648e399c"
   },
   "Tests/QuikTermTests/ControlNameResolverTests.swift": {
-    "mtime": 1785256004.5721128,
+    "mtime": 1784927918.3327494,
     "ast_hash": "10c3619cb6f30f502af97e574c42cc6d",
-    "semantic_hash": ""
+    "semantic_hash": "10c3619cb6f30f502af97e574c42cc6d"
   },
   "Tests/QuikTermTests/ControlRouterTests.swift": {
-    "mtime": 1785257825.1398976,
+    "mtime": 1785258979.068187,
     "ast_hash": "ce7b35e5b72916ab22b97fedbd2c831c",
-    "semantic_hash": ""
+    "semantic_hash": "ce7b35e5b72916ab22b97fedbd2c831c"
   },
   "Tests/QuikTermTests/ControlServerTests.swift": {
-    "mtime": 1785256004.5724378,
+    "mtime": 1784899135.0947359,
     "ast_hash": "a7df6818f37b553d5bd1b79e7595d6e2",
-    "semantic_hash": ""
+    "semantic_hash": "a7df6818f37b553d5bd1b79e7595d6e2"
   },
   "Tests/QuikTermTests/HTTPRequestTests.swift": {
-    "mtime": 1785256004.5729437,
+    "mtime": 1785224382.7344387,
     "ast_hash": "e3d9e5a4300b7c81ff2b16d1c3aef33b",
-    "semantic_hash": ""
+    "semantic_hash": "e3d9e5a4300b7c81ff2b16d1c3aef33b"
   },
   "Tests/QuikTermTests/MuxFrameTests.swift": {
-    "mtime": 1785256004.5734208,
+    "mtime": 1785224382.7346299,
     "ast_hash": "0f559df93be791fef6dc9149d14dfc49",
-    "semantic_hash": ""
+    "semantic_hash": "0f559df93be791fef6dc9149d14dfc49"
   },
   "Tests/QuikTermTests/PtySessionLifecycleTests.swift": {
-    "mtime": 1785256004.573922,
-    "ast_hash": "8f4f00f4e64b3f4e99aa7734d8cee63e",
-    "semantic_hash": ""
+    "mtime": 1785266062.404828,
+    "ast_hash": "f6000348fcc2a8447fe04301def74221",
+    "semantic_hash": "f6000348fcc2a8447fe04301def74221"
   },
   "Tests/QuikTermTests/PtySessionRelayTests.swift": {
-    "mtime": 1785256004.5740347,
+    "mtime": 1785224382.7352636,
     "ast_hash": "b31efe65719812b9ea9cf8d7419131e2",
-    "semantic_hash": ""
+    "semantic_hash": "b31efe65719812b9ea9cf8d7419131e2"
   },
   "Tests/QuikTermTests/PtySessionTests.swift": {
-    "mtime": 1785256004.5741377,
+    "mtime": 1785224382.7353606,
     "ast_hash": "0a7846f6ef3e7a89289a068107c6f667",
-    "semantic_hash": ""
+    "semantic_hash": "0a7846f6ef3e7a89289a068107c6f667"
   },
   "Tests/QuikTermTests/PtySessionWinsizeTests.swift": {
-    "mtime": 1785256348.9640913,
+    "mtime": 1785258979.0688035,
     "ast_hash": "d5ee4bf771d5881487dcc529f8b51871",
-    "semantic_hash": ""
+    "semantic_hash": "d5ee4bf771d5881487dcc529f8b51871"
   },
   "Tests/QuikTermTests/RelayLoopTests.swift": {
-    "mtime": 1785256004.5749273,
+    "mtime": 1785224382.736195,
     "ast_hash": "b7039fdd715dfa08567b38da013bfd17",
-    "semantic_hash": ""
+    "semantic_hash": "b7039fdd715dfa08567b38da013bfd17"
   },
   "Tests/QuikTermTests/RemoteAuthTests.swift": {
-    "mtime": 1785256004.575036,
+    "mtime": 1785224382.7363138,
     "ast_hash": "6016fc61b4eac969360b568bbc25c762",
-    "semantic_hash": ""
+    "semantic_hash": "6016fc61b4eac969360b568bbc25c762"
   },
   "Tests/QuikTermTests/RemoteBrokerTests.swift": {
-    "mtime": 1785257953.8917694,
-    "ast_hash": "66556798d03c47936d797e3c3a91eaad",
-    "semantic_hash": ""
+    "mtime": 1785333869.1530104,
+    "ast_hash": "71208d25f13f6a477adb35e5c41463e3",
+    "semantic_hash": "71208d25f13f6a477adb35e5c41463e3"
   },
   "Tests/QuikTermTests/RemoteMenuTests.swift": {
-    "mtime": 1785256004.5756855,
+    "mtime": 1785224382.7369854,
     "ast_hash": "38008366c54d5ffa86ba37f4aa41ef3c",
-    "semantic_hash": ""
+    "semantic_hash": "38008366c54d5ffa86ba37f4aa41ef3c"
   },
   "Tests/QuikTermTests/RemoteMessagesTests.swift": {
-    "mtime": 1785256701.3945053,
-    "ast_hash": "8a9d559d32777c868659ef6141fc92d8",
-    "semantic_hash": ""
+    "mtime": 1785264745.7293105,
+    "ast_hash": "9c04644300d8115a39f4f5ddedeafa64",
+    "semantic_hash": "9c04644300d8115a39f4f5ddedeafa64"
   },
   "Tests/QuikTermTests/RemoteServerTests.swift": {
-    "mtime": 1785257953.892038,
+    "mtime": 1785258979.0716298,
     "ast_hash": "942c0d507c33d62a20918907a121cebd",
-    "semantic_hash": ""
+    "semantic_hash": "942c0d507c33d62a20918907a121cebd"
   },
   "Tests/QuikTermTests/RemoteSessionsPayloadTests.swift": {
-    "mtime": 1785256600.2036343,
+    "mtime": 1785258979.0720427,
     "ast_hash": "8711ae58732e17f50c50cbf81f63ea89",
-    "semantic_hash": ""
+    "semantic_hash": "8711ae58732e17f50c50cbf81f63ea89"
   },
   "Tests/QuikTermTests/RingBufferTests.swift": {
-    "mtime": 1785256004.576726,
+    "mtime": 1785224382.7376485,
     "ast_hash": "b1cd67bb069c84faaa89fc8556ce1c1f",
-    "semantic_hash": ""
+    "semantic_hash": "b1cd67bb069c84faaa89fc8556ce1c1f"
   },
   "Tests/QuikTermTests/ShellEnvironmentTests.swift": {
-    "mtime": 1785256004.5775304,
+    "mtime": 1785224382.7377381,
     "ast_hash": "407d1863641c24768edac13d8f60d371",
-    "semantic_hash": ""
+    "semantic_hash": "407d1863641c24768edac13d8f60d371"
   },
   "Tests/QuikTermTests/SystemDefaultsTests.swift": {
-    "mtime": 1785256004.5780056,
+    "mtime": 1784834271.3472168,
     "ast_hash": "5e3fc9fbe1098ede3b2a226b03a56e53",
-    "semantic_hash": ""
+    "semantic_hash": "5e3fc9fbe1098ede3b2a226b03a56e53"
   },
   "Tests/QuikTermTests/WebSocketCodecTests.swift": {
-    "mtime": 1785256004.5785096,
+    "mtime": 1785224382.73799,
     "ast_hash": "1c17620aab97f9b914b298d3d92f2c6c",
-    "semantic_hash": ""
+    "semantic_hash": "1c17620aab97f9b914b298d3d92f2c6c"
   },
   "scripts/remote-e2e.py": {
-    "mtime": 1785258567.3861387,
+    "mtime": 1785258979.0968401,
     "ast_hash": "44412caa97a08c3f92968fccc7fd4b75",
-    "semantic_hash": ""
+    "semantic_hash": "44412caa97a08c3f92968fccc7fd4b75"
   },
   "Resources/remote/index.html": {
-    "mtime": 1785256999.7787724,
-    "ast_hash": "1c363439ff725e8c6232824f383a6bd5",
+    "mtime": 1785382203.513043,
+    "ast_hash": "c7bce0fc634304c02b6d44501711bf68",
     "semantic_hash": ""
   },
   "docs/release-notes/v1.0.10.md": {
-    "mtime": 1785256004.5819883,
+    "mtime": 1784927980.4430041,
     "ast_hash": "0e457bf8861579452572d1eabf584ae4",
     "semantic_hash": ""
   },
   "docs/release-notes/v1.0.9.md": {
-    "mtime": 1785256004.5821018,
+    "mtime": 1784914090.6277966,
     "ast_hash": "84efb37e1519edf6b4451a264df21958",
     "semantic_hash": ""
   },
   "docs/remote-access-follow-ups.md": {
-    "mtime": 1785256004.5822093,
+    "mtime": 1785224382.7393632,
     "ast_hash": "5ada12d54643d14c5c72d4cbaa3bd126",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-23-quikterm-control-cli.md": {
-    "mtime": 1785256004.5832329,
+    "mtime": 1784899135.0959115,
     "ast_hash": "fcac541576be3642fb0798ec936c7da3",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-24-name-targeting.md": {
-    "mtime": 1785256004.5834048,
+    "mtime": 1784923936.5412774,
     "ast_hash": "145816048bfb7e56459241a21857e421",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-27-remote-access.md": {
-    "mtime": 1785256004.5837092,
+    "mtime": 1785224382.7408066,
     "ast_hash": "8131d210d1b36e9071360be01bb7c196",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-28-remote-ui-parity.md": {
-    "mtime": 1785256004.5843396,
+    "mtime": 1785228537.7622652,
     "ast_hash": "73c221c9ae69e31ee5e712988694d2c7",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-23-quikterm-control-cli-design.md": {
-    "mtime": 1785256004.5852535,
+    "mtime": 1784899135.0964355,
     "ast_hash": "57c2c9fc63965030a78b042c0c00e633",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-24-name-targeting-design.md": {
-    "mtime": 1785256004.5853636,
+    "mtime": 1784927918.3334606,
     "ast_hash": "8450e5529d898c16d8fe668d406cda9a",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-27-remote-access-design.md": {
-    "mtime": 1785256004.5854714,
+    "mtime": 1785176817.4038446,
     "ast_hash": "734ef36e3b135e920b82dd88b35f21b5",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-28-remote-ui-parity-design.md": {
-    "mtime": 1785256004.5856361,
+    "mtime": 1785228029.290034,
     "ast_hash": "39bf293dfebc54bb865bd9eb71d98e96",
     "semantic_hash": ""
   },
   "Resources/remote/protocol.js": {
-    "mtime": 1785256509.1531181,
+    "mtime": 1785258979.0582435,
     "ast_hash": "4158b624eb6631760f7e33ef49233381",
-    "semantic_hash": ""
+    "semantic_hash": "4158b624eb6631760f7e33ef49233381"
   },
   "Resources/remote/state.js": {
-    "mtime": 1785257268.292076,
+    "mtime": 1785258979.0591264,
     "ast_hash": "8f26caf72e8759f1f628604bb768ba29",
-    "semantic_hash": ""
+    "semantic_hash": "8f26caf72e8759f1f628604bb768ba29"
   },
   "Resources/remote/tabstrip.js": {
-    "mtime": 1785256784.690891,
+    "mtime": 1785258979.0598664,
     "ast_hash": "1cef3cbcb32cc8513b233cb79952451e",
-    "semantic_hash": ""
+    "semantic_hash": "1cef3cbcb32cc8513b233cb79952451e"
   },
   "Tests/QuikTermTests/RemoteFilesTests.swift": {
-    "mtime": 1785257962.5794814,
+    "mtime": 1785258979.0702007,
     "ast_hash": "be270fb9e03e777946f38793ebc085c7",
-    "semantic_hash": ""
+    "semantic_hash": "be270fb9e03e777946f38793ebc085c7"
   },
   "Tests/QuikTermTests/RemotePaletteTests.swift": {
-    "mtime": 1785257953.8922033,
+    "mtime": 1785258979.0712073,
     "ast_hash": "1a3aea9d4b1b46a4afebc5ec2c7f43c5",
-    "semantic_hash": ""
+    "semantic_hash": "1a3aea9d4b1b46a4afebc5ec2c7f43c5"
   },
   "Tests/client/fakedom.js": {
-    "mtime": 1785256004.5788903,
+    "mtime": 1785252559.8542411,
     "ast_hash": "2b7395dceb0f9a2fa85a9deef5341b77",
-    "semantic_hash": ""
+    "semantic_hash": "2b7395dceb0f9a2fa85a9deef5341b77"
   },
   "Tests/client/package.json": {
-    "mtime": 1785257280.9640286,
+    "mtime": 1785258979.0737631,
     "ast_hash": "5fe124a34ee51825518833b0af66300c",
-    "semantic_hash": ""
+    "semantic_hash": "5fe124a34ee51825518833b0af66300c"
   },
   "Tests/client/protocol.test.js": {
-    "mtime": 1785256492.0191329,
+    "mtime": 1785258979.0740418,
     "ast_hash": "92af1968629589bb48bf5cfb294166ee",
-    "semantic_hash": ""
+    "semantic_hash": "92af1968629589bb48bf5cfb294166ee"
   },
   "Tests/client/state.test.js": {
-    "mtime": 1785256807.6040518,
+    "mtime": 1785258979.0747747,
     "ast_hash": "6a56e52d7c2efc2a264c7a4a10399617",
-    "semantic_hash": ""
+    "semantic_hash": "6a56e52d7c2efc2a264c7a4a10399617"
   },
   "Tests/client/tabstrip.test.js": {
-    "mtime": 1785256807.6042478,
+    "mtime": 1785258979.075533,
     "ast_hash": "418768ab7ac03941cdc3195749881980",
-    "semantic_hash": ""
+    "semantic_hash": "418768ab7ac03941cdc3195749881980"
   },
   "Resources/remote/layout.js": {
-    "mtime": 1785256836.5400999,
-    "ast_hash": "bb4c5ab2797b5ade59bbc7a396cd3099",
-    "semantic_hash": ""
+    "mtime": 1785382172.2643802,
+    "ast_hash": "693858f5dbce5bb90e89601954db908b",
+    "semantic_hash": "693858f5dbce5bb90e89601954db908b"
   },
   "Resources/remote/panes.js": {
-    "mtime": 1785256004.5554707,
+    "mtime": 1785252559.844173,
     "ast_hash": "6cf50af589294acac86a13228c6900ff",
-    "semantic_hash": ""
+    "semantic_hash": "6cf50af589294acac86a13228c6900ff"
   },
   "Tests/client/layout.test.js": {
-    "mtime": 1785256807.6037464,
-    "ast_hash": "b4f4c3d5b80a04670e7eefb2c5b3477f",
-    "semantic_hash": ""
+    "mtime": 1785382142.992231,
+    "ast_hash": "ae3c3d89836c24ac13335e70b99a6f9d",
+    "semantic_hash": "ae3c3d89836c24ac13335e70b99a6f9d"
   },
   "Tests/client/panes.test.js": {
-    "mtime": 1785256004.5809667,
+    "mtime": 1785252559.8566864,
     "ast_hash": "1e5a8bf73cb3137ada30b18390067fa0",
-    "semantic_hash": ""
+    "semantic_hash": "1e5a8bf73cb3137ada30b18390067fa0"
   },
   "Resources/remote/shortcuts.js": {
-    "mtime": 1785256461.118027,
-    "ast_hash": "dc9bc81bcdf93a1cabf383278867ab31",
-    "semantic_hash": ""
+    "mtime": 1785267216.9814496,
+    "ast_hash": "cc8f3de09f28393c1d54cde1a4e0c77f",
+    "semantic_hash": "cc8f3de09f28393c1d54cde1a4e0c77f"
   },
   "Tests/client/shortcuts.test.js": {
-    "mtime": 1785256361.1761189,
-    "ast_hash": "e71987448f44ad8cdaddb329f3cebf79",
-    "semantic_hash": ""
+    "mtime": 1785267259.984092,
+    "ast_hash": "e3ea0c1fb36846672e980127713d217b",
+    "semantic_hash": "e3ea0c1fb36846672e980127713d217b"
   },
   "Resources/remote/help.js": {
-    "mtime": 1785256477.5309875,
+    "mtime": 1785258979.056606,
     "ast_hash": "099992a48d6725e424d558fdc9018062",
-    "semantic_hash": ""
+    "semantic_hash": "099992a48d6725e424d558fdc9018062"
   },
   "Tests/client/help.test.js": {
-    "mtime": 1785256377.499674,
+    "mtime": 1785258979.0723648,
     "ast_hash": "518804a08b9426bcaa2b3c85f37d5d78",
-    "semantic_hash": ""
+    "semantic_hash": "518804a08b9426bcaa2b3c85f37d5d78"
   },
   "Resources/remote/palette.js": {
-    "mtime": 1785256004.5549867,
+    "mtime": 1785252559.8439965,
     "ast_hash": "fc0a21bad1255939c3de01d0ca88b469",
-    "semantic_hash": ""
+    "semantic_hash": "fc0a21bad1255939c3de01d0ca88b469"
   },
   "Tests/client/palette.test.js": {
-    "mtime": 1785256004.5807214,
+    "mtime": 1785252559.856467,
     "ast_hash": "8acd1f00134be57eadc9aae4284631f4",
-    "semantic_hash": ""
+    "semantic_hash": "8acd1f00134be57eadc9aae4284631f4"
   },
   "Resources/remote/files.js": {
-    "mtime": 1785256004.552659,
+    "mtime": 1785252559.8425276,
     "ast_hash": "1afef3746fe76c14199492b57c710946",
-    "semantic_hash": ""
+    "semantic_hash": "1afef3746fe76c14199492b57c710946"
   },
   "Tests/client/files.test.js": {
-    "mtime": 1785256004.5792658,
+    "mtime": 1785252559.8545513,
     "ast_hash": "10cfc693a8acefddec1e75fb1666917e",
-    "semantic_hash": ""
+    "semantic_hash": "10cfc693a8acefddec1e75fb1666917e"
   },
   "Resources/remote/overlay.js": {
-    "mtime": 1785256004.5545142,
+    "mtime": 1785252559.8436408,
     "ast_hash": "f5827d48b04afb479b11341279bc7e60",
-    "semantic_hash": ""
+    "semantic_hash": "f5827d48b04afb479b11341279bc7e60"
   },
   "Sources/QuikTermControl/QuikPaths.swift": {
-    "mtime": 1785256004.5583327,
+    "mtime": 1785252559.845999,
     "ast_hash": "c9154de090e2f3a40149202407a6ea81",
-    "semantic_hash": ""
+    "semantic_hash": "c9154de090e2f3a40149202407a6ea81"
   },
   "Tests/QuikTermControlTests/QuikPathsTests.swift": {
-    "mtime": 1785256004.571247,
+    "mtime": 1785252559.8518488,
     "ast_hash": "bd156836574f5e496a7a1d4b67227009",
-    "semantic_hash": ""
+    "semantic_hash": "bd156836574f5e496a7a1d4b67227009"
   },
   "Tests/client/overlay-focus.test.js": {
-    "mtime": 1785256004.5802777,
+    "mtime": 1785252559.8559668,
     "ast_hash": "7eb287a68b7be03b08561e95686f13df",
-    "semantic_hash": ""
+    "semantic_hash": "7eb287a68b7be03b08561e95686f13df"
   },
   "Tests/QuikTermTests/QuikPathsWiringTests.swift": {
-    "mtime": 1785256004.5747743,
+    "mtime": 1785252559.8526058,
     "ast_hash": "17112ddb3ae734233421f83b1463721f",
-    "semantic_hash": ""
+    "semantic_hash": "17112ddb3ae734233421f83b1463721f"
   },
   "docs/superpowers/plans/2026-07-28-remote-ux-fixes.md": {
-    "mtime": 1785256004.5846531,
+    "mtime": 1785255913.4429853,
     "ast_hash": "08e9d1814b20b2dcff9ff58d4f79da60",
     "semantic_hash": ""
   },
   "Resources/remote/package.json": {
-    "mtime": 1785257250.500598,
+    "mtime": 1785258979.0579176,
     "ast_hash": "a47368ebd420e18c1787cadf2353da92",
-    "semantic_hash": ""
+    "semantic_hash": "a47368ebd420e18c1787cadf2353da92"
   },
-  ".playwright-mcp/page-2026-07-28T16-51-42-924Z.yml": {
-    "mtime": 1785257502.9260886,
-    "ast_hash": "3db0ed78ea4cfb2cdd38a12efc5259ef",
-    "semantic_hash": ""
+  "Sources/QuikTermCore/Remote/RemotePublicURL.swift": {
+    "mtime": 1785265084.5536373,
+    "ast_hash": "6bb07aafd0f424736f8f84895db1ff26",
+    "semantic_hash": "6bb07aafd0f424736f8f84895db1ff26"
   },
-  ".playwright-mcp/page-2026-07-28T16-53-48-645Z.yml": {
-    "mtime": 1785257628.6509645,
-    "ast_hash": "702c3ef593068d47ca8645856f383cf2",
-    "semantic_hash": ""
+  "Sources/QuikTermCore/Remote/RemoteServeRegistrar.swift": {
+    "mtime": 1785380948.724435,
+    "ast_hash": "32629c072110f3109fbe3866da018aeb",
+    "semantic_hash": "32629c072110f3109fbe3866da018aeb"
   },
-  ".playwright-mcp/page-2026-07-28T17-01-34-580Z.yml": {
-    "mtime": 1785258094.5809476,
-    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
-    "semantic_hash": ""
+  "Tests/QuikTermTests/RemotePublicURLTests.swift": {
+    "mtime": 1785265107.1934707,
+    "ast_hash": "5e8e54d0bf94016b85501552e14938fd",
+    "semantic_hash": "5e8e54d0bf94016b85501552e14938fd"
   },
-  ".playwright-mcp/page-2026-07-28T17-01-45-498Z.yml": {
-    "mtime": 1785258105.4995937,
-    "ast_hash": "a7c7981a4989086e30548f5e9b06d352",
-    "semantic_hash": ""
+  "Tests/QuikTermTests/RemoteServeRegistrarTests.swift": {
+    "mtime": 1785380985.6600316,
+    "ast_hash": "4767ec2b969e073f1e09cb64b7d9d0ee",
+    "semantic_hash": "4767ec2b969e073f1e09cb64b7d9d0ee"
   },
-  ".playwright-mcp/page-2026-07-28T17-05-26-770Z.yml": {
-    "mtime": 1785258326.770924,
-    "ast_hash": "fe599d97b00c169d1113b73ce114e68d",
-    "semantic_hash": ""
-  },
-  ".playwright-mcp/page-2026-07-28T17-06-10-020Z.yml": {
-    "mtime": 1785258370.0210984,
-    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
-    "semantic_hash": ""
-  },
-  ".playwright-mcp/page-2026-07-28T17-06-14-539Z.yml": {
-    "mtime": 1785258374.5395565,
-    "ast_hash": "2d991ea85e9db6b7a987f56d1f002408",
+  "docs/superpowers/plans/2026-07-28-remote-keybind-refit.md": {
+    "mtime": 1785263376.9999897,
+    "ast_hash": "a34e6328588b531da7c6d37ee2c6b9d3",
     "semantic_hash": ""
   }
 }

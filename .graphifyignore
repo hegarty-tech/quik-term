@@ -1,0 +1,26 @@
+# The graph exists to answer questions about QuikTerm, and vendor/ghostty is a
+# git submodule holding a whole third-party terminal. Left in, it was 71% of
+# the nodes and every query came back describing Ghostty's internals instead of
+# ours. Drop it and the graph is ~4.5k nodes of code we actually wrote.
+#
+# If you ever do need to trace into GhosttyKit, extract it on its own:
+#   graphify extract vendor/ghostty --code-only --out /tmp/ghostty-graph
+# and query that graph with --graph, rather than merging it back in here.
+vendor/
+
+# Build products and the app bundle: copies of Resources/remote/*.js live in
+# build/QuikTerm.app, and indexing both mints two nodes per client symbol.
+build/
+.build/
+Frameworks/
+
+# The graph's own outputs, including the HTML viewer's inlined copy of itself.
+graphify-out/
+
+# Scratch worktrees are full copies of the repo — every symbol twice over.
+.claude/worktrees/
+
+# Vendored, minified xterm.js: 735 nodes named `k`, `d`, `.get()`, all at L7,
+# which is 22% of the graph and none of it addressable. Its sibling
+# addon-fit.js stays — it is seven lines and its one `fit()` node is real.
+Resources/remote/xterm.js
