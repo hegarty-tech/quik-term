@@ -59,6 +59,17 @@ public final class HelpView: NSView {
                 ("cmd+ctrl+=", "equalize all splits"),
                 ("cmd+= / cmd+- / cmd+0", "font zoom in / out / reset (remembered)"),
             ]),
+            Section(title: "Browser tab", items: [
+                ("cmd+shift+t", "new browser tab (menu bar → New Browser Tab)"),
+                ("cmd+l", "focus the URL bar"),
+                ("cmd+] / cmd+[", "forward / back (instead of next/previous pane)"),
+                ("cmd+r", "reload the page"),
+                ("cmd+d", "bookmark this page (splits a terminal tab instead)"),
+                ("cmd+= / cmd+- / cmd+0", "page zoom in / out / reset"),
+                ("right-click → Inspect", "web inspector (there is no key equivalent: QuikTerm has no main menu to carry one)"),
+                ("★ / book icon", "bookmark this page / open the bookmarks menu"),
+                ("palette → Bookmarks", "open a bookmark in the active browser pane, or a new tab"),
+            ]),
             Section(title: "Command palette — cmd+shift+p", items: [
                 ("sections", "Your Commands (created by you, typed into the shell), Saved Tabs, and App Commands (built into QuikTerm)"),
                 ("type", "filter across every section"),
@@ -68,7 +79,7 @@ public final class HelpView: NSView {
                 ("App Commands", "every menu bar item — hide, edges, configs, dock, help, quit"),
             ]),
             Section(title: "Saved tabs", items: [
-                ("cmd+shift+s", "save the current tab under a name (splits, dirs, running commands, zoom)"),
+                ("cmd+shift+s", "save the current tab under a name — splits, dirs, running commands, zoom; a browser tab saves its URL"),
                 ("palette entry", "reopen it — or jump to it if already open"),
             ]),
             Section(title: "Control CLI", items: [

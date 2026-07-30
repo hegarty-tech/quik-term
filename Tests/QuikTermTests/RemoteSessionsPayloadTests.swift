@@ -147,4 +147,77 @@ final class RemoteSessionsPayloadTests: XCTestCase {
     func testPaneCustomTitleIsNilForPlainView() {
         XCTAssertNil(paneCustomTitle(NSView()))
     }
+
+    // MARK: - saveCurrentTab refuses a browser tab
+
+    /// `SavedTab` can represent a browser tab now (owner decision 2), so this
+    /// refusal is no longer about what can be stored -- it is about the
+    /// remote's blindness. `saveCurrentTab` names *whatever is active on the
+    /// desktop*, which the remote cannot see when that is a browser tab
+    /// (`remoteVisibleTabs` filters it out), so a client asking to save "the
+    /// current tab" would silently mint one out of a page it has no idea is
+    /// there. ⌘⇧S on the desk is fine; this is not.
+    func testSaveCurrentTabRefusesWhenActiveTabIsABrowserTab() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+        XCTAssertTrue(m.activeTab?.isBrowser == true, "test setup: active tab must be a browser tab")
+
+        let failure = makeFacade(m).saveCurrentTab(name: "whatever")
+        XCTAssertEqual(failure?.code, .notFound)
+    }
+
+    func testSaveCurrentTabStillWorksForAnOrdinaryTab() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: nil)
+        XCTAssertNil(makeFacade(m).saveCurrentTab(name: "whatever"))
+    }
+
+    // MARK: - split/changeDirectory refuse a browser tab via the nil-target fallback
+
+    /// `split(pane: nil, ...)` and `changeDirectory(pane: nil, ...)` both
+    /// resolve through `resolvePane(nil)`, which is "whatever's *currently*
+    /// focused" — live, not fixed at some earlier attach. A remote's
+    /// untargeted split/cd (see `RemoteBroker`'s nil-target streams) lands
+    /// here with no string for `RemoteBroker.isRemotelyAddressable` to have
+    /// checked. If the desktop user is looking at a browser tab at that
+    /// moment, `TabManager.split` would happily splice a second, ordinary
+    /// pane into it — and `Tab.isBrowser` (true only for a single-pane
+    /// browser tab) would then read `false`, exposing the whole tab,
+    /// browser pane included, to the remote on the next `sessions` push.
+    /// This is what makes the invariant comment on `Tab.isBrowser` ("checked
+    /// rather than assumed") actually true.
+    func testSplitRefusesWhenTheResolvedPaneIsABrowserPane() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+        XCTAssertTrue(m.activeTab?.isBrowser == true, "test setup: active tab must be a browser tab")
+
+        let result = makeFacade(m).split(pane: nil, sideBySide: true, name: nil)
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected a failure, got \(result)")
+        }
+        XCTAssertEqual(failure.code, .notFound)
+        XCTAssertEqual(m.activeTab?.panes.count, 1, "no pane was spliced into the browser tab")
+        XCTAssertTrue(m.activeTab?.isBrowser == true, "the tab must still read as a browser tab")
+    }
+
+    /// Positive control: an ordinary (non-browser) pane still splits, so the
+    /// new guard has not broken normal use, local or remote.
+    func testSplitStillWorksWhenTheResolvedPaneIsAnOrdinaryPane() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: nil)
+
+        let result = makeFacade(m).split(pane: nil, sideBySide: true, name: nil)
+        guard case .success = result else {
+            return XCTFail("expected success, got \(result)")
+        }
+        XCTAssertEqual(m.activeTab?.panes.count, 2)
+    }
+
+    func testChangeDirectoryRefusesWhenTheResolvedPaneIsABrowserPane() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(pane: BrowserPaneView(tokens: InMemoryPeerTokenStore()), cwd: nil)
+
+        let failure = makeFacade(m).changeDirectory(pane: nil, path: NSHomeDirectory())
+        XCTAssertEqual(failure?.code, .notFound)
+    }
 }

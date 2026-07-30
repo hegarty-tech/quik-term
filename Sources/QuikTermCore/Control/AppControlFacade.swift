@@ -113,7 +113,8 @@ final class AppControlFacade: AppFacade {
                 color: tab.color?.rawValue,
                 layout: tab.view.subviews.first.flatMap {
                     layoutNode($0, panes: Set(tab.panes.map(ObjectIdentifier.init)))
-                })
+                },
+                kind: tab.isBrowser ? TabInfo.browserKind : nil)
         }
     }
 
@@ -160,6 +161,20 @@ final class AppControlFacade: AppFacade {
         switch resolvePane(pane) {
         case .failure(let failure): return .failure(failure)
         case .success(let target):
+            // `pane` is optional, and `resolvePane(nil)` resolves *live* to
+            // whatever's currently focused -- not fixed to whatever a
+            // remote stream last named at attach time (see
+            // `RemoteBroker.handleSplit`'s `stream.target`). If the desktop
+            // user is looking at a browser tab at this exact moment,
+            // `TabManager.split` would splice an ordinary second pane into
+            // it with no complaint, and `Tab.isBrowser` -- true only for a
+            // single-pane browser tab, see `PaneBrowserAccessor` -- would
+            // then read false, exposing the whole tab (browser pane
+            // included) to the remote on the next `sessions` push. Checked
+            // here, not assumed, which is what makes that invariant real.
+            guard target.paneBrowser == nil else {
+                return .failure(.init(code: .notFound, message: "cannot split a browser tab"))
+            }
             guard let newPane = tabManager.split(
                 pane: target, cwd: target.paneSurface?.currentPwd, sideBySide: sideBySide)
             else { return .failure(.init(code: .notFound, message: "pane vanished")) }
@@ -273,7 +288,8 @@ final class AppControlFacade: AppFacade {
         }
         let savedTabs = savedTabStore.load().map { tab in
             PaletteEntryInfo(id: tab.id.uuidString, name: tab.name,
-                             detail: Self.savedTabDetail(tab), color: tab.color)
+                             detail: Self.savedTabDetail(tab), color: tab.color,
+                             browser: tab.browserURL != nil)
         }
         let actions = [PaletteEntryInfo(
             id: Self.reloadConfigActionID, name: "Reload Config",
@@ -282,7 +298,12 @@ final class AppControlFacade: AppFacade {
     }
 
     /// Matches the desktop palette's own "open saved tab — dir1 · dir2"
-    /// summary (`PaletteEntry.detail` in `CommandPaletteView.swift`).
+    /// summary (`PaletteEntry.detail` in `CommandPaletteView.swift`) -- with
+    /// one deliberate divergence: the desktop shows a saved *browser* tab's
+    /// URL here and this does not. A page address is local browsing history,
+    /// and the cheapest way for it never to reach a remote is for it never to
+    /// enter the payload at all, filter or no filter. A saved browser tab's
+    /// directory summary is the `$HOME` placeholder `snapshotSavedTab` writes.
     private static func savedTabDetail(_ tab: SavedTab) -> String {
         let dirs = tab.layout.leafCwds
             .map { ($0 as NSString).lastPathComponent }
@@ -306,8 +327,18 @@ final class AppControlFacade: AppFacade {
     }
 
     func saveCurrentTab(name: String) -> ControlFailure? {
-        guard tabManager.activeTab != nil else {
+        guard let activeTab = tabManager.activeTab else {
             return ControlFailure(code: .notFound, message: "no active tab")
+        }
+        // `SavedTab` can represent a browser tab now, so this is no longer
+        // about what can be stored -- it is about the remote's blindness.
+        // `saveCurrentTab` names *whatever is active on the desktop*, which the
+        // remote cannot see when that is a browser tab (`remoteVisibleTabs`
+        // filters it out). Saving it would mean a client asking to save "the
+        // current tab" silently minting a saved tab out of a page it has no
+        // idea is there, named after it. ⌘⇧S on the desk is fine; this is not.
+        guard !activeTab.isBrowser else {
+            return ControlFailure(code: .notFound, message: "cannot save a browser tab")
         }
         saveActiveTabAction(name)
         return nil
@@ -367,6 +398,18 @@ final class AppControlFacade: AppFacade {
         guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
             return ControlFailure(code: .notFound, message: "no such directory \(resolved.path)")
+        }
+        // Same nil-target fallback as `split` (see there): a stray `cd`
+        // typed into a browser pane is far less harmful -- `run` already
+        // refuses it below since a browser pane has no surface -- but the
+        // check is one condition, and it stops this from silently
+        // depending on `run`'s guard staying exactly as it is today.
+        switch resolvePane(pane) {
+        case .failure(let failure): return failure
+        case .success(let target):
+            guard target.paneBrowser == nil else {
+                return ControlFailure(code: .notFound, message: "cannot cd in a browser tab")
+            }
         }
         return run(pane: pane, command: Self.cdCommand(forPath: resolved.path))
     }

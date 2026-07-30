@@ -87,7 +87,95 @@ final class RemoteBroker {
     /// one, an explicit `list`, and the broadcast — carries the same
     /// `edge`.
     fileprivate func sessionsMessage() -> RemoteServerMessage {
-        .sessions(facade.listTabs(), edge: edge)
+        .sessions(Self.remoteVisibleTabs(facade.listTabs()), edge: edge)
+    }
+
+    /// Browser tabs are local: there is no pty to stream, and mirroring
+    /// whatever page is open onto whatever device happens to be attached is
+    /// not something the user asked for. This is the only gate between
+    /// `listTabs()` and the wire, and `ControlRouter` does not use it, so
+    /// `quikterm list` still shows browser tabs locally.
+    ///
+    /// Positions are deliberately left as the desktop numbered them. The
+    /// client never reads `position` (see `parseSessions` in state.js), so
+    /// renumbering would be churn with no observable effect.
+    static func remoteVisibleTabs(_ tabs: [TabInfo]) -> [TabInfo] {
+        tabs.filter { $0.kind != TabInfo.browserKind }
+    }
+
+    /// The same rule for the palette: a saved browser tab is dropped from what
+    /// a remote client receives.
+    ///
+    /// Saved browser tabs became possible when `SavedTab` learned `browserURL`
+    /// (⌘⇧S now behaves the same on every kind of tab), and a saved one carries
+    /// two things a remote has no business seeing: a user-chosen *name*, and a
+    /// URL that is local browsing history. Nor could the remote do anything
+    /// with the row -- there is no pty behind a browser tab to attach to.
+    ///
+    /// At the broker, exactly like `remoteVisibleTabs` and for the same reason:
+    /// `paletteEntries()` is the app's own list, and the gate belongs in the
+    /// one place that knows a request came off the network. The desktop palette
+    /// (`CommandPaletteView`, fed from `AppDelegate.savedTabs`) never passes
+    /// through here and keeps showing everything.
+    static func remoteVisiblePalette(_ payload: PalettePayload) -> PalettePayload {
+        PalettePayload(commands: payload.commands,
+                       savedTabs: payload.savedTabs.filter { !$0.browser },
+                       actions: payload.actions)
+    }
+
+    /// Whether a client-supplied target may be acted on. Filtering the
+    /// payload is not enough on its own: `facade.close` and friends take a
+    /// raw target string, and a hand-rolled comparison against `tab.id` /
+    /// `tab.title` / pane `name` would have to reimplement every matching
+    /// rule `ControlNameResolver` already has -- case-insensitive names and
+    /// the `tab/pane` path form included -- and would drift from it the
+    /// next time that resolver changes. So this resolves `target` through
+    /// the *same* resolver, against the full (unfiltered) tab list, and
+    /// refuses only if what it resolves to -- by id, by pane id, or by
+    /// name/path -- belongs to a browser tab.
+    ///
+    /// An *unknown* target -- including one that fails to resolve at all,
+    /// e.g. ambiguous or not found -- stays addressable on purpose: the
+    /// facade already answers not_found for those, with a better message
+    /// than we could construct here.
+    static func isRemotelyAddressable(_ target: String, tabs: [TabInfo]) -> Bool {
+        switch ControlNameResolver.resolve(target: target, kind: .either, tabs: tabs) {
+        case .success(.tab(let id)):
+            return !belongsToHiddenTab(id: id, tabs: tabs)
+        case .success(.pane(let id)):
+            return !belongsToHiddenPane(id: id, tabs: tabs)
+        case .failure(.ambiguous(_, let candidates)):
+            // Fail closed only on the actual overlap: blanket-refusing every
+            // ambiguous resolution would trade the resolver's specific "is
+            // ambiguous, matches: ..." error for our generic not_found even
+            // when no browser tab is anywhere near the collision -- a worse
+            // answer for ordinary remote use, and not what this guard is
+            // for. A browser tab existing *elsewhere* in `tabs` must not
+            // taint an unrelated ambiguity, so this checks each candidate,
+            // not "does a hidden tab exist at all".
+            return !candidates.contains { candidate in
+                candidate.kind == "tab"
+                    ? belongsToHiddenTab(id: candidate.id, tabs: tabs)
+                    : belongsToHiddenPane(id: candidate.id, tabs: tabs)
+            }
+        case .failure(.notFound), .failure(.badRequest):
+            return true
+        }
+    }
+
+    private static func belongsToHiddenTab(id: String, tabs: [TabInfo]) -> Bool {
+        tabs.contains { $0.kind == TabInfo.browserKind && $0.id == id }
+    }
+
+    private static func belongsToHiddenPane(id: String, tabs: [TabInfo]) -> Bool {
+        tabs.contains { tab in
+            tab.kind == TabInfo.browserKind && tab.panes.contains { $0.id == id }
+        }
+    }
+
+    /// Instance convenience: resolves against the live tab list.
+    func isRemotelyAddressable(_ target: String) -> Bool {
+        Self.isRemotelyAddressable(target, tabs: facade.listTabs())
     }
 
     /// Protocol v2: stream-multiplexed binary frames, colours/layout in
@@ -526,13 +614,17 @@ final class RemoteBroker {
                 _ = facade.newTab(cwd: cwd, title: nil)
                 broker.broadcastSessions()
             case .closeTab(let target):
+                guard broker.isRemotelyAddressable(target) else {
+                    send(.error(code: "not_found", message: "no such tab or pane"))
+                    return
+                }
                 if let failure = facade.close(target: target) {
                     send(.error(code: failure.code.rawValue, message: failure.message))
                 } else {
                     broker.broadcastSessions()
                 }
             case .paletteList:
-                send(.palette(facade.paletteEntries()))
+                send(.palette(RemoteBroker.remoteVisiblePalette(facade.paletteEntries())))
             case .paletteRun(let kind, let id, let streamId, let name):
                 handlePaletteRun(kind: kind, id: id, streamId: streamId, name: name)
             case .fsList(let path):
@@ -547,6 +639,10 @@ final class RemoteBroker {
                     // stream id whose attach failed.
                     send(.error(code: "not_found",
                                 message: "fs-cd on unknown stream \(streamId)"))
+                    return
+                }
+                if let target = stream.target, !broker.isRemotelyAddressable(target) {
+                    send(.error(code: "not_found", message: "no such tab or pane"))
                     return
                 }
                 if let failure = facade.changeDirectory(pane: stream.target, path: path) {
@@ -581,6 +677,10 @@ final class RemoteBroker {
                             message: "split on unknown stream \(streamId)"))
                 return
             }
+            if let target = stream.target, !broker.isRemotelyAddressable(target) {
+                send(.error(code: "not_found", message: "no such tab or pane"))
+                return
+            }
             switch broker.facade.split(pane: stream.target, sideBySide: sideBySide, name: nil) {
             case .success:
                 broker.broadcastSessions()
@@ -612,9 +712,21 @@ final class RemoteBroker {
             case "command":
                 guard let id else { return notFound("palette-run command missing id") }
                 let pane = streamId.flatMap { streams[$0]?.target }
+                if let pane, !broker.isRemotelyAddressable(pane) {
+                    return notFound("no such tab or pane")
+                }
                 fail(facade.runPaletteCommand(id: id, pane: pane))
             case "saved-tab":
                 guard let id else { return notFound("palette-run saved-tab missing id") }
+                // Filtering the payload is not enough on its own -- the same
+                // lesson `isRemotelyAddressable` records for `sessions`. The id
+                // arrives as a raw string, so a client holding a stale (or
+                // guessed) uuid could otherwise open a saved browser tab it was
+                // never shown. `not_found` is what a stale entry already
+                // returns, so this leaks nothing about what exists.
+                guard RemoteBroker.remoteVisiblePalette(facade.paletteEntries())
+                    .savedTabs.contains(where: { $0.id == id })
+                else { return notFound("no saved tab \(id)") }
                 fail(facade.openSavedTab(id: id))
             case "save-tab":
                 guard let name else { return notFound("palette-run save-tab missing name") }
@@ -651,6 +763,10 @@ final class RemoteBroker {
             }
             guard streams.count < RemoteBroker.maxStreams else {
                 protocolError("too many streams (max \(RemoteBroker.maxStreams))")
+                return
+            }
+            if let target, !broker.isRemotelyAddressable(target) {
+                send(.error(code: "not_found", message: "no such tab or pane"))
                 return
             }
             switch broker.facade.muxSession(target: target) {

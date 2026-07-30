@@ -83,12 +83,19 @@ public struct TabInfo: Codable, Equatable {
     /// The tab's live split-pane tree; nil (or a single `.leaf`) for an
     /// unsplit tab. Additive/optional.
     public var layout: LayoutNode?
+    /// `"browser"` for a local browser tab, nil for a terminal tab.
+    /// Additive/optional. `RemoteBroker` filters browser tabs out of the
+    /// payload entirely, so a remote client never sees this set; it exists
+    /// for the local CLI (`quikterm list`) and for that filter to key on.
+    public var kind: String?
+
+    public static let browserKind = "browser"
 
     public init(id: String, position: Int, title: String, active: Bool, panes: [PaneInfo],
-                color: String? = nil, layout: LayoutNode? = nil) {
+                color: String? = nil, layout: LayoutNode? = nil, kind: String? = nil) {
         self.id = id; self.position = position; self.title = title
         self.active = active; self.panes = panes
-        self.color = color; self.layout = layout
+        self.color = color; self.layout = layout; self.kind = kind
     }
 }
 

@@ -239,6 +239,25 @@ final class RemoteBrokerTests: XCTestCase {
         XCTAssertTrue(texts.last!.contains(#""type":"sessions""#))
     }
 
+    /// A stream attached with no target (legal: it means "whatever's
+    /// focused right now") has `stream.target == nil`, so
+    /// `RemoteBroker`'s own guard — which can only resolve a *string* — is
+    /// a no-op here by design. The broker must still forward the request:
+    /// it cannot see what "focused right now" will resolve to, so refusing
+    /// a browser tab through this path is `AppControlFacade.split`'s job,
+    /// not the broker's (see `RemoteSessionsPayloadTests`, which proves the
+    /// facade actually refuses). This test only pins the wiring: a nil
+    /// target is not swallowed or misrouted by the broker itself.
+    func testNilTargetSplitReachesFacadeUnblockedByTheBroker() throws {
+        try authGood()
+        conn.handleText(#"{"type":"attach","streamId":0,"cols":90,"rows":30}"#)
+        conn.handleText(#"{"type":"split","streamId":0,"sideBySide":true}"#)
+
+        XCTAssertEqual(facade.splitCalls.count, 1)
+        XCTAssertNil(facade.splitCalls.first?.pane)
+        XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) })
+    }
+
     /// The stacked orientation (cmd+shift+d on the desktop) must reach the
     /// facade as `sideBySide: false`, not just the default.
     func testSplitStackedOrientationReachesFacade() throws {

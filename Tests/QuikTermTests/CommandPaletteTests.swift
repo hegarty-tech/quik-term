@@ -370,6 +370,68 @@ final class CommandPaletteActionTests: XCTestCase {
     }
 }
 
+/// Bookmarks in the palette (Task 9). `CommandPaletteView.PaletteEntry` is
+/// the desktop-only enum -- distinct from the wire `PalettePayload` that
+/// `AppControlFacade.paletteEntries()` builds -- so these tests exercise the
+/// view directly rather than anything remote-reachable.
+final class CommandPaletteBookmarkTests: XCTestCase {
+    private var palette: CommandPaletteView!
+    private let marks = [
+        Bookmark(name: "Docs", url: "https://example.test/docs"),
+        Bookmark(name: "Status Page", url: "https://status.example.test"),
+    ]
+
+    override func setUp() {
+        super.setUp()
+        palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        palette.present(commands: [PaletteCommand(name: "Status", command: "git status")],
+                        bookmarks: marks)
+        palette.layoutSubtreeIfNeeded()
+    }
+
+    private func sendCommand(_ selector: Selector) {
+        _ = palette.control(palette.searchField, textView: NSTextView(),
+                            doCommandBy: selector)
+    }
+
+    func testBookmarksListedInTheirOwnGroup() {
+        XCTAssertEqual(palette.groups.map(\.title), ["Your Commands", "Bookmarks"])
+        XCTAssertEqual(palette.groups[1].entries.map(\.name), ["Docs", "Status Page"])
+    }
+
+    func testBookmarkDetailShowsTheURL() {
+        let entry = palette.groups[1].entries[0]
+        XCTAssertEqual(entry.detail, "open bookmark — https://example.test/docs")
+    }
+
+    func testFilterMatchesBookmarksByNameOrURL() {
+        palette.searchField.stringValue = "status.example"
+        palette.refilter()
+        XCTAssertEqual(palette.filtered.map(\.name), ["Status Page"])
+    }
+
+    func testSelectingABookmarkDismissesAndCallsOnOpenBookmark() {
+        var opened: Bookmark?
+        palette.onOpenBookmark = { opened = $0 }
+        sendCommand(#selector(NSResponder.moveDown(_:))) // off "Status" onto "Docs"
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(opened, marks[0])
+        XCTAssertFalse(palette.isActive)
+    }
+
+    /// Bookmarks aren't authored in the palette, so cmd+delete on one is a
+    /// no-op rather than silently deleting from `bookmarkStore`. Removing a
+    /// bookmark is not implemented anywhere in v1 -- neither here nor in the
+    /// book-icon menu, which only opens them -- so today it means editing
+    /// bookmarks.json by hand.
+    func testDeletingABookmarkIsANoOp() {
+        sendCommand(#selector(NSResponder.moveDown(_:)))
+        palette.deleteSelected()
+        XCTAssertEqual(palette.groups.last?.entries.map(\.name), ["Docs", "Status Page"])
+    }
+}
+
 final class PaletteActionCoverageTests: XCTestCase {
     func testPaletteActionsCoverAllMenuCapabilities() {
         let delegate = AppDelegate()
@@ -400,10 +462,63 @@ final class PaletteActionCoverageTests: XCTestCase {
     }
 }
 
+/// Owner decision 2: "Save Tab As…" applies to every tab.
+///
+/// This suite used to pin the opposite -- a `canSaveTab` gate that hid the
+/// entry (and swallowed cmd+shift+s inside the palette) for a browser tab,
+/// because `SavedTab` could not represent one. `SavedTab.browserURL` fixed the
+/// cause, so the gate is gone and only "wired up at all" remains.
+final class PaletteSaveTabGateTests: XCTestCase {
+    private func palette(wired: Bool) -> CommandPaletteView {
+        let palette = CommandPaletteView()
+        palette.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        if wired { palette.onSaveTab = { _ in } }
+        palette.present(commands: [])
+        return palette
+    }
+
+    func testSaveTabEntryIsOfferedWheneverItIsWiredUp() {
+        XCTAssertEqual(palette(wired: true).filtered.map(\.name),
+                       ["Save Tab As…"])
+    }
+
+    /// The only remaining reason to hide it: nothing is listening. (No
+    /// production caller leaves it unwired; this pins the contract rather than
+    /// a user-visible state.)
+    func testSaveTabEntryIsAbsentWhenNothingIsWiredUp() {
+        XCTAssertEqual(palette(wired: false).filtered.map(\.name), [])
+    }
+
+    func testCmdShiftSInsideThePaletteOpensTheFormWhenWiredUp() {
+        let palette = palette(wired: true)
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "s", charactersIgnoringModifiers: "s",
+            isARepeat: false, keyCode: 1)!
+        XCTAssertTrue(palette.handleKeyEquivalent(event))
+        XCTAssertEqual(palette.mode, .saveTab(existing: nil))
+    }
+
+    func testCmdShiftSInsideThePaletteIsIgnoredWhenNothingIsWiredUp() {
+        let palette = palette(wired: false)
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "s", charactersIgnoringModifiers: "s",
+            isARepeat: false, keyCode: 1)!
+        XCTAssertFalse(palette.handleKeyEquivalent(event))
+        XCTAssertEqual(palette.mode, .list)
+    }
+}
+
 final class CommandPaletteIntegrationTests: XCTestCase {
     func testCmdShiftPTogglesPalette() {
         let delegate = AppDelegate()
         delegate.tabManager = TabManager(viewFactory: { _ in NSView() })
+        // The palette reads the bookmark store on present; never the
+        // developer's real bookmarks.json.
+        BrowserTabWiringTests.redirectStores(delegate)
         _ = delegate.tabManager.newTab(cwd: nil)
         delegate.panelController = PanelController(
             config: .default, thickness: (450, 650))

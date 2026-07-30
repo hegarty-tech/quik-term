@@ -34,6 +34,42 @@ final class HelpViewTests: XCTestCase {
         }
     }
 
+    /// Every chord Task 9 wired up (cmd+l, cmd+r, cmd+shift+t, and cmd+d's
+    /// contextual meaning) must be documented -- an undocumented contextual
+    /// chord is a trap.
+    func testBrowserSectionDocumentsEveryChord() {
+        let hay = haystack(.default)
+        for needle in ["cmd+shift+t", "cmd+l", "cmd+r",
+                       "bookmark this page"] {
+            XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
+        }
+    }
+
+    /// The inspector is reached from the web view's context menu
+    /// (`isInspectable = true`); there is no key equivalent, because Safari's
+    /// cmd+opt+i comes from its Develop *menu* and QuikTerm is LSUIElement
+    /// with no main menu. Help used to claim the chord -- worse than leaving
+    /// it undocumented.
+    func testWebInspectorIsDocumentedAsAContextMenuNotAChord() {
+        let hay = haystack(.default)
+        XCTAssertTrue(hay.contains("web inspector"))
+        XCTAssertTrue(hay.contains("right-click → Inspect"))
+        XCTAssertFalse(hay.contains("cmd+opt+i"),
+                       "nothing implements cmd+opt+i, so help must not promise it")
+    }
+
+    /// Owner decision 2: cmd+shift+s applies to every tab again. Help used to
+    /// say the chord "doesn't apply to a browser tab" and beeps -- true of the
+    /// code at the time, and the code was what was wrong.
+    func testSaveTabIsDocumentedAsApplyingToBrowserTabsToo() {
+        let hay = haystack(.default)
+        XCTAssertTrue(hay.contains("cmd+shift+s"))
+        XCTAssertFalse(hay.contains("doesn't apply to a browser tab"),
+                       "cmd+shift+s saves a browser tab now, so help must not deny it")
+        XCTAssertTrue(hay.contains("a browser tab saves its URL"),
+                      "help must say what a browser tab's save records")
+    }
+
     func testSectionsReflectUserConfig() {
         var config = QuikConfig.default
         config.hotkey = "cmd+f12"

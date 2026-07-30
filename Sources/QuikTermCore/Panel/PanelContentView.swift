@@ -36,7 +36,10 @@ public final class PanelContentView: NSView {
             terminalView = view
             if let view { addSubview(view) }
         }
-        if let focus { window?.makeFirstResponder(focus) }
+        // `IfNeeded`: this runs on every tab-list change, not just a switch,
+        // and re-pointing at a pane that already holds focus costs a
+        // resign/become round-trip inside the pane (see `WindowFocus`).
+        if let focus { window?.makeFirstResponderIfNeeded(focus) }
         needsLayout = true
     }
 

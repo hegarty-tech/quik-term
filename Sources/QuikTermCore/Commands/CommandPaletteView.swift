@@ -15,13 +15,19 @@ public struct PaletteAction {
 }
 
 /// One row in the command palette: a user command, a saved tab to
-/// reopen, the built-in "save the current tab" action, or an app
-/// action.
+/// reopen, the built-in "save the current tab" action, an app action, or
+/// a bookmark.
+///
+/// Bookmarks are a case here and *only* here — never added to the wire
+/// `PalettePayload` that `AppControlFacade.paletteEntries()` builds — so a
+/// remote client's inability to see them is true by construction rather
+/// than a filter someone has to remember to keep applying.
 enum PaletteEntry {
     case command(PaletteCommand)
     case openTab(SavedTab)
     case saveTab
     case action(PaletteAction)
+    case bookmark(Bookmark)
 
     var name: String {
         switch self {
@@ -29,6 +35,7 @@ enum PaletteEntry {
         case .openTab(let tab): return tab.name
         case .saveTab: return "Save Tab As…"
         case .action(let action): return action.name
+        case .bookmark(let mark): return mark.name
         }
     }
 
@@ -36,6 +43,13 @@ enum PaletteEntry {
         switch self {
         case .command(let command): return command.command
         case .openTab(let tab):
+            // A saved browser tab's directories are a `$HOME` placeholder --
+            // the URL is the only thing worth showing. Desktop-only: the wire
+            // payload keeps the directory summary precisely so a page address
+            // never enters it (see `AppControlFacade.savedTabDetail`).
+            if let url = tab.browserURL {
+                return "open saved tab — \(url.isEmpty ? "browser" : url)"
+            }
             let dirs = tab.layout.leafCwds
                 .map { ($0 as NSString).lastPathComponent }
                 .joined(separator: " · ")
@@ -43,6 +57,7 @@ enum PaletteEntry {
         case .saveTab:
             return "name the current tab and remember its splits"
         case .action(let action): return action.detail
+        case .bookmark(let mark): return "open bookmark — \(mark.url)"
         }
     }
 }
@@ -74,10 +89,14 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     /// Current tab's display name — pre-fills the Save Tab As form.
     public var currentTabName: (() -> String?)?
     public var onSavedTabsChanged: (([SavedTab]) -> Void)?
+    /// Navigate to a bookmark — the active browser pane if there is one,
+    /// else a new browser tab (mirrors the book-icon bookmarks menu).
+    public var onOpenBookmark: ((Bookmark) -> Void)?
 
     public private(set) var commands: [PaletteCommand] = []
     public private(set) var savedTabs: [SavedTab] = []
     public private(set) var actions: [PaletteAction] = []
+    public private(set) var bookmarks: [Bookmark] = []
     /// Filtered entries grouped for display: the user's own commands,
     /// their saved tabs, and QuikTerm's built-in commands.
     private(set) var groups: [(title: String, entries: [PaletteEntry])] = []
@@ -177,10 +196,11 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
     // MARK: - Presentation
 
     public func present(commands: [PaletteCommand], savedTabs: [SavedTab] = [],
-                        actions: [PaletteAction] = []) {
+                        actions: [PaletteAction] = [], bookmarks: [Bookmark] = []) {
         self.commands = commands
         self.savedTabs = savedTabs
         self.actions = actions
+        self.bookmarks = bookmarks
         mode = .list
         searchField.stringValue = ""
         refilter()
@@ -207,9 +227,14 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
             dismiss()
             return true
         }
-        if flags == [.command, .shift], chars == "s", onSaveTab != nil {
+        if flags == [.command, .shift], chars == "s", offersSaveTab {
             // Only from the list — switching forms mid-edit would drop
-            // whatever's typed there. Swallow either way.
+            // whatever's typed there. Swallowed either way *when this branch
+            // is taken*: when nothing is wired to `onSaveTab` the whole `if`
+            // is skipped, this returns false below, and
+            // `AppDelegate.handleShortcut` gets the event instead --
+            // harmless today since nothing else binds cmd+shift+s while the
+            // palette is open.
             if mode == .list { beginSaveTab(existing: nil) }
             return true
         }
@@ -239,6 +264,11 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
 
     // MARK: - List behavior
 
+    /// Whether "Save Tab As…" is on offer right now -- i.e. wired up at all.
+    /// There is no per-tab gate any more: a browser tab saves its URL like a
+    /// terminal tab saves its directories, so ⌘⇧S applies to every tab.
+    var offersSaveTab: Bool { onSaveTab != nil }
+
     var selectedEntry: PaletteEntry? {
         filtered.indices.contains(selectedIndex) ? filtered[selectedIndex] : nil
     }
@@ -251,8 +281,12 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
             CommandFilter.matches(query: query,
                                   haystack: "tab \($0.name) \($0.detail)")
         }
+        let marks = bookmarks.map(PaletteEntry.bookmark).filter {
+            CommandFilter.matches(query: query,
+                                  haystack: "bookmark \($0.name) \($0.detail)")
+        }
         var builtIn: [PaletteEntry] = []
-        if onSaveTab != nil {
+        if offersSaveTab {
             let action = PaletteEntry.saveTab
             if CommandFilter.matches(query: query,
                                      haystack: "\(action.name) \(action.detail)") {
@@ -266,6 +300,7 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
         groups = []
         if !mine.isEmpty { groups.append(("Your Commands", mine)) }
         if !tabs.isEmpty { groups.append(("Saved Tabs", tabs)) }
+        if !marks.isEmpty { groups.append(("Bookmarks", marks)) }
         if !builtIn.isEmpty { groups.append(("App Commands", builtIn)) }
         filtered = groups.flatMap(\.entries)
         selectedIndex = 0
@@ -297,6 +332,9 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
         case .action(let action):
             dismiss()
             action.run()
+        case .bookmark(let mark):
+            dismiss()
+            onOpenBookmark?(mark)
         case nil:
             break
         }
@@ -310,7 +348,7 @@ public final class CommandPaletteView: NSView, NSTextFieldDelegate {
         case .openTab(let tab):
             savedTabs.removeAll { $0.id == tab.id }
             onSavedTabsChanged?(savedTabs)
-        case .saveTab, .action, nil:
+        case .saveTab, .action, .bookmark, nil:
             return
         }
         let keep = selectedIndex

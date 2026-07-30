@@ -257,6 +257,13 @@ public final class Tab {
         if let customName, !customName.isEmpty {
             return customName
         }
+        // A browser tab has no cwd to fall back on -- its title already
+        // tracks the page (or "Browser" before one loads), so use it as-is
+        // rather than falling through to the shell-title salvage below,
+        // which would misread it and show "Terminal".
+        if isBrowser {
+            return title
+        }
         if let cwd = lastCwd, !cwd.isEmpty {
             return Tab.directoryLabel(cwd)
         }
@@ -297,6 +304,17 @@ public final class TabManager {
     @discardableResult
     public func newTab(cwd: String?) -> Tab {
         let tab = Tab(pane: viewFactory(cwd), cwd: cwd)
+        tabs.append(tab)
+        activeIndex = tabs.count - 1
+        onChange?()
+        return tab
+    }
+
+    /// Adds a tab around an already-built pane. Used for a browser tab,
+    /// whose view `viewFactory` cannot make: keeping the factory
+    /// terminal-only is what stops TabManager needing WebKit.
+    public func newTab(pane: NSView, cwd: String?) -> Tab {
+        let tab = Tab(pane: pane, cwd: cwd)
         tabs.append(tab)
         activeIndex = tabs.count - 1
         onChange?()
@@ -394,7 +412,13 @@ public final class TabManager {
 
     public func closeTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
-        tabs.remove(at: index)
+        let closed = tabs.remove(at: index)
+        // The one place a tab leaves the app, so the one place a browser pane
+        // can be told to stop: WebKit's dealloc is delayed, and until it runs
+        // a closed browser tab keeps executing JS and playing audio. A
+        // terminal pane needs nothing here -- closing its surface tears the
+        // pty down through ghostty.
+        for pane in closed.panes { pane.paneBrowser?.close() }
         if tabs.isEmpty {
             activeIndex = 0
         } else if activeIndex >= tabs.count {

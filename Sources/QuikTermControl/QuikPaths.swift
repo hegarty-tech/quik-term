@@ -176,6 +176,19 @@ public enum QuikPaths {
         configDirectory(environment: environment).appendingPathComponent("remote-token")
     }
 
+    /// The last `tailscale serve` base seen to front our remote port.
+    ///
+    /// Beside `remote-token` rather than in `session.json`: it is remote-server
+    /// state, not window state, and it must be readable *before* the session is
+    /// restored (see `AppDelegate.seedOwnRemoteServeBase`). A cache, not
+    /// config — deleted freely, rewritten whenever detection disagrees.
+    public static func remoteServeBase(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        configDirectory(environment: environment)
+            .appendingPathComponent("remote-serve-base")
+    }
+
     public static func sessionStore(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
@@ -192,6 +205,12 @@ public enum QuikPaths {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         applicationSupport(environment: environment).appendingPathComponent("saved-tabs.json")
+    }
+
+    public static func bookmarkStore(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        applicationSupport(environment: environment).appendingPathComponent("bookmarks.json")
     }
 
     /// QuikTerm-private home for ssh ControlMaster sockets and the askpass
