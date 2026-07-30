@@ -192,7 +192,7 @@ public final class TabBarView: NSView {
 /// A single custom-drawn tab: flat rounded background, label, and an
 /// integrated close ×. In vertical bars the label is rotated 90° clockwise
 /// so it reads top-to-bottom; the × stays upright at the tab's bottom end.
-private final class TabItemView: NSView {
+final class TabItemView: NSView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onColor: ((Int, TabColor?) -> Void)?
@@ -229,7 +229,9 @@ private final class TabItemView: NSView {
         self.attention = attention
 
         let dotPad: CGFloat = attention ? 10 : 0
-        let maxTextWidth = Self.maxExtent - Self.leadPad - dotPad - Self.closeZone
+        let chordWidth = Self.chord(for: index).map { Self.measure($0).width } ?? 0
+        let maxTextWidth =
+            Self.maxExtent - Self.leadPad - dotPad - Self.closeZone - chordWidth
         var t = title
         var size = Self.measure(t)
         while size.width > maxTextWidth && t.count > 1 {
@@ -237,7 +239,7 @@ private final class TabItemView: NSView {
             size = Self.measure(t)
         }
         self.fittedTitle = t
-        self.textSize = size
+        self.textSize = NSSize(width: chordWidth + size.width, height: size.height)
         self.extent = min(Self.maxExtent,
                           max(Self.minExtent,
                               Self.leadPad + dotPad + size.width + Self.closeZone))
@@ -249,6 +251,16 @@ private final class TabItemView: NSView {
 
     private static func measure(_ s: String) -> NSSize {
         (s as NSString).size(withAttributes: [.font: font])
+    }
+
+    /// The `cmd+N` that selects this tab, or nil past the ninth — `cmd+0`
+    /// is pane zoom, so tab ten has no chord to advertise. Drawn, never
+    /// stored: `Tab.displayTitle` feeds `quikterm list`, `TabInfo.title` on
+    /// the wire, the palette's current-tab name and the pre-filled name
+    /// when saving a tab, and a chord baked in there would surface in all
+    /// four.
+    static func chord(for index: Int) -> String? {
+        index < 9 ? "\u{2318}\(index + 1) " : nil
     }
 
     override var intrinsicContentSize: NSSize {
@@ -269,6 +281,16 @@ private final class TabItemView: NSView {
             .font: Self.font,
             .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor,
         ]
+        // Built here rather than in init so the colours resolve against the
+        // current appearance, like `attrs` already does.
+        let label = NSMutableAttributedString()
+        if let chord = Self.chord(for: index) {
+            label.append(NSAttributedString(string: chord, attributes: [
+                .font: Self.font,
+                .foregroundColor: NSColor.tertiaryLabelColor,
+            ]))
+        }
+        label.append(NSAttributedString(string: fittedTitle, attributes: attrs))
         // Center the label between the lead edge (plus attention dot)
         // and the × zone.
         let available = extent - Self.leadPad - dotPad - Self.closeZone
@@ -291,12 +313,11 @@ private final class TabItemView: NSView {
                 transform.rotate(byDegrees: -90)
             }
             transform.concat()
-            (fittedTitle as NSString).draw(at: .zero, withAttributes: attrs)
+            label.draw(at: .zero)
             NSGraphicsContext.current?.restoreGraphicsState()
         } else {
-            (fittedTitle as NSString).draw(
-                at: NSPoint(x: labelStart, y: (bounds.height - textSize.height) / 2),
-                withAttributes: attrs)
+            label.draw(at: NSPoint(x: labelStart,
+                                   y: (bounds.height - textSize.height) / 2))
         }
 
         drawCloseIcon()
