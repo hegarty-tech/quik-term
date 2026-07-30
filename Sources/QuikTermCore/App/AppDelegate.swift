@@ -39,6 +39,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// each mint their own, diverging ids for the same panes).
     private var controlFacade: AppControlFacade?
     private var remoteServer: RemoteServer?
+    /// The `tailscale serve` base that currently fronts our remote port, e.g.
+    /// `https://mac-studio.tail07292f.ts.net:8443` — detected in the background
+    /// at every server start (see `claimTailscaleServe`) and nil until then, or
+    /// when nothing serves us.
+    ///
+    /// Cached rather than detected on demand because the one reader,
+    /// `isOwnRemoteURL`, runs on the navigation path of a browser tab:
+    /// `detectServeBase` shells out to the tailscale CLI, which is fine on a
+    /// menu click (`copyRemoteURL`) and not fine per page load.
+    var ownRemoteServeBase: String?
 
     /// QuikTermRelay sits next to the main executable both in the bundle
     /// (Contents/MacOS) and in a bare `swift build` (.build/release).
@@ -541,19 +551,42 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func claimTailscaleServe() {
         let port = config.remote.port
         let servePort = config.remote.serveHTTPSPort
-        guard servePort > 0 else { return }
-        DispatchQueue.global(qos: .utility).async {
-            let outcome = RemoteServeRegistrar.ensure(port: port, servePort: servePort)
-            switch outcome {
-            case .registered:
-                NSLog("QuikTerm remote: claimed tailscale serve :%u -> 127.0.0.1:%u",
-                      UInt(servePort), UInt(port))
-            case .failed:
-                NSLog("QuikTerm remote: could not claim tailscale serve :%u", UInt(servePort))
-            case .alreadyServed, .disabled, .noCLI:
-                break // nothing worth a log line
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            if servePort > 0 {
+                let outcome = RemoteServeRegistrar.ensure(port: port, servePort: servePort)
+                switch outcome {
+                case .registered:
+                    NSLog("QuikTerm remote: claimed tailscale serve :%u -> 127.0.0.1:%u",
+                          UInt(servePort), UInt(port))
+                case .failed:
+                    NSLog("QuikTerm remote: could not claim tailscale serve :%u",
+                          UInt(servePort))
+                case .alreadyServed, .disabled, .noCLI:
+                    break // nothing worth a log line
+                }
             }
+            // *After* any registration above, so a mapping we just claimed is
+            // in the answer -- and unconditionally, because a serve set up by
+            // hand fronts us just as much as one we claimed, and `isOwnRemote`
+            // has to recognise both.
+            let base = RemotePublicURL.detectServeBase(port: port)
+            DispatchQueue.main.async { self?.ownRemoteServeBase = base }
         }
+    }
+
+    /// Whether `url` addresses *this* QuikTerm's own remote server, and so must
+    /// not be loaded into a browser tab -- see `RemotePublicURL.isOwnRemote`
+    /// for what the loop does and why it is refused.
+    ///
+    /// False outright when the remote is off: nothing is listening, so
+    /// `http://127.0.0.1:7677/` is then somebody else's server (or nothing at
+    /// all) and refusing it would be a bug, not a guard.
+    func isOwnRemoteURL(_ url: URL) -> Bool {
+        guard config.remote.enabled else { return false }
+        return RemotePublicURL.isOwnRemote(url,
+                                           bind: config.remote.bind,
+                                           port: config.remote.port,
+                                           serveBase: ownRemoteServeBase)
     }
 
     /// Tells the remote server whether attached sessions should currently
@@ -928,7 +961,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// menu item, and opening a bookmark when no browser tab is active.
     @discardableResult
     func newBrowserTab(url: URL?) -> Tab {
-        let pane = BrowserPaneView(tokens: peerTokens)
+        let pane = BrowserPaneView(
+            tokens: peerTokens,
+            // Every navigation the pane makes -- typed, restored, bookmarked,
+            // clicked -- is checked against our own remote address here, so
+            // there is one wiring point rather than a guard per caller.
+            isOwnRemote: { [weak self] url in self?.isOwnRemoteURL(url) ?? false })
         let tab = tabManager.newTab(pane: pane, cwd: nil)
         tab.title = "Browser"
         pane.onTitleChange = { [weak self, weak tab] title in

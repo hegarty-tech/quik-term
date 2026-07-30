@@ -6,7 +6,7 @@ import WebKit
 /// Deliberately *not* a `PaneContainer`: it has no `GhosttySurfaceView`, so
 /// `paneSurface` returns nil for it, which every existing pane call site
 /// already tolerates.
-public final class BrowserPaneView: NSView, WKUIDelegate {
+public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
     private static let barHeight: CGFloat = 30
 
     private let webView: WKWebView
@@ -16,6 +16,20 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
     private let bookmarkButton = NSButton()
     private let bookmarksButton = NSButton()
     private let tokens: PeerTokenStoring
+    /// Whether a URL addresses *this* QuikTerm's own remote server -- see
+    /// `RemotePublicURL.isOwnRemote`. Injected rather than read from the config
+    /// here so the pane keeps knowing nothing about `AppDelegate`, and so a
+    /// test can decide what "ourselves" means without a running server.
+    private let isOwnRemote: (URL) -> Bool
+
+    /// The address most recently refused for being our own remote, or nil if
+    /// nothing has been. Cleared by the next navigation that is allowed.
+    ///
+    /// Two jobs: it keeps the refused address in the URL bar (the explanation
+    /// page below has no URL of its own, so WebKit reports `about:blank` and
+    /// the bar would otherwise lose what the user asked for), and it is the
+    /// observable a test can assert on without driving a real navigation.
+    public private(set) var refusedURL: URL?
 
     public var onTitleChange: ((String?) -> Void)?
     public var onURLChange: ((URL?) -> Void)?
@@ -33,8 +47,10 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
         webView.url.map { PeerTokenURL.split($0).bare }
     }
 
-    public init(tokens: PeerTokenStoring) {
+    public init(tokens: PeerTokenStoring,
+                isOwnRemote: @escaping (URL) -> Bool = { _ in false }) {
         self.tokens = tokens
+        self.isOwnRemote = isOwnRemote
         let config = WKWebViewConfiguration()
         // Before the web view exists: the preference is copied into the page
         // when the web view is created, so setting it afterwards would only
@@ -53,6 +69,11 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
         // links and window.open() do nothing at all. See the delegate
         // methods at the bottom of this file.
         webView.uiDelegate = self
+        // The backstop for the own-remote refusal: `load(_:)` is the funnel for
+        // every *explicit* navigation (URL bar, bookmark, session restore, the
+        // menu), but a link click, a server redirect and `window.open()` never
+        // pass through it. `decidePolicyFor` sees all three.
+        webView.navigationDelegate = self
         addSubview(webView)
 
         backButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")
@@ -184,14 +205,73 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
     /// Loads `url`, attaching a stored peer token in memory if we have one
     /// for this origin. The page's own `readToken` scrubs the fragment on
     /// load, so it never lingers in the URL bar.
+    ///
+    /// The single funnel for every explicit navigation -- the URL bar, a
+    /// bookmark, session restore, `newBrowserTab(url:)` -- which is why the
+    /// own-remote refusal sits here rather than at any one of them.
     public func load(_ url: URL) {
         let (bare, inlineToken) = PeerTokenURL.split(url)
+        // Before the keychain write on purpose: our own token is already on
+        // disk, and a refused load must not leave a side effect behind.
+        guard !isOwnRemote(bare) else { return refuse(bare) }
         let origin = PeerTokenURL.origin(of: bare)
         if let inlineToken {
             tokens.setToken(inlineToken, for: origin)
         }
         let target = tokens.token(for: origin).map { PeerTokenURL.join(bare, token: $0) } ?? bare
         webView.load(URLRequest(url: target))
+    }
+
+    /// Says why a load was refused, in the pane itself.
+    ///
+    /// A generated page rather than an `NSAlert`: this is reachable from the
+    /// global key-monitor callback (cmd+l, a bookmark chord) where a modal
+    /// `runModal()` is already suspected of wedging the app, and it is
+    /// reachable from session restore at launch, where a modal would greet the
+    /// user before the panel is even up. It also cannot be missed the way a
+    /// beep or a log line can -- the requirement was not to leave the user
+    /// staring at a blank page.
+    private func refuse(_ url: URL) {
+        refusedURL = url
+        webView.stopLoading()
+        webView.loadHTMLString(Self.ownRemoteRefusalHTML(for: url), baseURL: nil)
+        urlField.stringValue = url.absoluteString
+    }
+
+    /// The refusal page. Static and pure so its wording can be tested without
+    /// a web view.
+    static func ownRemoteRefusalHTML(for url: URL) -> String {
+        """
+        <!doctype html>
+        <html><head><meta charset="utf-8"><title>Blocked</title><style>
+        :root { color-scheme: light dark; }
+        body { font: 14px/1.55 -apple-system, system-ui, sans-serif;
+               margin: 0; padding: 3rem 2rem; max-width: 34rem; }
+        h1 { font-size: 1.15rem; margin: 0 0 1rem; }
+        code { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
+        p { opacity: 0.85; }
+        </style></head><body>
+        <h1>QuikTerm won't open its own remote</h1>
+        <p><code>\(escapeHTML(url.absoluteString))</code> is this QuikTerm's own
+        remote address.</p>
+        <p>Loading it here would attach this Mac to itself as a remote client:
+        the panel would hide itself on attach, the remote would take over the
+        pane grid, and the tab you are reading would slide off the screen --
+        every time the app launched.</p>
+        <p>Another machine's QuikTerm is fine. This one is not.</p>
+        </body></html>
+        """
+    }
+
+    /// Minimal HTML escaping for the one interpolation above. The URL comes
+    /// from a bookmark file or the URL bar, so it is untrusted text going into
+    /// markup, however unlikely a payload is.
+    static func escapeHTML(_ text: String) -> String {
+        var out = text.replacingOccurrences(of: "&", with: "&amp;")
+        out = out.replacingOccurrences(of: "<", with: "&lt;")
+        out = out.replacingOccurrences(of: ">", with: "&gt;")
+        out = out.replacingOccurrences(of: "\"", with: "&quot;")
+        return out.replacingOccurrences(of: "'", with: "&#39;")
     }
 
     public func goBack() { webView.goBack() }
@@ -266,9 +346,20 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
             webView.observe(\.url) { [weak self] webView, _ in
                 guard let self else { return }
                 let bare = webView.url.map { PeerTokenURL.split($0).bare }
-                // Never show a token in the URL bar, even for the instant
-                // before the page scrubs it.
-                self.urlField.stringValue = bare?.absoluteString ?? ""
+                // The refusal page is loaded with no base URL, so WebKit
+                // reports `about:blank` for it. Showing that would throw away
+                // the address the user actually asked for; keeping it means it
+                // can be read and edited. Any other navigation clears the
+                // refusal -- including the `about:blank` of `close()`, which
+                // drops these observations first.
+                if let refused = self.refusedURL, bare?.absoluteString == "about:blank" {
+                    self.urlField.stringValue = refused.absoluteString
+                } else {
+                    self.refusedURL = nil
+                    // Never show a token in the URL bar, even for the instant
+                    // before the page scrubs it.
+                    self.urlField.stringValue = bare?.absoluteString ?? ""
+                }
                 self.onURLChange?(bare)
             },
             webView.observe(\.title) { [weak self] webView, _ in
@@ -281,6 +372,34 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
                 self?.forwardButton.isEnabled = webView.canGoForward
             },
         ]
+    }
+
+    // MARK: WKNavigationDelegate
+
+    /// The catch-all for the own-remote refusal.
+    ///
+    /// `load(_:)` covers every navigation QuikTerm itself starts, but the page
+    /// can start its own: a link to our remote URL, a redirect that lands on
+    /// it, and the `window.open()` that `createWebViewWith` below turns into an
+    /// in-place load. All three arrive here, so the loop cannot be reached
+    /// around the front door.
+    public func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            return decisionHandler(.allow)
+        }
+        let bare = PeerTokenURL.split(url).bare
+        guard isOwnRemote(bare) else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        // Only a main-frame navigation earns the explanation page: replacing
+        // the whole pane because some iframe pointed at us would destroy the
+        // page the user is actually reading, and cancelling the subframe has
+        // already stopped the loop.
+        if navigationAction.targetFrame?.isMainFrame ?? true {
+            refuse(bare)
+        }
     }
 
     // MARK: WKUIDelegate

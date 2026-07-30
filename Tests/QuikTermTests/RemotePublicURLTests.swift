@@ -79,3 +79,122 @@ final class RemotePublicURLTests: XCTestCase {
         XCTAssertNil(RemotePublicURL.detectServeBase(port: 7677) { _, _ in nil })
     }
 }
+
+/// Recognising *our own* remote address, which a browser tab must refuse to
+/// load. Pointing a browser tab at this machine's remote URL made QuikTerm
+/// attach to itself, hide its own panel, and hand its pane grid to the
+/// "remote" -- on every launch, because the tab was restored.
+final class OwnRemoteRecognitionTests: XCTestCase {
+    private let serveBase = "https://mac-studio.tail07292f.ts.net:8443"
+
+    private func isOwn(_ string: String, bind: String = "127.0.0.1",
+                       port: UInt16 = 7677, serveBase: String? = nil) -> Bool {
+        RemotePublicURL.isOwnRemote(URL(string: string)!, bind: bind,
+                                    port: port, serveBase: serveBase)
+    }
+
+    // MARK: - the address that caused this
+
+    func testTheTailscaleServeURLIsOurs() {
+        XCTAssertTrue(isOwn("https://mac-studio.tail07292f.ts.net:8443/",
+                            serveBase: serveBase))
+    }
+
+    /// The URL as the menu bar hands it over, token fragment and all. The
+    /// caller strips the token first, but the fragment must not be what
+    /// decides the answer either way.
+    func testTheServeURLWithAFragmentIsStillOurs() {
+        XCTAssertTrue(isOwn("https://mac-studio.tail07292f.ts.net:8443/#anchor",
+                            serveBase: serveBase))
+    }
+
+    // MARK: - bind and loopback
+
+    func testTheBindAndPortAreOurs() {
+        XCTAssertTrue(isOwn("http://127.0.0.1:7677/"))
+        XCTAssertTrue(isOwn("http://192.168.1.5:7677/", bind: "192.168.1.5"))
+    }
+
+    /// How the address is actually typed: the bind is loopback by design when
+    /// serve fronts us, and there are three spellings of it.
+    func testEveryLoopbackSpellingOnOurPortIsOurs() {
+        for host in ["127.0.0.1", "localhost", "[::1]", "127.0.0.2",
+                     "LOCALHOST", "localhost.", "[0:0:0:0:0:0:0:1]"] {
+            XCTAssertTrue(isOwn("http://\(host):7677/"),
+                          "\(host):7677 reaches our own server")
+        }
+    }
+
+    /// Whatever answers on our host and port is us; `https` against a plain
+    /// http server is a typo for ourselves, not a different machine.
+    func testTheSchemeDoesNotChangeTheAnswer() {
+        XCTAssertTrue(isOwn("https://127.0.0.1:7677/"))
+        XCTAssertTrue(isOwn("ws://localhost:7677/"))
+    }
+
+    // MARK: - the headline use case must keep working
+
+    /// Another machine's QuikTerm is the reason browser tabs exist. Nothing
+    /// here may refuse one.
+    func testAnotherMachinesQuikTermIsNotOurs() {
+        XCTAssertFalse(isOwn("https://laptop.tail07292f.ts.net:8443/",
+                             serveBase: serveBase))
+        XCTAssertFalse(isOwn("http://192.168.1.9:7677/"))
+        XCTAssertFalse(isOwn("https://laptop.tail07292f.ts.net:8443/#" +
+                             String(repeating: "a", count: 64),
+                             serveBase: serveBase))
+    }
+
+    func testAnotherPortOnOurOwnHostIsNotOurs() {
+        XCTAssertFalse(isOwn("http://127.0.0.1:3000/"))
+        XCTAssertFalse(isOwn("http://localhost:8080/"))
+        // Our serve host, but not the port serve answers on.
+        XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net/",
+                             serveBase: serveBase))
+    }
+
+    func testOrdinaryWebsitesAreNotOurs() {
+        XCTAssertFalse(isOwn("https://example.com/"))
+        XCTAssertFalse(isOwn("https://example.com/127.0.0.1:7677"))
+        XCTAssertFalse(isOwn("about:blank"))
+        XCTAssertFalse(isOwn("file:///tmp/index.html"))
+    }
+
+    /// With no serve detected there is nothing to compare a public name
+    /// against, and guessing would refuse innocent hosts.
+    func testWithoutAServeBaseOnlyBindAndLoopbackCount() {
+        XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net:8443/"))
+        XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net:8443/",
+                             serveBase: ""))
+        XCTAssertTrue(isOwn("http://127.0.0.1:7677/"))
+    }
+
+    /// A serve base with the 443 elided, as `parseServeStatus` returns it.
+    func testAnElidedServePortStillMatchesTheDefault() {
+        let base = "https://mac-studio.tail07292f.ts.net"
+        XCTAssertTrue(isOwn("https://mac-studio.tail07292f.ts.net/", serveBase: base))
+        XCTAssertTrue(isOwn("https://MAC-STUDIO.tail07292f.ts.net:443/", serveBase: base))
+        XCTAssertFalse(isOwn("https://mac-studio.tail07292f.ts.net:8443/", serveBase: base))
+    }
+
+    // MARK: - the helpers
+
+    func testHostNormalisation() {
+        XCTAssertEqual(RemotePublicURL.normalizedHost("EXAMPLE.com."), "example.com")
+        XCTAssertEqual(RemotePublicURL.normalizedHost("[::1]"), "::1")
+        XCTAssertEqual(RemotePublicURL.normalizedHost("0:0:0:0:0:0:0:1"), "::1")
+        XCTAssertNil(RemotePublicURL.normalizedHost(nil))
+        XCTAssertNil(RemotePublicURL.normalizedHost(""))
+    }
+
+    func testEffectivePortFillsInTheSchemeDefault() {
+        XCTAssertEqual(
+            RemotePublicURL.effectivePort(of: URL(string: "http://a/")!), 80)
+        XCTAssertEqual(
+            RemotePublicURL.effectivePort(of: URL(string: "https://a/")!), 443)
+        XCTAssertEqual(
+            RemotePublicURL.effectivePort(of: URL(string: "https://a:9/")!), 9)
+        XCTAssertNil(
+            RemotePublicURL.effectivePort(of: URL(string: "mailto:a@b.c")!))
+    }
+}

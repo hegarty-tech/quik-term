@@ -77,6 +77,87 @@ enum RemotePublicURL {
         return "[\(host)]"
     }
 
+    // MARK: - Recognising ourselves
+
+    /// True when `url` addresses *this* QuikTerm's own remote server.
+    ///
+    /// Pointing a browser tab at our own remote URL is a loop with teeth: the
+    /// remote client loads, authenticates and **attaches**, `hide_panel_on_attach`
+    /// then slides the desktop panel away, and under the default `hidden_only`
+    /// resize policy the now-hidden panel hands the pane grid to the remote.
+    /// The app hides itself in response to its own browser tab -- and because
+    /// the offending tab is persisted and restored, it does it again on every
+    /// launch. Recognising the URL is how that is refused.
+    ///
+    /// Every origin that reaches our server is covered:
+    ///
+    /// - the configured `bind` on `port` (the literal address in config.toml);
+    /// - loopback on `port` -- `127.0.0.0/8`, `localhost` and `::1` -- which is
+    ///   how the default `bind = "127.0.0.1"` is actually typed;
+    /// - the `tailscale serve` base fronting us, host *and* port, which is the
+    ///   form the user copies out of the menu bar
+    ///   (`https://mac-studio.tail07292f.ts.net:8443`).
+    ///
+    /// Deliberately *narrow*: pointing a browser tab at some **other** machine's
+    /// QuikTerm is the headline use case, so nothing but our own host/port
+    /// combinations may be refused. A `bind` of `0.0.0.0` also answers on this
+    /// Mac's LAN address, which this does not enumerate -- that would mean
+    /// walking the interface list to refuse an address the user would have had
+    /// to go looking for, and the loop it protects against is the one typed
+    /// from the menu bar's copied URL.
+    ///
+    /// - Parameter serveBase: a serve base as `detectServeBase` returns it, or
+    ///   nil when nothing fronts us.
+    static func isOwnRemote(_ url: URL, bind: String, port: UInt16,
+                            serveBase: String? = nil) -> Bool {
+        guard let host = normalizedHost(url.host), let urlPort = effectivePort(of: url)
+        else { return false }
+        // Scheme is deliberately not compared: whatever answers on our host and
+        // port *is* us, and `https://127.0.0.1:7677` is a typo for our own
+        // server rather than a different one.
+        if urlPort == Int(port), host == normalizedHost(bind) || isLoopback(host) {
+            return true
+        }
+        guard let serveBase, !serveBase.isEmpty,
+              let base = URL(string: serveBase),
+              let baseHost = normalizedHost(base.host),
+              let basePort = effectivePort(of: base)
+        else { return false }
+        return host == baseHost && urlPort == basePort
+    }
+
+    /// Case-folded, bracket-free, trailing-dot-free host. Nil for a URL with
+    /// no host at all (`about:blank`, `file:///...`), which can never be us.
+    static func normalizedHost(_ host: String?) -> String? {
+        guard var host = host?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        // "example.com." and "example.com" are the same name to a resolver.
+        while host.hasSuffix(".") { host = String(host.dropLast()) }
+        guard !host.isEmpty else { return nil }
+        // The fully written-out IPv6 loopback, so it compares equal to "::1".
+        return host == "0:0:0:0:0:0:0:1" ? "::1" : host
+    }
+
+    /// The port a URL actually talks to, filling in the scheme's default.
+    /// Nil when neither is known, which makes a port comparison impossible
+    /// rather than accidentally true.
+    static func effectivePort(of url: URL) -> Int? {
+        if let port = url.port { return port }
+        switch url.scheme?.lowercased() {
+        case "http", "ws": return 80
+        case "https", "wss": return 443
+        default: return nil
+        }
+    }
+
+    /// Whether `host` (already normalized) reaches this machine's loopback.
+    /// The whole `127.0.0.0/8` block counts, not just `127.0.0.1`.
+    static func isLoopback(_ host: String) -> Bool {
+        host == "localhost" || host == "::1" || host.hasPrefix("127.")
+    }
+
     /// Asks the tailscale CLI whether it is serving our port.
     ///
     /// Bounded and best-effort: this runs from a menu click, so a missing,
