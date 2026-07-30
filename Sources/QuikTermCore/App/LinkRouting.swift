@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a link clicked in a terminal should open.
-public enum LinkDestination: Equatable {
+enum LinkDestination: Equatable {
     /// A browser tab inside QuikTerm.
     case browserTab
     /// The user's `[open_with]` override, else the system default app.
@@ -10,8 +10,8 @@ public enum LinkDestination: Equatable {
 
 /// Deciding where a terminal link opens, as a pure function so every branch
 /// is testable without a terminal, a web view or a running app.
-public enum LinkRouting {
-    public static func destination(
+enum LinkRouting {
+    static func destination(
         for url: URL,
         openInBrowserTab: Bool,
         openWith: [String: String],
