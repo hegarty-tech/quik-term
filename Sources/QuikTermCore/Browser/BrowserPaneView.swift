@@ -36,10 +36,17 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
     public init(tokens: PeerTokenStoring) {
         self.tokens = tokens
         let config = WKWebViewConfiguration()
+        // Before the web view exists: the preference is copied into the page
+        // when the web view is created, so setting it afterwards would only
+        // reach the *next* page.
+        Self.enableWebInspector(on: config.preferences)
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
         webView.allowsBackForwardNavigationGestures = true
+        // Necessary but *not* sufficient for the right-click Inspect item --
+        // see `enableWebInspector`. This is what lets an inspector attach at
+        // all (and what lists the view in Safari's Develop menu).
         webView.isInspectable = true          // macOS 13.3+; target is 14
         // Without a uiDelegate, WKWebView silently drops every
         // `createWebViewWith:` and every JS dialog -- so target="_blank"
@@ -87,6 +94,47 @@ public final class BrowserPaneView: NSView, WKUIDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
+
+    // MARK: web inspector
+
+    private static let developerExtrasKey = "developerExtrasEnabled"
+    private static let developerExtrasGetter = Selector(("_developerExtrasEnabled"))
+    private static let developerExtrasSetter = Selector(("_setDeveloperExtrasEnabled:"))
+
+    /// Turns on the right-click "Inspect Element" item.
+    ///
+    /// `isInspectable` alone does not do it, and neither does the folklore
+    /// `UserDefaults.register(["WebKitDeveloperExtras": true])`. WebKit gates
+    /// the menu item on the *page setting*: `ContextMenuController` only
+    /// appends the Inspect Element item from `addDebuggingItems()`, which
+    /// `showContextMenu` calls only when
+    /// `m_page->settings().developerExtrasEnabled()` is true. Measured on
+    /// macOS 27 (see the task report): a fresh `WKPreferences` reads
+    /// `_developerExtrasEnabled == 0`, setting `isInspectable = true` leaves
+    /// it at 0, and registering `WebKitDeveloperExtras` before any WebKit
+    /// call leaves it at 0 too -- that default is read by legacy WebKit1
+    /// `WebView` only, never by `WKWebView`, so registering it would have
+    /// been a no-op that merely looked like a fix.
+    ///
+    /// So the setting has to be poked directly. `WKPreferences` exposes only
+    /// the private `-_setDeveloperExtrasEnabled:`; it is reached by KVC
+    /// (`setValue(_:forKey:)` finds `_set<Key>:`) behind a `responds(to:)`
+    /// guard, so an SDK that ever drops it degrades to "no Inspect item"
+    /// rather than an unrecognised-selector crash.
+    static func enableWebInspector(on preferences: WKPreferences) {
+        guard preferences.responds(to: developerExtrasSetter) else { return }
+        preferences.setValue(true, forKey: developerExtrasKey)
+    }
+
+    /// Readback of the setting above, so a test can pin it without having to
+    /// pop a real context menu (which WebKit builds in the web content
+    /// process and never exposes synchronously).
+    var webInspectorEnabled: Bool {
+        let preferences = webView.configuration.preferences
+        guard preferences.responds(to: Self.developerExtrasGetter) else { return false }
+        return (preferences.value(forKey: Self.developerExtrasKey) as? NSNumber)?
+            .boolValue ?? false
+    }
 
     // MARK: first responder
 
