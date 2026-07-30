@@ -40,6 +40,16 @@ final class AppControlFacade: AppFacade {
     /// The desktop's file/URL opener (`AppDelegate.openExternally`),
     /// honouring `[open_with]`. Threaded in rather than duplicated.
     private let openExternallyAction: (URL) -> Void
+    /// Opens a URL in a browser tab, reusing the active one when it is
+    /// already a browser (`AppDelegate.navigateOrOpenBookmark` — the same
+    /// helper the book menu and the palette's bookmark rows use).
+    private let openBrowserAction: (URL) -> Void
+    /// Whether a URL addresses *this* QuikTerm's own remote server
+    /// (`AppDelegate.isOwnRemoteURL`). Threaded in like every other
+    /// app-side effect rather than reached for. No default: forgetting to
+    /// pass it would silently drop `openBrowser`'s own-remote refusal, so a
+    /// construction site must say what it wants.
+    private let isOwnRemoteURL: (URL) -> Bool
     /// Panel visibility, threaded in as a read and a write rather than a
     /// `PanelController` reference: this type is unit-tested without a live
     /// AppKit window, and `AppDelegate` already funnels both directions
@@ -57,6 +67,8 @@ final class AppControlFacade: AppFacade {
          saveActiveTab: @escaping (String) -> Void,
          reloadConfig: @escaping () -> Void,
          openExternally: @escaping (URL) -> Void,
+         openBrowser: @escaping (URL) -> Void = { _ in },
+         isOwnRemoteURL: @escaping (URL) -> Bool,
          isPanelVisible: @escaping () -> Bool = { false },
          setPanelVisible: @escaping (Bool) -> Void = { _ in }) {
         self.tabManager = tabManager
@@ -69,6 +81,8 @@ final class AppControlFacade: AppFacade {
         self.saveActiveTabAction = saveActiveTab
         self.reloadConfigAction = reloadConfig
         self.openExternallyAction = openExternally
+        self.openBrowserAction = openBrowser
+        self.isOwnRemoteURL = isOwnRemoteURL
         self.isPanelVisible = isPanelVisible
         self.setPanelVisibleAction = setPanelVisible
     }
@@ -350,6 +364,74 @@ final class AppControlFacade: AppFacade {
         }
         reloadConfigAction()
         return nil
+    }
+
+    // MARK: - Browser
+
+    func openBrowser(url string: String) -> ControlFailure? {
+        // http(s) only, not merely "has a scheme": nothing else renders in
+        // a browser tab, and any URL handed on still reaches
+        // `BrowserPaneView.load`, whose `#token=` handling persists a peer
+        // token for whatever origin the caller named. Refusing here keeps
+        // that path to addresses a browser tab can actually show.
+        guard let url = URL(string: string),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return ControlFailure(code: .badRequest, message: "not an http(s) URL: \(string)")
+        }
+        // Refused *here*, before anything opens. `BrowserPaneView` refuses
+        // the same URL with a rendered explanation page, which is right for
+        // a human and wrong for a script -- a CLI caller must get an error,
+        // not a window to go and look at.
+        guard !isOwnRemoteURL(url) else {
+            return ControlFailure(
+                code: .badRequest,
+                message: "that is this QuikTerm's own remote address -- "
+                       + "opening it here would attach a remote client to us")
+        }
+        openBrowserAction(url)
+        return nil
+    }
+
+    func browserURL(target: String?) -> Result<String, ControlFailure> {
+        resolveBrowser(target).flatMap { browser in
+            // `currentURL`, never `webView.url`: it is token-stripped, so a
+            // peer's auth token stays out of scripts and shell histories.
+            guard let url = browser.currentURL else {
+                return .failure(.init(code: .notFound,
+                                      message: "browser tab has no page loaded"))
+            }
+            return .success(url.absoluteString)
+        }
+    }
+
+    /// nil = the active tab, @N a tab, %N a pane — the same target shapes
+    /// `close` accepts. Anything that resolves but is not a browser answers
+    /// not_found, matching how other verbs treat a target of the wrong kind.
+    private func resolveBrowser(_ target: String?) -> Result<BrowserPaneView, ControlFailure> {
+        guard let target else {
+            guard let tab = tabManager.activeTab else {
+                return .failure(.init(code: .notFound, message: "no active tab"))
+            }
+            guard tab.isBrowser, let browser = tab.panes.first?.paneBrowser else {
+                return .failure(.init(code: .notFound,
+                                      message: "active tab is not a browser tab"))
+            }
+            return .success(browser)
+        }
+        if target.hasPrefix("@") {
+            guard let tab = tabIDs.object(for: target) else { return .failure(notFound(target)) }
+            guard tab.isBrowser, let browser = tab.panes.first?.paneBrowser else {
+                return .failure(.init(code: .notFound,
+                                      message: "\(target) is not a browser tab"))
+            }
+            return .success(browser)
+        }
+        guard let pane = paneIDs.object(for: target) else { return .failure(notFound(target)) }
+        guard let browser = pane.paneBrowser else {
+            return .failure(.init(code: .notFound, message: "\(target) is not a browser pane"))
+        }
+        return .success(browser)
     }
 
     // MARK: - Filesystem

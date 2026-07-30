@@ -29,7 +29,8 @@ final class HelpViewTests: XCTestCase {
                        "edge = ", "hotkey = ", "screen = ",
                        "animation_duration = ", "always_on_top = ",
                        "show_in_dock = ", "confirm_quit = ",
-                       "ai_clis = ", "[open_with]"] {
+                       "ai_clis = ", "[open_with]",
+                       "open_links_in_browser_tab = "] {
             XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
         }
     }

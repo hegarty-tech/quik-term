@@ -15,7 +15,10 @@ public final class HelpView: NSView {
     /// open_with mappings, AI CLI list, …) show their actual values.
     static func sections(config: QuikConfig) -> [Section] {
         var links: [(key: String, text: String)] = [
-            ("cmd+click", "open URLs, OSC 8 hyperlinks, and plain file paths (resolved against the pane's directory; compiler file:line refs work)"),
+            ("cmd+click", "open URLs, OSC 8 hyperlinks, and plain file paths (resolved against the pane's directory; compiler file:line refs work); http(s) links "
+                + (config.openLinksInBrowserTab
+                    ? "open in a browser tab (open_links_in_browser_tab = true)"
+                    : "open in the default browser (open_links_in_browser_tab = true keeps them in a browser tab)")),
         ]
         if config.openWith.isEmpty {
             links.append(("[open_with] config",
@@ -76,7 +79,7 @@ public final class HelpView: NSView {
                 ("return", "run the selection — your commands run in the focused pane; App Commands act on QuikTerm itself"),
                 ("cmd+n / cmd+e / cmd+delete", "create / edit / delete your commands and saved tabs (App Commands are fixed)"),
                 ("{branch} or {branch:main}", "placeholders in your commands prompt for values before running"),
-                ("App Commands", "every menu bar item — hide, edges, configs, dock, help, quit"),
+                ("App Commands", "every menu bar item — hide, edges, configs, browser tab, remote URL, install CLI, dock, help, quit"),
             ]),
             Section(title: "Saved tabs", items: [
                 ("cmd+shift+s", "save the current tab under a name — splits, dirs, running commands, zoom; a browser tab saves its URL"),
@@ -84,7 +87,7 @@ public final class HelpView: NSView {
             ]),
             Section(title: "Control CLI", items: [
                 ("quikterm", "bundled CLI drives QuikTerm (menu bar → Install CLI…)"),
-                ("list / new-tab / split / run / read", "agents can open, name, drive, and inspect panes"),
+                ("list / new-tab / split / run / read / panel / browser", "agents can open, name, drive, and inspect panes — and the panel and browser tabs"),
                 ("names as targets", "run logs …, read build/logs — %N/@N ids always work"),
                 ("--json", "machine-readable output for scripts and AI agents"),
             ]),
@@ -123,6 +126,8 @@ public final class HelpView: NSView {
                  "macOS notification when a watched AI CLI finishes or waits"),
                 ("ai_clis = [\"claude\", …]",
                  "process names watched as AI CLIs (\(config.aiCLIs.count) configured — listed above)"),
+                ("open_links_in_browser_tab = \(config.openLinksInBrowserTab)",
+                 "cmd+clicked http(s) links open in a QuikTerm browser tab; an [open_with] entry for the scheme still wins, and other schemes are unaffected"),
                 ("[open_with]",
                  "table of scheme/extension → app overrides, e.g. md = \"Typora\" (\(config.openWith.count) configured)"),
             ]),

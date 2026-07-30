@@ -139,4 +139,39 @@ final class CLICommandTests: XCTestCase {
     func testUsageListsPanel() {
         XCTAssertTrue(CLICommand.usage.contains("panel show|hide|toggle|status"))
     }
+
+    func testBrowserOpenParsesTheURLIntoText() throws {
+        let inv = try parsed(["browser", "https://example.com"])
+        XCTAssertEqual(inv.request.cmd, "browser")
+        XCTAssertEqual(inv.request.args?.text, "https://example.com")
+        // Not `target`: the router name-resolves that field, and a URL is
+        // not the name of a pane.
+        XCTAssertNil(inv.request.args?.target)
+    }
+
+    func testBrowserURLFlagParsesToTheBrowserURLCommand() throws {
+        let bare = try parsed(["browser", "--url"])
+        XCTAssertEqual(bare.request.cmd, "browser-url")
+        XCTAssertNil(bare.request.args?.target)
+        let targeted = try parsed(["browser", "--url", "dash"])
+        XCTAssertEqual(targeted.request.cmd, "browser-url")
+        XCTAssertEqual(targeted.request.args?.target, "dash")
+    }
+
+    func testBrowserRejectsMissingURLAndExtraArguments() {
+        for argv in [["browser"], ["browser", "https://a.example", "https://b.example"],
+                     ["browser", "--url", "dash", "extra"]] {
+            switch CLICommand.parse(argv) {
+            case .success: XCTFail("\(argv) should not parse")
+            case .failure(let error):
+                XCTAssertTrue(error.message.contains("browser")
+                              || error.message.contains("unexpected"), error.message)
+            }
+        }
+    }
+
+    func testUsageListsBrowser() {
+        XCTAssertTrue(CLICommand.usage.contains("browser <url>"))
+        XCTAssertTrue(CLICommand.usage.contains("browser --url [target]"))
+    }
 }

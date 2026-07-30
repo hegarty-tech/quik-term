@@ -84,6 +84,16 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
     }
 
+    func testOpenLinksInBrowserTabDefaultsFalseAndRoundTrips() throws {
+        XCTAssertFalse(QuikConfig.default.openLinksInBrowserTab)
+        // A config file that never mentions the key keeps today's behaviour.
+        XCTAssertFalse(try QuikConfig.parse(toml: "confirm_quit = true")
+            .openLinksInBrowserTab)
+        let parsed = try QuikConfig.parse(toml: "open_links_in_browser_tab = true")
+        XCTAssertTrue(parsed.openLinksInBrowserTab)
+        XCTAssertEqual(try QuikConfig.parse(toml: parsed.tomlString()), parsed)
+    }
+
     func testPanelLevelFollowsAlwaysOnTop() {
         var config = QuikConfig.default
         let onTop = PanelController(config: config, thickness: (450, 650))

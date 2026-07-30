@@ -104,6 +104,22 @@ final class ControlRouter {
             completion(ControlResponse(ok: true,
                                        data: ControlData(visible: facade.panelVisible())))
 
+        case "browser":
+            // The URL rides in `text`, like `panel`'s action: `target` goes
+            // through resolveNames, which would hunt for a pane called
+            // "https://…" and fail before dispatch.
+            guard let url = args.text else {
+                return completion(.failure(.badRequest, "browser needs a url"))
+            }
+            complete(facade.openBrowser(url: url), completion)
+
+        case "browser-url":
+            // `quikterm browser --url [target]`. Distinct wire command, and
+            // `target` on purpose: it *should* be name-resolved, like every
+            // other targeted verb. nil target = the active tab.
+            complete(facade.browserURL(target: args.target)
+                .map { ControlData(url: $0) }, completion)
+
         default:
             completion(.failure(.badRequest, "unknown command: \(request.cmd)"))
         }

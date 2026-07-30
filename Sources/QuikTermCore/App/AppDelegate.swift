@@ -457,6 +457,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             saveActiveTab: { [weak self] name in self?.saveActiveTab(named: name) },
             reloadConfig: { [weak self] in self?.reloadConfig() },
             openExternally: { [weak self] url in self?.openExternally(url) },
+            // The same helper the book menu uses: reuse the active tab when
+            // it is already a browser, else open a new one.
+            openBrowser: { [weak self] url in self?.navigateOrOpenBookmark(url) },
+            isOwnRemoteURL: { [weak self] url in self?.isOwnRemoteURL(url) ?? false },
             isPanelVisible: { [weak self] in self?.panelController.isShown ?? false },
             // show()/hide() rather than toggle(): the router has already
             // decided the target state, and these are the two methods
@@ -908,6 +912,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             name: "Hide Terminal",
             detail: "slide the panel away — the hotkey brings it back",
             run: { [weak self] in self?.togglePanel() }))
+        actions.append(PaletteAction(
+            name: "New Browser Tab",
+            detail: "open a browser tab (cmd+shift+t)",
+            run: { [weak self] in self?.newBrowserTab(url: nil) }))
         for edge in Edge.allCases {
             let current = edge == config.edge ? " ✓" : ""
             actions.append(PaletteAction(
@@ -932,6 +940,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             detail: (QuikConfig.defaultURL.path as NSString)
                 .abbreviatingWithTildeInPath,
             run: { [weak self] in self?.editConfig() }))
+        if config.remote.enabled {
+            // Gated exactly as the menu item is: present iff remote is on.
+            actions.append(PaletteAction(
+                name: "Copy Remote URL",
+                detail: "copy this machine's remote address to the clipboard",
+                run: { [weak self] in self?.copyRemoteURL() }))
+        }
+        actions.append(PaletteAction(
+            name: "Install CLI",
+            detail: "symlink the quikterm command into /usr/local/bin",
+            run: { [weak self] in self?.installCLI() }))
         actions.append(PaletteAction(
             name: "Edit Ghostty Config",
             detail: (QuikConfig.ghosttyConfigURL().path as NSString)
@@ -1790,7 +1809,22 @@ extension AppDelegate: GhosttyRuntimeDelegate {
             NSLog("QuikTerm: unopenable URL from terminal: \(rawURL)")
             return
         }
-        openExternally(url)
+        switch LinkRouting.destination(
+            for: url,
+            openInBrowserTab: config.openLinksInBrowserTab,
+            openWith: config.openWith,
+            isOwnRemote: isOwnRemoteURL
+        ) {
+        // `navigateOrOpenBookmark`'s reuse-the-active-browser arm never
+        // fires from here: a cmd+click needs a focused terminal surface, so
+        // the active tab is a terminal and `activeBrowser` is nil -- every
+        // clicked link opens its own browser tab. That is the decided
+        // behaviour, not an accident; the reuse rule exists for bookmarks,
+        // which are invoked *from* a browser tab. Do not "fix" this by
+        // adding reuse for clicked links.
+        case .browserTab: navigateOrOpenBookmark(url)
+        case .external: openExternally(url)
+        }
     }
 
     public func newTabRequested() {

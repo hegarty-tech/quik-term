@@ -243,6 +243,12 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
                                 # the icon or switching to the app shows
                                 # the terminal
     confirm_quit = true         # false: cmd+q quits without asking
+    open_links_in_browser_tab = false
+                                # true: cmd+clicked http(s) links open in a
+                                # QuikTerm browser tab instead of the default
+                                # browser (an [open_with] entry for the
+                                # scheme still wins; other schemes are
+                                # unaffected)
 
 The panel only hides via the hotkey (or the menu bar toggle) — losing
 focus never hides it. The menu bar icon has quick toggles (edge, reload)
@@ -331,11 +337,22 @@ updates — no reinstall needed.
     quikterm read build/logs --history 200 # dump a pane's screen (+ scrollback)
     quikterm name %2 "api server"       # rename a pane
     quikterm panel show                 # show/hide/toggle/status the panel
+    quikterm browser https://grafana.local # open a browser tab there
+    quikterm browser --url              # print a browser tab's address
 
 `panel` prints the resulting state (`shown` / `hidden`); `panel status`
 reports it without moving anything. It is the same code path as the
 hotkey, so it drives `resize_policy` too — which is how the remote resize
 behaviour is tested end to end.
+
+`browser <url>` takes `http`/`https` URLs only, reuses the active tab
+when it is already a browser and opens a new one otherwise — the same
+rule bookmarks follow, so the CLI and the book menu behave alike. This
+machine's own remote URL is refused with an error and nothing opens
+(loading it here would attach a remote client to this very app).
+`browser --url [target]` prints a browser
+tab's current address — the active tab by default, or a `@tab`/`%pane`
+id or name; a target that isn't a browser tab answers `not_found`.
 
 Add `--json` for machine-readable output. `run` refuses panes whose
 foreground process isn't an idle shell (`pane_busy`), so agents can't
@@ -364,6 +381,14 @@ enough for the agent to discover the rest:
 
 `cmd+click` opens detected URLs (and OSC 8 hyperlinks, e.g. from
 `ls --hyperlink=auto`) in their default app, with focus handed over.
+
+Set `open_links_in_browser_tab = true` in the config to keep `http`/
+`https` links inside QuikTerm instead: each clicked link opens its own
+browser tab. An `[open_with]` entry for the scheme outranks
+the setting (mapping `https` to Firefox by hand means it), and every
+other scheme — `mailto:`, `ssh:`, file paths — is unaffected. A link to
+QuikTerm's own remote URL still goes to the default browser, where
+opening your own remote client actually works.
 
 Plain file paths work too — no URL scheme needed: `cmd+click` any word
 that resolves to an existing file or directory (bare names from `ls`

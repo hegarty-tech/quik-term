@@ -18,7 +18,8 @@ final class RemoteFilesFacadeTests: XCTestCase {
             commandStore: CommandStore(url: base.appendingPathComponent("commands.json")),
             savedTabStore: SavedTabStore(url: base.appendingPathComponent("saved-tabs.json")),
             openSavedTab: { _ in }, saveActiveTab: { _ in },
-            reloadConfig: {}, openExternally: openExternally)
+            reloadConfig: {}, openExternally: openExternally,
+            isOwnRemoteURL: { _ in false })
     }
 
     /// A small tree with directories in mixed case, files in mixed case,
@@ -186,6 +187,14 @@ private final class FilesFakeFacade: AppFacade {
     func openPath(_ path: String) -> ControlFailure? {
         openPathCalls.append(path)
         return openPathReturn
+    }
+    // Browser verbs are the local CLI's concern; the router's own tests
+    // cover them.
+    func openBrowser(url: String) -> ControlFailure? {
+        .init(code: .badRequest, message: "unused")
+    }
+    func browserURL(target: String?) -> Result<String, ControlFailure> {
+        .failure(.init(code: .notFound, message: "unused"))
     }
 
     // Panel visibility is not this suite's concern; the router's own

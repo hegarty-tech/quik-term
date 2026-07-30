@@ -28,6 +28,8 @@ public enum CLICommand {
       run [pane] <command> [--wait] [--timeout SECS]
       read [pane] [--history N]
       panel show|hide|toggle|status
+      browser <url>
+      browser --url [target]
       ping
 
     targets: a %N pane id, @N tab id, a name (case-insensitive), or a
@@ -40,7 +42,7 @@ public enum CLICommand {
         var words = argv
         let json = words.removeAll(flag: "--json")
         guard !words.isEmpty else { return .failure(CLIParseError(usage)) }
-        let cmd = words.removeFirst()
+        var cmd = words.removeFirst()
         var args = ControlArgs()
 
         func fail(_ msg: String) -> Result<CLIInvocation, CLIParseError> {
@@ -123,6 +125,22 @@ public enum CLICommand {
             // `text`, not `target`: the router name-resolves `target`, and
             // there is no pane called "show".
             args.text = action
+            guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
+
+        case "browser":
+            if words.removeAll(flag: "--url") {
+                // Reading is its own wire command: `target` (name-resolved
+                // by the router, like focus/close) cannot double as the
+                // open-vs-read discriminator when both forms may omit it.
+                cmd = "browser-url"
+                args.target = words.popFirstIfPresent()
+            } else {
+                guard let url = words.popFirstIfPresent()
+                else { return fail("browser needs a url (or --url to read one)") }
+                // `text`, not `target`: the router name-resolves `target`,
+                // and a URL is not the name of a pane.
+                args.text = url
+            }
             guard words.isEmpty else { return fail("unexpected argument \(words[0])") }
 
         default:

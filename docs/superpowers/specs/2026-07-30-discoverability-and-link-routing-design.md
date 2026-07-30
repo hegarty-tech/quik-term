@@ -127,11 +127,17 @@ separate message sets; a verb added to the router is not reachable from the
 network. This is the same structural argument the browser-tab design used
 for keeping bookmarks off the wire, and it is why no filter is needed here.
 
+**Only `http`/`https` URLs are accepted.** Any other scheme — `file:`,
+`javascript:`, `data:` — is refused the same way a malformed URL is:
+nothing else renders in a browser tab, and any URL handed on would still
+reach `BrowserPaneView.load`'s `#token=` handling.
+
 **Our own remote URL is refused with an error, and no tab is opened.**
 `BrowserPaneView` would otherwise open a tab showing the refusal page,
 which is right for a human who typed it and wrong for a script: a CLI
-should report the refusal on stderr rather than leave the caller to go and
-look at a window.
+must *tell* the caller — an error line and a non-zero exit code, the way
+every verb reports a server-answered failure — rather than leave the
+caller to go and look at a window.
 
 ---
 
@@ -154,8 +160,11 @@ routing decision, in order:
    has mapped `https` to Firefox by hand, that is a deliberate instruction
    and outranks a general setting.
 2. Otherwise, if `open_links_in_browser_tab` is true and the scheme is
-   `http` or `https`, open it in a browser tab (reusing the active one if
-   it is already a browser, as in §3).
+   `http` or `https`, open a **new** browser tab — every clicked link gets
+   its own. (§3's reuse rule was written for bookmarks and the CLI, which
+   can be invoked *while* a browser tab is active; a clicked link's caller
+   is a focused terminal surface, so the active tab is never a browser and
+   the reuse arm cannot apply.)
 3. Otherwise, today's behaviour: `openExternally`.
 
 Two cases fall back to `openExternally` even with the setting on:
