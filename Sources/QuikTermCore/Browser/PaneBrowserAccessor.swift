@@ -7,11 +7,12 @@ extension NSView {
 }
 
 extension Tab {
-    /// A browser tab is one whose only pane is a browser. Splitting a
-    /// browser tab is refused (`AppControlFacade.split` checks
-    /// `paneBrowser` before calling `TabManager.split`), so "single pane"
-    /// is an invariant, not a coincidence -- but it is checked rather than
-    /// assumed here too.
+    /// A browser tab is one whose only pane is a browser. Both routes into
+    /// `TabManager.split` refuse a browser: `AppControlFacade.split` (the
+    /// control CLI and the remote) checks `paneBrowser`, and
+    /// `AppDelegate.splitAndFocus` (cmd+d, cmd+shift+d, and any future
+    /// desktop caller) checks it too. So "single pane" is an invariant, not a
+    /// coincidence -- but it is checked rather than assumed here too.
     public var isBrowser: Bool {
         panes.count == 1 && panes[0].paneBrowser != nil
     }

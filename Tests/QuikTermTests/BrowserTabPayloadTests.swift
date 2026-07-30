@@ -39,6 +39,19 @@ final class RemoteVisibilityTests: XCTestCase {
         XCTAssertEqual(visible.map(\.id), ["@1", "@3"])
     }
 
+    /// A normal state now that cmd+shift+t exists: every open tab is a
+    /// browser, so the remote is sent no tabs at all and keeps showing
+    /// whatever it was showing (`activeTab()` falls back to `tabs[0] ||
+    /// null`).
+    func testAllBrowserTabsYieldAnEmptyPayload() {
+        let visible = RemoteBroker.remoteVisibleTabs([
+            tab("@1", kind: TabInfo.browserKind),
+            tab("@2", kind: TabInfo.browserKind),
+        ])
+        XCTAssertEqual(visible.map(\.id), [])
+        XCTAssertTrue(visible.isEmpty)
+    }
+
     func testTerminalOnlyListIsUnchanged() {
         let tabs = [tab("@1"), tab("@2")]
         XCTAssertEqual(RemoteBroker.remoteVisibleTabs(tabs).map(\.id), ["@1", "@2"])

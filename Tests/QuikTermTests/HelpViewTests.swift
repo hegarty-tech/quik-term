@@ -34,15 +34,28 @@ final class HelpViewTests: XCTestCase {
         }
     }
 
-    /// Every chord Task 9 wired up (cmd+l, cmd+r, cmd+shift+t, cmd+opt+i,
-    /// and cmd+d's contextual meaning) must be documented -- an
-    /// undocumented contextual chord is a trap.
+    /// Every chord Task 9 wired up (cmd+l, cmd+r, cmd+shift+t, and cmd+d's
+    /// contextual meaning) must be documented -- an undocumented contextual
+    /// chord is a trap.
     func testBrowserSectionDocumentsEveryChord() {
         let hay = haystack(.default)
-        for needle in ["cmd+shift+t", "cmd+l", "cmd+r", "cmd+opt+i",
+        for needle in ["cmd+shift+t", "cmd+l", "cmd+r",
                        "bookmark this page"] {
             XCTAssertTrue(hay.contains(needle), "help is missing \(needle)")
         }
+    }
+
+    /// The inspector is reached from the web view's context menu
+    /// (`isInspectable = true`); there is no key equivalent, because Safari's
+    /// cmd+opt+i comes from its Develop *menu* and QuikTerm is LSUIElement
+    /// with no main menu. Help used to claim the chord -- worse than leaving
+    /// it undocumented.
+    func testWebInspectorIsDocumentedAsAContextMenuNotAChord() {
+        let hay = haystack(.default)
+        XCTAssertTrue(hay.contains("web inspector"))
+        XCTAssertTrue(hay.contains("right-click → Inspect"))
+        XCTAssertFalse(hay.contains("cmd+opt+i"),
+                       "nothing implements cmd+opt+i, so help must not promise it")
     }
 
     func testSectionsReflectUserConfig() {

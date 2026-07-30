@@ -66,7 +66,7 @@ public final class HelpView: NSView {
                 ("cmd+r", "reload the page"),
                 ("cmd+d", "bookmark this page (splits a terminal tab instead)"),
                 ("cmd+= / cmd+- / cmd+0", "page zoom in / out / reset"),
-                ("cmd+opt+i", "web inspector"),
+                ("right-click → Inspect", "web inspector (there is no key equivalent: QuikTerm has no main menu to carry one)"),
                 ("★ / book icon", "bookmark this page / open the bookmarks menu"),
                 ("palette → Bookmarks", "open a bookmark in the active browser pane, or a new tab"),
             ]),
