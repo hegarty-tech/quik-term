@@ -40,6 +40,7 @@ Mac's own panel.
     resize_policy = "hidden_only"  # who owns the terminal size
     leader_key = "ctrl+b"          # browser client's prefix key
     hide_panel_on_attach = true    # slide the panel away when a client attaches
+    serve_https_port = 8443        # re-claim this tailscale serve port at launch
 
 Toggling `enabled` and using "Reload Config" takes effect immediately, no
 relaunch needed.

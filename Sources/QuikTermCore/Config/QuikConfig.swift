@@ -64,6 +64,15 @@ public struct RemoteConfig: Equatable {
     /// layout that isn't its own. Hiding on attach covers the reconnect a
     /// browser refresh triggers too.
     public var hidePanelOnAttach: Bool = true
+    /// The `https` port QuikTerm claims from `tailscale serve` at launch, or
+    /// 0 to leave serve alone.
+    ///
+    /// Serve config is shared: another app claiming the same path silently
+    /// replaces ours, and the only symptom is a remote URL answering with
+    /// somebody else's app. Set this and QuikTerm re-claims its own port
+    /// whenever it finds the mapping missing. Opt-in, because mutating
+    /// Tailscale state uninvited would be presumptuous.
+    public var serveHTTPSPort: UInt16 = 0
 }
 
 public struct QuikConfig: Equatable {
@@ -178,6 +187,13 @@ public struct QuikConfig: Equatable {
             if let b = remote["hide_panel_on_attach"]?.bool {
                 c.remote.hidePanelOnAttach = b
             }
+            if let i = remote["serve_https_port"]?.int {
+                guard let p = UInt16(exactly: i) else {
+                    throw ConfigError.invalidValue(key: "remote.serve_https_port",
+                                                   value: "\(i)")
+                }
+                c.remote.serveHTTPSPort = p
+            }
         }
         return c
     }
@@ -225,6 +241,9 @@ public struct QuikConfig: Equatable {
             let defaults = RemoteConfig()
             if remote.resizePolicy != defaults.resizePolicy {
                 out += "\nresize_policy = \"\(remote.resizePolicy.rawValue)\""
+            }
+            if remote.serveHTTPSPort != defaults.serveHTTPSPort {
+                out += "\nserve_https_port = \(remote.serveHTTPSPort)"
             }
             if remote.hidePanelOnAttach != defaults.hidePanelOnAttach {
                 out += "\nhide_panel_on_attach = \(remote.hidePanelOnAttach)"

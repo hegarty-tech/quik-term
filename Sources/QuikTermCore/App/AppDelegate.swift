@@ -465,6 +465,37 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 body: "cannot listen on \(config.remote.bind):\(config.remote.port) — \(error)",
                 tabID: nil)
             remoteServer = nil
+            return
+        }
+        claimTailscaleServe()
+    }
+
+    /// Re-claims our `tailscale serve` mapping if it has gone missing.
+    ///
+    /// Serve config is shared and unowned: another app claiming the same path
+    /// silently displaces ours, which is exactly what happened across a
+    /// reboot — the remote URL kept answering, but with a different app behind
+    /// it. Checking at every start and config reload makes that self-healing.
+    ///
+    /// Off the main thread because it shells out to the tailscale CLI, and
+    /// nothing downstream waits on the result: launch must not be delayed by
+    /// a slow or unhappy CLI, and a machine without Tailscale must not care
+    /// at all.
+    private func claimTailscaleServe() {
+        let port = config.remote.port
+        let servePort = config.remote.serveHTTPSPort
+        guard servePort > 0 else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let outcome = RemoteServeRegistrar.ensure(port: port, servePort: servePort)
+            switch outcome {
+            case .registered:
+                NSLog("QuikTerm remote: claimed tailscale serve :%u -> 127.0.0.1:%u",
+                      UInt(servePort), UInt(port))
+            case .failed:
+                NSLog("QuikTerm remote: could not claim tailscale serve :%u", UInt(servePort))
+            case .alreadyServed, .disabled, .noCLI:
+                break // nothing worth a log line
+            }
         }
     }
 
