@@ -13,6 +13,7 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
     private let urlField = NSTextField()
     private let backButton = NSButton()
     private let forwardButton = NSButton()
+    private let reloadButton = NSButton()
     private let bookmarkButton = NSButton()
     private let bookmarksButton = NSButton()
     private let tokens: PeerTokenStoring
@@ -103,6 +104,13 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
         forwardButton.action = #selector(goForwardClicked)
         forwardButton.isEnabled = false
         addSubview(forwardButton)
+
+        reloadButton.image = NSImage(systemSymbolName: "arrow.clockwise",
+                                     accessibilityDescription: "Reload")
+        reloadButton.isBordered = false
+        reloadButton.target = self
+        reloadButton.action = #selector(reloadClicked)
+        addSubview(reloadButton)
 
         bookmarkButton.image = NSImage(systemSymbolName: "star", accessibilityDescription: "Bookmark")
         bookmarkButton.isBordered = false
@@ -200,7 +208,7 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
         webView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - h))
         let barY = bounds.height - h
         var x: CGFloat = 4
-        for button in [backButton, forwardButton] {
+        for button in [backButton, forwardButton, reloadButton] {
             button.frame = NSRect(x: x, y: barY + 4, width: buttonW, height: h - 8)
             x += buttonW
         }
@@ -397,6 +405,7 @@ public final class BrowserPaneView: NSView, WKUIDelegate, WKNavigationDelegate {
 
     @objc private func goBackClicked() { goBack() }
     @objc private func goForwardClicked() { goForward() }
+    @objc private func reloadClicked() { reload() }
     @objc private func bookmarksClicked() { onShowBookmarks?() }
 
     @objc private func bookmarkClicked() { requestBookmark() }

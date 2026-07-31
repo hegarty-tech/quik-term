@@ -734,6 +734,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         tabManager.activeTab.flatMap { $0.isBrowser ? $0.panes[0].paneBrowser : nil }
     }
 
+    /// The clipboard selector cmd+<char> should dispatch, or nil for any
+    /// other character. Pure and static so it can be unit tested without an
+    /// event, a responder chain or a running app.
+    static func clipboardAction(for chars: String) -> Selector? {
+        switch chars {
+        case "x": return #selector(NSText.cut(_:))
+        case "c": return #selector(NSText.copy(_:))
+        case "v": return #selector(NSText.paste(_:))
+        case "a": return #selector(NSText.selectAll(_:))
+        default: return nil
+        }
+    }
+
     func handleShortcut(_ event: NSEvent) -> Bool {
         // Arrow keys set .function and .numericPad — strip them so exact
         // modifier comparisons still match.
@@ -741,6 +754,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.function, .numericPad])
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        // Cut/Copy/Paste/Select All for the whole app, offered to the first
+        // responder before anything else claims the keys.
+        //
+        // This MUST stay above the overlay early-returns below: those return
+        // outright, and the palette's own handleKeyEquivalent answers false
+        // for cmd+V, so a branch placed after them would never run for the
+        // overlays that need it most.
+        //
+        // sendAction with a nil target walks the responder chain and returns
+        // false when nothing implements the selector. WKWebView and the field
+        // editor implement all four, so they paste. GhosttySurfaceView
+        // implements none, so this returns false, the monitor hands the event
+        // straight back, and libghostty's own `super+c=copy_to_clipboard`
+        // bindings behave exactly as they did before this branch existed.
+        //
+        // An invisible NSApp.mainMenu was tried here first and is disproven:
+        // see the note in the design spec. NSMenu.performKeyEquivalent
+        // swallows the event even for a *disabled* item, which killed
+        // copy/paste in every terminal pane.
+        if flags == .command, let action = Self.clipboardAction(for: chars) {
+            return NSApp.sendAction(action, to: nil, from: nil)
+        }
         // While an overlay is open it owns the keyboard: it claims its
         // own shortcuts and everything else goes to its controls —
         // tab/pane shortcuts must not fire underneath it.

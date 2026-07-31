@@ -1,5 +1,15 @@
 # Clipboard and Refresh Button Implementation Plan
 
+> **⚠️ Task 1 of this plan is SUPERSEDED. Do not execute it.** Its hidden
+> `NSApp.mainMenu` Edit menu rests on the claim that *a disabled menu item does
+> not consume its key equivalent*. That claim is **false** — disproven
+> empirically with compiled AppKit probes: `NSMenu.performKeyEquivalent(with:)`
+> returns `true` for a disabled item and swallows the event, which silently
+> broke `⌘C`/`⌘V` in every terminal pane. The shipped mechanism dispatches
+> `NSApp.sendAction(_:to:from:)` from the existing global key monitor instead.
+> See §1 of the spec, including its "Rejected" note. Task 2 (the refresh
+> button) is unaffected and was implemented as written.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make `⌘X`/`⌘C`/`⌘V`/`⌘A` work throughout the app, and add a refresh button to the browser toolbar.

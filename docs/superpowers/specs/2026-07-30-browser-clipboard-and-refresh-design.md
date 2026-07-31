@@ -33,60 +33,81 @@ Decisions taken during brainstorming:
 - **The clipboard fix is app-wide**, not scoped to the browser. The cause
   is app-wide, and a browser-only workaround would leave the same hole in
   the palette and rename fields.
-- **First-responder dispatch is the mechanism**, not a key monitor.
+- **First-responder dispatch is the mechanism.** Which selector to send is
+  decided by the responder chain, not by us.
 - **The refresh button adds no keybinding.** `⌘R` already works.
 
 ---
 
-## 1. A hidden Edit menu
+## 1. Clipboard keys from the global key monitor
 
-Set `NSApp.mainMenu` to a menu containing a single Edit submenu:
+`AppDelegate` already installs an `NSEvent.addLocalMonitorForEvents(.keyDown)`
+monitor that hands every key press to `handleShortcut` and swallows the event
+when it returns true. The clipboard keys are one more branch in there:
 
-| Item | Key | Selector |
-| --- | --- | --- |
-| Cut | `⌘X` | `cut:` |
-| Copy | `⌘C` | `copy:` |
-| Paste | `⌘V` | `paste:` |
-| Select All | `⌘A` | `selectAll:` |
+```swift
+if flags == .command, let action = Self.clipboardAction(for: chars) {
+    return NSApp.sendAction(action, to: nil, from: nil)
+}
+```
 
-Every item has **`target = nil`**. That is the entire design, and the
-reason it is safe.
+`clipboardAction(for:)` is a pure static mapping — `x`/`c`/`v`/`a` to
+`cut:`/`copy:`/`paste:`/`selectAll:`, nil for everything else — so the
+decision that matters can be unit tested without a key window.
 
-A nil target means AppKit resolves the action against the first responder
-chain when the key equivalent fires. The item is enabled only if something
-in that chain implements the selector, and **a disabled item does not
-consume its key equivalent** — the event continues to normal dispatch.
-So:
+| Key | Selector |
+| --- | --- |
+| `⌘X` | `cut:` |
+| `⌘C` | `copy:` |
+| `⌘V` | `paste:` |
+| `⌘A` | `selectAll:` |
 
-- **A terminal is focused.** `GhosttySurfaceView` implements none of the
-  four selectors, so each item is disabled, the key equivalent is not
-  consumed, and the event reaches `keyDown` and then libghostty — where
-  `super+x=copy_to_clipboard` (`GhosttyRuntime.quikTermDefaults`) and
-  ghostty's own copy/paste bindings continue to work exactly as today.
-  **This is the regression the design must not cause**, and it is the
-  first thing to verify by hand.
+**A nil target is what makes this safe.** `NSApp.sendAction(_:to:from:)`
+with a nil target walks the responder chain and **returns false when nothing
+implements the selector**, dispatching nothing. So:
+
+- **A terminal is focused.** `GhosttySurfaceView` implements none of the four
+  selectors, `sendAction` returns false, `handleShortcut` returns false, the
+  monitor hands the event back unchanged, and it reaches `keyDown` and then
+  libghostty — where `super+x=copy_to_clipboard`
+  (`GhosttyRuntime.quikTermDefaults`) and ghostty's own copy/paste bindings
+  behave byte-for-byte as they did before. **This is the regression the design
+  must not cause**, and it is the first thing to verify by hand.
 - **The web view is focused.** `WKWebView` implements all four natively.
 - **A text field is focused** — the URL bar, the palette, a rename field.
   The field editor implements all four.
 
-The menu is never seen: an `LSUIElement` app displays no menu bar. It
-exists solely to give AppKit a place to route these key equivalents from,
-which is the thing that is missing.
+**Placement inside `handleShortcut` is load-bearing, in both directions.**
 
-**The existing global key monitor does not interfere.** `AppDelegate`
-installs an `NSEvent.addLocalMonitorForEvents` monitor that runs before
-menu dispatch and swallows anything `handleShortcut` claims.
-`handleShortcut` binds none of `c`, `v`, `x` or `a`, so these events pass
-through to the menu untouched. If a future shortcut claims one of those
-keys, it will silently shadow the menu item — worth knowing, not worth
-guarding against now.
+1. It must sit **after** the `flags`/`chars` computation at the top, which it
+   reads.
+2. It must sit **before** the three overlay early-returns (help, file browser,
+   command palette). Those `return` outright, so anything below them never runs
+   while an overlay is open — and the command palette's own
+   `handleKeyEquivalent` answers `false` for `⌘V`, so the palette is precisely
+   one of the places that needs this branch.
 
-**It lives in its own `buildEditMenu()`, beside `buildMenu()` but separate
-from it.** `buildMenu()` is the status-bar menu, and
-`MenuPaletteParityTests` walks it asserting every item has a command
-palette counterpart. Cut and Paste are not palette actions, so adding them
-there would fail that test for no reason worth serving. Two menus, two
-purposes.
+No `⌘`-only shortcut in `handleShortcut` binds `x`, `c`, `v` or `a`, so
+nothing is shadowed. If a future shortcut claims one of those keys it will
+shadow the clipboard action instead — worth knowing, not worth guarding
+against now.
+
+### Rejected: a hidden `NSApp.mainMenu` Edit menu
+
+The first implementation set `NSApp.mainMenu` to an invisible Edit submenu
+whose items had nil targets, on the theory that **a disabled menu item does
+not consume its key equivalent**, leaving `⌘C` free to reach the terminal.
+
+**That claim is false, and was disproven empirically on this machine** with
+compiled AppKit probes: `NSMenu.performKeyEquivalent(with:)` returns `true`
+for a *disabled* item and swallows the event. A/B tested with a borderless
+key `NSPanel` whose first responder implemented none of the clipboard
+selectors — without the menu, `⌘X`/`⌘C`/`⌘V`/`⌘A` reached `keyDown`; with it,
+they were swallowed and `keyDown` never ran. (`⌘K` reached `keyDown` in both,
+so the harness was sound.)
+
+Shipping that would have silently broken copy and paste in every terminal
+pane — the app's primary function. Do not re-propose it.
 
 ---
 
@@ -110,12 +131,15 @@ No keybinding is added. `⌘R` already reaches `browser.reload()`.
 
 ## Testing
 
-**Unit.** `buildEditMenu()` returns four items with the expected titles,
-key equivalents and selectors, and every item has a nil target — the last
-assertion is the one that encodes the safety argument above, so it is
-worth stating explicitly rather than leaving implicit in the construction.
-`MenuPaletteParityTests` must still pass unchanged, which is what pins the
-two menus apart.
+**Unit.** `clipboardAction(for:)` maps `x`/`c`/`v`/`a` to `cut:`/`copy:`/
+`paste:`/`selectAll:`, and maps everything else — live chords like `k`, `r`,
+`t`, and the empty string an event with no characters yields — to nil, which
+is what keeps the branch from swallowing keys the rest of `handleShortcut`
+and libghostty are entitled to.
+
+There is deliberately no end-to-end key-dispatch test: it needs a key window
+and a live responder chain, which is not reliable under `swift test`. The
+dispatch half is covered by the manual gate below.
 
 For the button: it is present in the view, its action calls through to
 `reload()`, and `layout()` places it in the leading group with the URL
@@ -127,7 +151,9 @@ others are the feature:
 1. `⌘C` in a terminal with a selection still copies; `⌘V` still pastes.
 2. `⌘V` into the URL field, and into a text input on a web page.
 3. `⌘C` from page content.
-4. The refresh button reloads, and `⌘R` still does too.
+4. `⌘V` into the command palette's field while it is open — the overlay case
+   the branch placement exists for.
+5. The refresh button reloads, and `⌘R` still does too.
 
 ## Out of scope
 
