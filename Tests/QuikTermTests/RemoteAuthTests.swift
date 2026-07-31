@@ -9,6 +9,29 @@ final class RemoteAuthTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: url) }
 
+    /// Reading the token for display (the "Copy Remote URL" menu item) must
+    /// never mint one. A menu action that can rotate the credential
+    /// invalidates every paired device silently — the user hits an
+    /// unexplained "auth failed" on a phone that worked yesterday.
+    func testExistingTokenNeverCreatesTheFile() throws {
+        XCTAssertNil(RemoteAuth.existingToken(at: url))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path),
+                       "reading a token must not create it")
+    }
+
+    func testExistingTokenReadsWhatTheServerWouldVerify() throws {
+        let served = try RemoteAuth(tokenURL: url).token()
+        XCTAssertEqual(RemoteAuth.existingToken(at: url), served)
+    }
+
+    /// An empty or whitespace-only file is not a token. It must read as
+    /// absent rather than as "" — `verify` rejects an empty candidate, so
+    /// returning "" would hand out a URL that can never authenticate.
+    func testExistingTokenTreatsBlankFileAsAbsent() throws {
+        try Data("   \n".utf8).write(to: url)
+        XCTAssertNil(RemoteAuth.existingToken(at: url))
+    }
+
     func testGeneratesStableTokenWithTightPermissions() throws {
         let auth = RemoteAuth(tokenURL: url)
         let token = try auth.token()

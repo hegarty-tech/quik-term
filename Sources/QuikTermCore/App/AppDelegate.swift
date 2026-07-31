@@ -39,6 +39,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// each mint their own, diverging ids for the same panes).
     private var controlFacade: AppControlFacade?
     private var remoteServer: RemoteServer?
+    /// The live server's authenticator, so the copied URL and the token the
+    /// broker verifies cannot diverge by construction.
+    private var remoteAuth: RemoteAuth?
     /// The `tailscale serve` base that currently fronts our remote port, e.g.
     /// `https://mac-studio.tail07292f.ts.net:8443`.
     ///
@@ -509,12 +512,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func startRemoteServerIfEnabled() {
         remoteServer?.stop()
         remoteServer = nil
+        remoteAuth = nil
         guard config.remote.enabled else { return }
         guard let facade = controlFacade else {
             NSLog("QuikTerm remote: control facade not ready yet, skipping start")
             return
         }
         let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
+        // Kept so `copyRemoteURL` hands out the token this server actually
+        // verifies. Minting belongs to server startup and nowhere else.
+        remoteAuth = auth
         let staticDir = Bundle.main.resourceURL?.appendingPathComponent("remote")
         let server = RemoteServer(bind: config.remote.bind, port: config.remote.port,
                                   staticDir: staticDir, facade: facade, auth: auth,
@@ -1547,8 +1554,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// this URL into a browser address bar authenticates without the user
     /// having to type or see the raw token.
     @objc func copyRemoteURL() {
-        let auth = RemoteAuth(tokenURL: QuikPaths.remoteToken())
-        guard let token = try? auth.token() else { return }
+        // Ask the running server for the token it verifies. Falling back to
+        // a *read* of the file — never `RemoteAuth.token()`, which mints and
+        // writes when the read fails — keeps a menu click from rotating the
+        // credential and silently unpairing every device.
+        guard let token = (try? remoteAuth?.token())
+                ?? RemoteAuth.existingToken(at: QuikPaths.remoteToken())
+        else { return }
         // Prefer a tailscale serve proxy when one fronts our port: with serve
         // in play the bind is loopback on purpose, so copying the bind would
         // hand over the one address no other device can reach.

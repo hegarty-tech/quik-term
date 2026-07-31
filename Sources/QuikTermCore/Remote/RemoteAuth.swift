@@ -56,6 +56,23 @@ final class RemoteAuth {
         return loaded
     }
 
+    /// The token as it exists on disk, or nil when there is none.
+    ///
+    /// Unlike `token()`, this never mints and never writes. Display paths —
+    /// "Copy Remote URL" — must not be able to rotate the credential: a
+    /// minted-on-read token invalidates every paired device at once, and
+    /// the user meets it as an unexplained auth failure on a phone that
+    /// worked yesterday, with nothing on screen connecting the two.
+    ///
+    /// A blank file reads as absent rather than as "": `verify` rejects an
+    /// empty candidate, so returning "" would hand out a URL that cannot
+    /// authenticate.
+    static func existingToken(at url: URL) -> String? {
+        guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private func loadOrCreateToken() throws -> String {
         if let existing = try? String(contentsOf: tokenURL, encoding: .utf8) {
             let trimmed = existing.trimmingCharacters(in: .whitespacesAndNewlines)
