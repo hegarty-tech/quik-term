@@ -90,6 +90,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return
         }
 
+        // Invisible in an LSUIElement app; present so AppKit has somewhere
+        // to route cmd+X/C/V from. See buildEditMenu().
+        NSApp.mainMenu = buildEditMenu()
+
         NSApp.applicationIconImage = AppIcon.dockIcon()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = AppIcon.menuBarIcon()
@@ -1397,6 +1401,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             refreshTabBar()
             persistSession()
         }
+    }
+
+    /// Cut/Copy/Paste/Select All for the whole app.
+    ///
+    /// Never displayed: an LSUIElement app shows no menu bar. It exists because
+    /// AppKit routes these key equivalents through a main menu and nothing else
+    /// does, so without it cmd+X/C/V did nothing in the browser pane, the URL
+    /// bar, the palette and every other text field.
+    ///
+    /// Every item has a nil target, which is the safety property rather than a
+    /// stylistic choice. A nil target resolves the action against the first
+    /// responder chain: WKWebView and the field editor implement all four, so
+    /// the item is enabled and fires. GhosttySurfaceView implements none, so
+    /// the item is disabled -- and a disabled item does not consume its key
+    /// equivalent, leaving the event to reach keyDown and libghostty's own
+    /// `super+x=copy_to_clipboard`. A concrete target here would capture those
+    /// keys and break copy in every terminal.
+    ///
+    /// Separate from `buildMenu()` (the status bar menu) on purpose:
+    /// MenuPaletteParityTests walks that one demanding a palette counterpart
+    /// for every item, and Cut and Paste are not palette actions.
+    func buildEditMenu() -> NSMenu {
+        let root = NSMenu()
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        let items: [(String, String, Selector)] = [
+            ("Cut", "x", #selector(NSText.cut(_:))),
+            ("Copy", "c", #selector(NSText.copy(_:))),
+            ("Paste", "v", #selector(NSText.paste(_:))),
+            ("Select All", "a", #selector(NSText.selectAll(_:))),
+        ]
+        for (title, key, action) in items {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = nil
+            edit.addItem(item)
+        }
+        editItem.submenu = edit
+        root.addItem(editItem)
+        return root
     }
 
     func buildMenu() -> NSMenu {
