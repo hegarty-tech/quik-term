@@ -141,8 +141,6 @@
   "139": "SystemDefaultsTests",
   "140": ".remoteVisibleTabs",
   "141": ".split",
-  "142": ".testSwitchingToABrowserPaneMovesFocusOffTheOldView",
   "145": "PaneBrowserAccessor.swift",
-  "146": "TabCustomNameTests",
   "148": "AppControlFacade.swift"
 }
