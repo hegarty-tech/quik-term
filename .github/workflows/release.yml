@@ -108,11 +108,32 @@ jobs:
 
       - name: Sign (Developer ID, hardened runtime)
         run: |
-          codesign --force --options runtime --timestamp \
-            --sign "$SIGN_IDENTITY" build/QuikTerm.app/Contents/MacOS/QuikTermCLI
+          # Sign inside-out: every helper in MacOS/ before the bundle itself.
+          # Enumerated rather than listed by name — an explicit list silently
+          # went stale when QuikTermRelay was added after v1.0.10, and v1.1.0
+          # failed notarization with "not signed with a valid Developer ID
+          # certificate" for exactly that binary.
+          for bin in build/QuikTerm.app/Contents/MacOS/*; do
+            [ "$(basename "$bin")" = "QuikTerm" ] && continue
+            codesign --force --options runtime --timestamp \
+              --sign "$SIGN_IDENTITY" "$bin"
+          done
           codesign --force --options runtime --timestamp \
             --sign "$SIGN_IDENTITY" build/QuikTerm.app
           codesign --verify --strict --deep --verbose=2 build/QuikTerm.app
+
+          # `--deep` above does NOT catch this class of failure: the arm64
+          # linker ad-hoc signs every binary, so an unsigned-for-distribution
+          # helper still verifies. Assert Developer ID + hardened runtime per
+          # executable, so a missed binary fails here in seconds instead of
+          # three minutes later inside Apple's notary service.
+          for bin in build/QuikTerm.app/Contents/MacOS/*; do
+            info=$(codesign -dv --verbose=4 "$bin" 2>&1)
+            echo "$info" | grep -q "Authority=Developer ID Application" \
+              || { echo "error: $bin is not Developer ID signed"; exit 1; }
+            echo "$info" | grep -q "flags=.*runtime" \
+              || { echo "error: $bin lacks the hardened runtime"; exit 1; }
+          done
 
       - name: Notarize and staple
         env:
