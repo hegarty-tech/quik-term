@@ -47,15 +47,27 @@
      bottom-to-top, the accent bar is pinned to the cell's outer edge, and
      the close button stacks under the label rather than beside it, which is
      what the desktop draws. */
+  /* Sized to the desktop's own strip so a remote view sitting beside local
+     tabs does not read as a different app: TabBarView.thickness is 30,
+     TabItemView.cross 22, maxExtent 160, font 11. `font: inherit` on `.tab`
+     would otherwise pull the 13px body font. Touch keeps the roomier
+     metrics below — 30px is far under a usable tap target, and the iPad
+     runs this same client. */
   #tabs.vertical { flex-direction: column; align-items: stretch;
-    overflow-x: hidden; overflow-y: auto; padding: 8px 6px; width: 52px;
+    overflow-x: hidden; overflow-y: auto; padding: 4px 3px; width: 30px;
     box-sizing: border-box; }
   #tabs.vertical .tab, #tabs.vertical .tab-new { flex-direction: column;
-    align-items: center; justify-content: flex-start; gap: 8px;
-    padding: 10px 4px; position: relative; }
+    align-items: center; justify-content: flex-start; gap: 5px;
+    padding: 6px 2px; position: relative; font-size: 11px; }
   #tabs.vertical .tab-label { writing-mode: vertical-rl;
     transform: rotate(180deg); overflow: hidden; text-overflow: ellipsis;
-    max-height: 150px; }
+    max-height: 160px; }
+  @media (pointer: coarse) {
+    #tabs.vertical { padding: 8px 6px; width: 52px; }
+    #tabs.vertical .tab, #tabs.vertical .tab-new { gap: 8px; padding: 10px 4px;
+      font-size: 13px; }
+    #tabs.vertical .tab-label { max-height: 150px; }
+  }
   #tabs.vertical .tab .tab-color { position: absolute; top: 4px; bottom: 4px;
     width: 3px; height: auto; min-height: 0; align-self: auto; }
   #app.strip-left #tabs.vertical .tab .tab-color { left: 3px; }
