@@ -178,6 +178,16 @@
   "176": "Phase",
   "177": "TabCustomNameTests",
   "178": "MainQueueScheduler",
+  "179": "ControlRequest",
+  "180": "PtySessionLifecycleTests",
   "181": "SmokeTests.swift",
-  "182": "NotificationPoster.swift"
+  "182": "NotificationPoster.swift",
+  "183": ".buildMenu",
+  "184": ".handle",
+  "185": ".run",
+  "186": "StubPeer",
+  "187": "RemotePaletteTests",
+  "188": "OverrideRejection",
+  "189": ".performDragOperation",
+  "190": "Phase"
 }
