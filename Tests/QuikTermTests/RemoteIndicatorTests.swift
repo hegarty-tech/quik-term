@@ -152,6 +152,37 @@ final class RemoteIndicatorTests: XCTestCase {
         XCTAssertNotNil(TabItemView.remoteMark(color: .labelColor))
     }
 
+    // MARK: - The tab strip label drops the peer prefix
+
+    /// The fix under test: the strip already has `remote`'s glyph to say
+    /// "this tab is on another machine" (see the tests above), so repeating
+    /// "studio · " in the label only costs the one thing that tells two
+    /// mirrored tabs apart — the peer's own tab title — on a bar that can be
+    /// 30pt wide with the label rotated. `displayTitle` (below) is untouched:
+    /// it is what `quikterm list`, notifications, and the palette read, and
+    /// none of those has a glyph to lean on instead.
+    func testAMirroredTabsStripLabelDropsThePeerPrefix() {
+        XCTAssertEqual(manager.tabs[1].tabStripLabel, "build",
+                       "the strip label is the peer's tab title, unprefixed")
+        XCTAssertEqual(manager.tabs[1].displayTitle, "studio · build",
+                       "quikterm list / notifications / the palette keep the full string")
+
+        let rendered = items(.bottom)[1].attributedLabel.string
+        XCTAssertTrue(rendered.contains("build"), "the peer's tab title still shows")
+        XCTAssertFalse(rendered.contains("studio"),
+                       "the peer prefix is gone from the strip now the glyph carries that fact")
+    }
+
+    /// Companion to the test above: the room the tab strip does not have,
+    /// the pane's title bar does, and this change leaves that strip alone —
+    /// see `testAMirroredPanesStripNamesThePeer` for the fuller case.
+    func testThePaneTitleBarStillCarriesThePeerNameAfterTheStripDropsIt() throws {
+        pushPanes(["%p1"])
+        let pane = try XCTUnwrap(manager.tabs[1].panes.first as? PaneContainer)
+        XCTAssertEqual(pane.titleBarRenderedTitle(), "studio · Terminal",
+                       "the pane strip still names the peer even though the tab strip lost it")
+    }
+
     // MARK: - The pane's title bar
 
     func testAMirroredPanesStripNamesThePeer() throws {

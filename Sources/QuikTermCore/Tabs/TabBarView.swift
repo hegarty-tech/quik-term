@@ -40,12 +40,18 @@ public final class TabBarView: NSView {
 
     public func update(tabs: [Tab], activeIndex: Int) {
         self.tabs = tabs.enumerated().map {
-            ($0.element.displayTitle, $0.offset == activeIndex,
+            // `tabStripLabel`, not `displayTitle`: a mirrored tab's full
+            // "<peer> · <tab>" belongs to `quikterm list`, notifications, and
+            // the palette, which have no glyph to lean on. The strip already
+            // carries `isMirrored`'s glyph, so here the peer prefix would
+            // only cost the tab's own name — often the whole label on a
+            // narrow, rotated vertical bar.
+            ($0.element.tabStripLabel, $0.offset == activeIndex,
              $0.element.color, $0.element.needsAttention,
              // The one signal that a tab's panes execute on another machine.
-             // Deliberately not derived from the title: `displayTitle` for a
-             // mirror is "<peer> · <tab>", and matching on a separator the
-             // peer's own title is free to contain would mark local tabs too.
+             // Deliberately not derived from the title: the peer's own title
+             // is free to contain " · " too, so matching on it would mark
+             // local tabs remote as easily as it would strip a real prefix.
              $0.element.isMirrored)
         }
         rebuild()

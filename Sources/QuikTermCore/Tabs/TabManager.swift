@@ -328,9 +328,13 @@ public final class Tab {
         view.subviews.forEach(walk)
     }
 
-    /// Label shown in the tab bar: the user-chosen name when the tab was
-    /// saved with one, else just the current directory's name — never
-    /// the user@host shell title.
+    /// The user-chosen name when the tab was saved with one, else just the
+    /// current directory's name — never the user@host shell title. Feeds
+    /// `quikterm list`, `TabInfo.title` on the wire, the command palette's
+    /// current-tab name, and the pre-filled name when saving a tab — every
+    /// consumer that has no glyph of its own to lean on, so a mirrored tab's
+    /// "<peer> · <tab>" carries its own disambiguation. The TAB STRIP is the
+    /// one exception: see `tabStripLabel`.
     public var displayTitle: String {
         if let customName, !customName.isEmpty {
             return customName
@@ -368,6 +372,31 @@ public final class Tab {
             }
         }
         return "Terminal"
+    }
+
+    /// Label shown in the TAB STRIP specifically — `displayTitle` everywhere
+    /// else, but a mirrored tab drops the "<peer> · " prefix here.
+    ///
+    /// **Why the strip alone.** The strip already carries a glyph marking a
+    /// mirrored tab (`TabBarView.update`'s `isMirrored`), and on a narrow
+    /// vertical bar with the label rotated, that prefix is often the only
+    /// thing truncation leaves on screen — costing the tab's own name, the
+    /// one piece of text that tells two mirrored tabs apart, to repeat a fact
+    /// the glyph already states. `displayTitle` keeps the full string for
+    /// every consumer that has no glyph to lean on instead — see its doc.
+    ///
+    /// Strips the *known* prefix (`peerName` + " · ") rather than splitting
+    /// on the separator, for the same reason `TabBarView.update` computes
+    /// `isMirrored` from `Tab.mirror` and not from the title: the peer's own
+    /// tab title is free to contain " · " too, and only the exact prefix
+    /// this host wrote is safe to remove.
+    public var tabStripLabel: String {
+        if let customName, !customName.isEmpty {
+            return customName
+        }
+        guard isMirrored, let peerName = mirror?.peerName else { return displayTitle }
+        let prefix = "\(peerName) · "
+        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
     }
 
     private static func directoryLabel(_ path: String) -> String {
