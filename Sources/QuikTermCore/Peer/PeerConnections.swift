@@ -179,6 +179,7 @@ final class PeerConnections {
         lock.lock()
         connection.add(made.host)
         let state = lastState[key]
+        let snapshot = lastSessions[key]
         lock.unlock()
         // The state as it stands, not only the next transition: a mirror
         // opened onto a connection that is already retrying would otherwise
@@ -186,10 +187,39 @@ final class PeerConnections {
         // every caller of this is (`AppDelegate.openMirroredTab`), and so is
         // everything else that draws.
         if let state { made.host.showConnectionState(state) }
+        // The peer's tabs as they were last known, replayed inline, for the
+        // same reason and in the same style as the state above — and it is
+        // this that makes a mirror opened from the picker render at all.
+        //
+        // The peer sends `sessions` unbidden exactly ONCE per connection,
+        // right after `authed`. A mirror that mints its own socket gets that
+        // push and builds its panes from it. A mirror that joins a socket
+        // something else already started — the picker's browse, or a sibling
+        // mirrored tab — does not: that one push was spent, at a moment when
+        // this host did not exist to receive it. `start()` below latches, so
+        // there is no reconnection either, and no `.live` transition left to
+        // wait on. Without this the tab sat in the strip as a dead rectangle
+        // with a single `PlaceholderPaneView` and no cwd, until the peer
+        // happened to broadcast a change or the app was relaunched.
+        //
+        // Inline rather than hopped because the host is fully built by now,
+        // which is the same reason `showConnectionState` is inline here and
+        // hopped in `browse`. Deterministic, and it works with the socket
+        // down, which the `list` below cannot be.
+        if let snapshot { made.host.apply(snapshot) }
         // After registration: `start()` can go live on the client's own queue
         // before this line returns, and the `sessions` push that follows must
         // find the host already listening.
         connection.client.start()
+        // And ask, in case the snapshot above is stale or absent. Dropped
+        // silently by `PeerClient.send` when the socket is not upgraded yet —
+        // which is exactly the case where the free post-auth push is still
+        // coming, so nothing is lost either way. The same defence, and the
+        // same reasoning, as `AppDelegate.startPeerBrowse`'s deliberate
+        // double `list`; the browse was given it and the mirror was not,
+        // which is the whole of this bug. Costs at most one extra `sessions`
+        // per mirrored tab opened.
+        connection.client.send(.list)
         return made
     }
 
@@ -284,6 +314,7 @@ final class PeerConnections {
             // had, and would grow without bound.
             wasLive.remove(key)
             lastState.removeValue(forKey: key)
+            lastSessions.removeValue(forKey: key)
         }
         lock.unlock()
         for connection in dead.values { connection.client.stop() }
@@ -332,6 +363,16 @@ final class PeerConnections {
     /// next transition. Cleared by `prune` with the connection it describes.
     private var lastState: [String: PeerClient.State] = [:]
 
+    /// The last `sessions` each connection carried — `lastState`'s twin, and
+    /// for the same reason: a mirror that joins a connection someone else
+    /// started has already missed the one push the peer sends unbidden, so
+    /// there is nothing left to wait for. `openMirror` replays this into the
+    /// host it has just built. Cleared by `prune` with the connection it
+    /// describes: a peer mirrored again later gets a NEW socket, and letting
+    /// it inherit a snapshot of tabs that may since have closed would build
+    /// panes for shells that are gone.
+    private var lastSessions: [String: [TabInfo]] = [:]
+
     /// Keys whose `openMirror` is still running. See that method's invariant.
     private var opening: Set<String> = []
 
@@ -342,6 +383,10 @@ final class PeerConnections {
             // because the main queue is FIFO.
             DispatchQueue.main.async {
                 guard let self else { return }
+                // Recorded before the fan-out, so a mirror opened from inside
+                // one of the callbacks below — which is exactly what the
+                // picker does — sees this push rather than the one before it.
+                self.noteSessions(tabs, key: key)
                 for host in self.hosts(key: key) { host.apply(tabs) }
                 // The picker, when one is open on this peer. **After** the
                 // hosts: one push can both drive an existing mirror and
@@ -396,6 +441,19 @@ final class PeerConnections {
         let seen = wasLive.contains(key)
         wasLive.insert(key)
         return seen
+    }
+
+    /// Records the peer's tabs against the connection that carried them.
+    ///
+    /// Nothing is recorded for a key `prune` has already dropped, for exactly
+    /// the reason `noteState` gives: a push is in flight the whole time it is
+    /// hopping to main, so one can land after its connection was stopped and
+    /// removed — and resurrecting an entry here would hand the peer's *next*,
+    /// brand-new socket a snapshot of tabs from the old one.
+    private func noteSessions(_ tabs: [TabInfo], key: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard connections[key] != nil else { return }
+        lastSessions[key] = tabs
     }
 
     private func hosts(key: String) -> [RemoteTabHost] {

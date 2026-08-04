@@ -19,12 +19,18 @@ final class RemoteTabPickerTests: XCTestCase {
     private var base: URL!
     private var clients: [FakePeerConnection] = []
     private var savedTimeout: TimeInterval = 10
+    /// The tabs every connection this delegate builds will serve, the way the
+    /// real peer serves them: free once after the first `start()`, and on
+    /// `list` thereafter. Nil leaves the doubles as bare recorders, which is
+    /// what the tests that script a push at a time want.
+    private var scriptedPeerTabs: [TabInfo]?
 
     override func setUp() {
         super.setUp()
         base = FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
         clients = []
+        scriptedPeerTabs = nil
         savedTimeout = AppDelegate.peerTabCreateTimeout
     }
 
@@ -59,6 +65,7 @@ final class RemoteTabPickerTests: XCTestCase {
             peers: delegate.peerStore, tokens: delegate.peerTokens,
             makeClient: { [weak self] _, _ in
                 let client = FakePeerConnection()
+                client.peerTabs = self?.scriptedPeerTabs
                 self?.clients.append(client)
                 return client
             })
@@ -79,10 +86,24 @@ final class RemoteTabPickerTests: XCTestCase {
 
     /// Lets everything `PeerConnections` hopped to main actually run.
     /// Deadline-bounded: no test here may hang.
+    ///
+    /// **Drained to quiescence, not once — and that is load-bearing.** A push
+    /// arrives on main, the handler answers it, the answer hops to main
+    /// again; one round leaves the tail of that chain sitting on the queue.
+    /// Which sounds harmless and is not: an undelivered `sessions` still
+    /// parked when the next line of a test opens a mirror gets fanned out to
+    /// the host that mirror just registered, and the tab renders — fed by the
+    /// harness's own lag, from a push production had already spent seconds
+    /// earlier. That is exactly the blank-mirror bug being papered over by
+    /// the double meant to expose it, and it is how
+    /// `testAMirrorOpenedOntoAnAlreadyLiveConnectionIsFed` passed against
+    /// unfixed code the first time it was run.
     private func drainMain() {
-        let done = expectation(description: "main queue drained")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 2)
+        for _ in 0..<4 {
+            let done = expectation(description: "main queue drained")
+            DispatchQueue.main.async { done.fulfill() }
+            wait(for: [done], timeout: 2)
+        }
     }
 
     private func client(_ index: Int) throws -> FakePeerConnection {
@@ -92,16 +113,25 @@ final class RemoteTabPickerTests: XCTestCase {
 
     /// A delegate with one peer stored and its token in the (in-memory)
     /// Keychain double, plus the picker open on that peer's tab list.
+    ///
+    /// **The tabs are given to the peer, not to the picker.** This used to
+    /// hand-feed `fire(.sessions(tabs))` here, which quietly meant every test
+    /// below started from a connection whose one free post-auth push had been
+    /// *delivered by the test* rather than spent by the browse. Production
+    /// spends it: by the time the user picks a row, the socket is live and
+    /// that push is gone. Scripting the server instead is what makes the
+    /// difference visible — see
+    /// `testAMirrorOpenedOntoAnAlreadyLiveConnectionIsFed`.
     private func browsing(_ delegate: AppDelegate,
                           tabs: [TabInfo]) throws -> (Peer, PeerPickerView) {
         let peer = delegate.peerStore.add(name: "studio", origin: Self.origin)
         delegate.peerTokens.setToken(Self.token, for: Self.origin)
+        scriptedPeerTabs = tabs
         delegate.addRemoteTab()
         let picker = try XCTUnwrap(delegate.peerPicker)
         // Through the row, not through the API: the picker's own callback
         // wiring is part of what is under test.
         try run(row: "studio", in: picker)
-        try client(0).fire(.sessions(tabs, edge: nil))
         drainMain()
         return (peer, picker)
     }
@@ -344,6 +374,85 @@ final class RemoteTabPickerTests: XCTestCase {
         XCTAssertTrue(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString),
                       "the mirror's connection was pruned out from under it")
         XCTAssertNil(delegate.peerBrowse, "the picker's hold must be released")
+    }
+
+    /// **The blank-mirror regression.** Everything above proves the mirror is
+    /// *built*; this proves it is *fed*, which is a different claim and the
+    /// one production kept failing.
+    ///
+    /// The peer sends `sessions` unbidden exactly once per connection, right
+    /// after `authed`. The picker's browse spends that push — at a moment
+    /// when no host exists to receive it. When the user then picks a row,
+    /// `openMirror` joins that same live connection, so `start()` latches to a
+    /// no-op and there is no transition left to wait for. Unless the mirror
+    /// *asks* (or is handed the snapshot the browse already had), it waits
+    /// for a push that has already happened: a tab in the strip with one
+    /// placeholder pane, no cwd and not one byte of output — until the app is
+    /// relaunched.
+    ///
+    /// **The load-bearing part of this test is what is missing from it:**
+    /// there is no `fire(...)` after the pick. Every test that predated it fed
+    /// one, which is exactly why 1101 of them passed while the feature was
+    /// broken on the user's machine.
+    func testAMirrorOpenedOntoAnAlreadyLiveConnectionIsFed() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [
+            peerTab("@1", title: "build"),
+            peerTab("@2", title: "logs", panes: ["%1", "%2"]),
+        ])
+        let connection = try client(0)
+        // The premise: the browse already spent this connection's one free
+        // push, so the mirror below is opening onto a live socket.
+        XCTAssertTrue(connection.deliveredPostAuthSessions)
+
+        try run(row: "logs", in: picker)
+        drainMain()
+
+        let host = try XCTUnwrap(delegate.tabManager.tabs.compactMap(\.mirror).first)
+        XCTAssertNotNil(host.controller.streamID(forPeerPane: "%1"),
+                        "the mirror never attached a stream — a dead rectangle")
+        XCTAssertNotNil(host.controller.streamID(forPeerPane: "%2"))
+        XCTAssertEqual(Set(connection.sentAttachTargets()), ["%1", "%2"],
+                       "no attach means nothing can ever render in the mirror")
+    }
+
+    /// The same mechanism with no picker in it at all, which is why the fix
+    /// belongs in `openMirror` and not in the picker: the *second* mirror of a
+    /// peer rides the first one's socket, and that socket's free push was
+    /// spent building the first.
+    func testASecondMirrorOnTheSamePeerIsFedToo() throws {
+        let delegate = makeDelegate()
+        let (peer, picker) = try browsing(delegate, tabs: [
+            peerTab("@1", title: "build"),
+            peerTab("@2", title: "logs", panes: ["%1", "%2"]),
+        ])
+        try run(row: "build", in: picker)
+        drainMain()
+
+        let second = delegate.openMirroredTab(peer: peer, peerTabID: "@2",
+                                              peerTabTitle: "logs")
+        drainMain()
+
+        XCTAssertEqual(clients.count, 1, "both mirrors share one socket")
+        XCTAssertNotNil(second.host.controller.streamID(forPeerPane: "%1"))
+        XCTAssertNotNil(second.host.controller.streamID(forPeerPane: "%2"))
+    }
+
+    /// The other half of the diagnosis, kept as a test because it is what
+    /// made the bug survivable in the field: a blank mirror came alive the
+    /// instant anything changed on the peer. The broadcast path was never
+    /// broken — only the joining-a-live-socket path was.
+    func testAChangeOnThePeerReachesAMirrorOpenedFromThePicker() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [peerTab("@1", title: "build")])
+        try run(row: "build", in: picker)
+        drainMain()
+
+        try client(0).peerChanged(to: [peerTab("@1", title: "build", panes: ["%1", "%7"])])
+        drainMain()
+
+        let host = try XCTUnwrap(delegate.tabManager.tabs.compactMap(\.mirror).first)
+        XCTAssertNotNil(host.controller.streamID(forPeerPane: "%7"))
     }
 
     /// The tab's own title reaches the tab bar, so a mirror is identifiable

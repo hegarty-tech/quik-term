@@ -132,15 +132,90 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// for the reconnect to be brought forward.
     private(set) var retries = 0
 
-    func start() { started = true }
-    func stop() { stopped = true }
+    // MARK: - The scripted peer
+    //
+    // **Why this exists, and what it is for.** For three rounds this double
+    // was a pure recorder: `start()` set a flag and nothing else, so the test
+    // *was* the server — a push existed only where an author wrote `fire`.
+    // That made the one production fact which separates the two ways a mirror
+    // is opened structurally invisible:
+    //
+    //   a FRESH socket is handed a `sessions` push for free, immediately
+    //   after `authed` (`RemoteBroker`); a socket that is ALREADY live is
+    //   not, because that one push has already been spent.
+    //
+    // With no model of it, opening a mirror on a new connection and opening
+    // one on a connection the picker's browse had already started looked
+    // identical, and both "worked" because the author hand-fed a push to
+    // each. Production disagreed: the picker's mirror rendered nothing.
+    //
+    // So this now behaves like the peer. Set `peerTabs` and the connection
+    // serves them the way `RemoteBroker` does — **once** after the first
+    // `start()`, and thereafter only when asked with `list`. Leave it nil and
+    // the double is the old recorder, which is what the tests that script
+    // their own pushes frame by frame still want.
+
+    /// The tabs this peer has, or nil for "no server — this test drives the
+    /// pushes itself".
+    var peerTabs: [TabInfo]?
+
+    /// True once the (modelled) socket is upgraded, which is what makes a
+    /// `list` answerable. `PeerClient.send` drops a frame written before
+    /// then, so an unstarted connection must swallow one here too.
+    private(set) var live = false
+
+    /// Whether the free post-auth `sessions` has been spent. **Once per
+    /// connection, ever** — that is the whole point of this type.
+    private(set) var deliveredPostAuthSessions = false
+
+    /// Latches exactly as `PeerClient.start` does (`guard !self.started`):
+    /// `PeerConnections` calls this for every mirror and every browse opened
+    /// on a peer, and only the first one is a connection.
+    func start() {
+        guard !started else { return }
+        started = true
+        guard peerTabs != nil else { return }
+        // The order the peer uses: the socket comes up, then `authed`, then
+        // the one unbidden `sessions`.
+        live = true
+        fire(.live)
+        deliveredPostAuthSessions = true
+        fire(.sessions(peerTabs ?? [], edge: nil))
+    }
+
+    func stop() { stopped = true; live = false }
     func retryNow() { retries += 1 }
+
+    /// Records, then answers as the peer would. `list` is the only client
+    /// message that has a reply, and a peer that is not up cannot send one.
+    override func send(_ message: RemoteClientMessage) {
+        super.send(message)
+        guard case .list = message, live, let tabs = peerTabs else { return }
+        fire(.sessions(tabs, edge: nil))
+    }
+
+    /// Something happened at the peer's own desk — a rename, a split, a new
+    /// tab — and the peer broadcast it. Only a live socket can.
+    func peerChanged(to tabs: [TabInfo]) {
+        peerTabs = tabs
+        guard live else { return }
+        fire(.sessions(tabs, edge: nil))
+    }
 
     /// `PeerClient` fires its callbacks on its own serial queue; these fire
     /// on the caller's thread, which for these tests is main. What matters to
     /// the code under test is that `PeerConnections` does its own hop, which
     /// it does either way.
-    func fire(_ message: RemoteServerMessage) { onMessage?(message) }
+    ///
+    /// A `sessions` push **is** the peer's state, so firing one moves the
+    /// scripted server with it. Without that a test that pushed a new tab by
+    /// hand would leave the server answering the next `list` with the tabs
+    /// from before it — a peer that contradicts its own broadcast, which is
+    /// not a failure any real peer can produce.
+    func fire(_ message: RemoteServerMessage) {
+        if case .sessions(let tabs, _) = message, peerTabs != nil { peerTabs = tabs }
+        onMessage?(message)
+    }
     func fire(streamId: UInt8, _ data: Data) { onBinary?(streamId, data) }
     func fire(_ state: PeerClient.State) { onStateChange?(state) }
 }
