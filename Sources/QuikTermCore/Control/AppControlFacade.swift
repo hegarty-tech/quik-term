@@ -294,6 +294,19 @@ final class AppControlFacade: AppFacade {
         switch resolvePane(pane) {
         case .failure(let failure): return failure
         case .success(let target):
+            // `quikterm name-pane` with no `--pane` resolves LIVE to whatever
+            // is focused, which can be a mirrored pane — the same live-nil
+            // hazard `run` and `changeDirectory` guard. Here it becomes a
+            // routing decision rather than a denial, exactly as
+            // `isMirroredPane`'s note predicted: the peer owns a mirrored
+            // pane's title, so the rename goes to it and the local title
+            // changes when the peer's `sessions` push says so. Writing it
+            // here as well would make this a second writer of state that has
+            // one, and the push would flip it back a moment later.
+            if let host = mirroredHost(of: target) {
+                host.requestRename(pane: target, name: name)
+                return nil
+            }
             guard let container = target as? PaneContainer else {
                 return ControlFailure(code: .notFound, message: "pane has no title bar")
             }
@@ -303,8 +316,23 @@ final class AppControlFacade: AppFacade {
         }
     }
 
+    /// The mirror owning `pane`, or nil for an ordinary local pane. Keyed on
+    /// the TAB, so it also covers the placeholder window (see
+    /// `isMirroredPane`) where the pane itself has no surface to ask.
+    private func mirroredHost(of pane: NSView) -> RemoteTabHost? {
+        tabManager.tab(for: pane)?.mirror
+    }
+
     func titleTab(_ tab: String, title: String) -> ControlFailure? {
         guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
+        // Routed, not written — see `namePane`. Sharper here than for a pane:
+        // `customName` WINS over `Tab.title`, and the mirror only ever writes
+        // `title`, so a local rename of a mirrored tab would mask the peer's
+        // own title permanently rather than until the next push.
+        if let host = target.mirror {
+            host.requestTabRename(title)
+            return nil
+        }
         target.customName = title
         tabManager.onChange?() // repaint the tab bar
         persist()
@@ -318,6 +346,11 @@ final class AppControlFacade: AppFacade {
         switch resolvePane(pane) {
         case .failure(let failure): return failure
         case .success(let target):
+            // Routed, not written — see `namePane`.
+            if let host = mirroredHost(of: target) {
+                host.requestColor(pane: target, color: resolved)
+                return nil
+            }
             guard let container = target as? PaneContainer else {
                 return ControlFailure(code: .notFound, message: "pane has no title bar")
             }
@@ -332,6 +365,11 @@ final class AppControlFacade: AppFacade {
             return ControlFailure(code: .notFound, message: "no colour \(color ?? "")")
         }
         guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
+        // Routed, not written — see `namePane`.
+        if let host = target.mirror {
+            host.requestTabColor(resolved)
+            return nil
+        }
         target.color = resolved
         persist()
         return nil

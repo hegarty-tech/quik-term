@@ -184,11 +184,16 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         return true
     }
 
-    /// The tab's own colour. Always handled: the tab this host owns is the
-    /// peer's tab by definition, so there is no "not mine" case.
+    /// The tab's own title and colour. Always handled: the tab this host owns
+    /// is the peer's tab by definition, so there is no "not mine" case.
     func requestTabColor(_ color: TabColor?) {
         guard !closed else { return }
         controller.requestColor(target: controller.peerTabID, color: color?.rawValue)
+    }
+
+    func requestTabRename(_ title: String) {
+        guard !closed else { return }
+        controller.requestRename(target: controller.peerTabID, name: title)
     }
 
     /// A finished divider drag on one of this mirror's splits — wired by

@@ -220,6 +220,78 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
         XCTAssertTrue(client.isOpen)
     }
 
+    // MARK: - The CLI's own local edits (Task 14)
+
+    /// `quikterm name-pane build` with no `--pane` resolves LIVE to whatever
+    /// is focused — the same nil-target hazard as `run`, reached from this
+    /// Mac's own CLI rather than from the wire. `isMirroredPane`'s note said
+    /// this refusal would become a routing decision once a task sent these to
+    /// the peer; this is that task.
+    func testTheCLIRenamingAFocusedMirroredPaneAsksThePeer() throws {
+        manager.select(index: 1)
+        let pane = try XCTUnwrap(manager.tabs[1].panes[0] as? PaneContainer)
+
+        XCTAssertNil(facade.namePane(nil, name: "build"))
+
+        XCTAssertTrue(peerClient.sent.contains(.rename(target: "%p1", name: "build")))
+        XCTAssertNil(pane.customTitle,
+                     "the title changes when the peer pushes it, not before")
+    }
+
+    func testTheCLIColouringAFocusedMirroredPaneAsksThePeer() throws {
+        manager.select(index: 1)
+        let pane = try XCTUnwrap(manager.tabs[1].panes[0] as? PaneContainer)
+
+        XCTAssertNil(facade.colorPane(nil, color: "green"))
+
+        XCTAssertTrue(peerClient.sent.contains(.setColor(target: "%p1", color: "green")))
+        XCTAssertNil(pane.color, "the colour changes when the peer pushes it, not before")
+    }
+
+    /// Tab-level, where a local write is worse than a flicker: `customName`
+    /// WINS over `Tab.title`, and the mirror only ever writes `title`, so a
+    /// local rename would mask the peer's title for good.
+    func testTheCLIRenamingAMirroredTabAsksThePeer() {
+        let id = facade.listTabs()[1].id
+
+        XCTAssertNil(facade.titleTab(id, title: "deploy"))
+
+        XCTAssertTrue(peerClient.sent.contains(.rename(target: "@1", name: "deploy")))
+        XCTAssertNil(manager.tabs[1].customName,
+                     "nothing may mask the peer's own title locally")
+    }
+
+    func testTheCLIColouringAMirroredTabAsksThePeer() {
+        let id = facade.listTabs()[1].id
+
+        XCTAssertNil(facade.colorTab(id, color: "teal"))
+
+        XCTAssertTrue(peerClient.sent.contains(.setColor(target: "@1", color: "teal")))
+        XCTAssertNil(manager.tabs[1].color)
+    }
+
+    /// And the ordinary case the routing sits in front of is untouched.
+    func testTheCLIStillRenamesAndColoursOrdinaryPanesLocally() throws {
+        manager.select(index: 0)
+        let pane = try XCTUnwrap(manager.tabs[0].panes[0] as? PaneContainer)
+        let id = facade.listTabs()[0].id
+
+        XCTAssertNil(facade.namePane(nil, name: "local"))
+        XCTAssertNil(facade.colorPane(nil, color: "blue"))
+        XCTAssertNil(facade.titleTab(id, title: "work"))
+        XCTAssertNil(facade.colorTab(id, color: "red"))
+
+        XCTAssertEqual(pane.customTitle, "local")
+        XCTAssertEqual(pane.color, .blue)
+        XCTAssertEqual(manager.tabs[0].customName, "work")
+        XCTAssertEqual(manager.tabs[0].color, .red)
+        XCTAssertTrue(peerClient.sent.allSatisfy {
+            if case .rename = $0 { return false }
+            if case .setColor = $0 { return false }
+            return true
+        }, "and no peer hears about it")
+    }
+
     /// The guards must not break the ordinary case they sit in front of: the
     /// same three verbs on the same nil-target stream, with an ORDINARY pane
     /// focused, still work.
