@@ -109,6 +109,15 @@ final class RemoteTabPickerTests: XCTestCase {
     /// Selects the row with this name and activates it, so a test travels the
     /// same path a return key does — selection, `runSelected`, and whatever
     /// `ensurePeerPicker` wired to it.
+    /// Types into the filter field the way AppKit does — through the
+    /// `NSTextFieldDelegate` callback, not through a private `refilter`.
+    private func typeFilter(_ query: String, in picker: PeerPickerView) {
+        picker.searchField.stringValue = query
+        picker.controlTextDidChange(
+            Notification(name: NSControl.textDidChangeNotification,
+                         object: picker.searchField))
+    }
+
     private func run(row name: String, in picker: PeerPickerView) throws {
         let index = try XCTUnwrap(
             picker.entries.firstIndex { $0.name == name },
@@ -261,6 +270,25 @@ final class RemoteTabPickerTests: XCTestCase {
         XCTAssertEqual(picker.mode, .tabs)
         XCTAssertEqual(delegate.peerBrowse?.peer.name, "studio")
         XCTAssertEqual(clients.count, 1, "the peer's connection was never built")
+        // Handed over, so the field lets it go — the view's own claim about
+        // where the token lives, made true at the call site.
+        XCTAssertEqual(picker.tokenField.stringValue, "")
+    }
+
+    /// But a *rejected* address keeps it: re-pasting a 64-character token to
+    /// fix a typo somewhere else would be its own small cruelty.
+    func testARejectedAddressKeepsTheTokenTheUserPasted() throws {
+        let delegate = makeDelegate()
+        delegate.addRemoteTab()
+        let picker = try XCTUnwrap(delegate.peerPicker)
+        picker.beginAddPeer()
+        picker.addressField.stringValue = "studio.example"
+        picker.tokenField.stringValue = Self.token
+        picker.saveForm()
+        XCTAssertEqual(picker.tokenField.stringValue, Self.token)
+        // …and dismissing still takes it away.
+        picker.dismiss()
+        XCTAssertEqual(picker.tokenField.stringValue, "")
     }
 
     // MARK: - Step 3: the tab picker
@@ -401,6 +429,51 @@ final class RemoteTabPickerTests: XCTestCase {
                        ["@10"])
     }
 
+    /// **A dead end in the one branch that exists to avoid guessing.**
+    /// "New tab" is offered unfiltered (it must be — filtering it away would
+    /// make it unreachable the moment you typed), so a user can narrow the
+    /// list to `log`, arrow up to "New tab" and pick it. If the filter
+    /// survived into the ambiguity prompt, they would be told to pick between
+    /// two tabs *neither of which is on screen*.
+    func testTheAmbiguityPromptIsNeverHiddenByAStaleFilter() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [
+            peerTab("@1", title: "logs"), peerTab("@2", title: "build"),
+        ])
+        typeFilter("log", in: picker)
+        XCTAssertEqual(picker.entries.map(\.name), ["New tab", "logs"],
+                       "the filter is not actually narrowing anything")
+        try run(row: "New tab", in: picker)
+
+        try client(0).fire(.sessions([peerTab("@1", title: "logs"),
+                                      peerTab("@2", title: "build"),
+                                      peerTab("@9", title: "zsh"),
+                                      peerTab("@10", title: "zsh")], edge: nil))
+        drainMain()
+
+        XCTAssertTrue(picker.status.contains("pick the one you meant"), picker.status)
+        let names = picker.entries.map(\.name)
+        XCTAssertEqual(names.filter { $0 == "zsh" }.count, 2,
+                       "the rows the user is being asked to choose between are "
+                       + "hidden by the stale filter: \(names)")
+        XCTAssertEqual(picker.searchField.stringValue, "")
+    }
+
+    /// The filter is *kept* on an ordinary push, though: re-typing it on every
+    /// title change on the peer would be unusable.
+    func testAnOrdinaryPushKeepsTheFilterTheUserTyped() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [
+            peerTab("@1", title: "logs"), peerTab("@2", title: "build"),
+        ])
+        typeFilter("log", in: picker)
+        try client(0).fire(.sessions([peerTab("@1", title: "logs"),
+                                      peerTab("@2", title: "build (2)")], edge: nil))
+        drainMain()
+        XCTAssertEqual(picker.searchField.stringValue, "log")
+        XCTAssertEqual(picker.entries.map(\.name), ["New tab", "logs"])
+    }
+
     func testTheAmbiguousRowsAreMarkedSoTheyCanBeToldApart() throws {
         let delegate = makeDelegate()
         let (_, picker) = try browsing(delegate, tabs: [peerTab("@1", title: "build")])
@@ -429,6 +502,58 @@ final class RemoteTabPickerTests: XCTestCase {
         XCTAssertTrue(picker.status.contains("has not reported a new tab"), picker.status)
         // The list from before the create is still there to act on.
         XCTAssertEqual(picker.entries.map(\.name), ["New tab", "build"])
+    }
+
+    /// The twin of the ambiguity dead end: "pick one below" is a promise that
+    /// everything is below, and a filter typed before the create would break
+    /// it just as completely.
+    func testTheTimeoutMessageIsNeverHiddenByAStaleFilter() throws {
+        AppDelegate.peerTabCreateTimeout = 0.05
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [peerTab("@1", title: "build")])
+        typeFilter("zzz", in: picker)
+        XCTAssertEqual(picker.entries.map(\.name), ["New tab"],
+                       "the filter is not actually narrowing anything")
+        try run(row: "New tab", in: picker)
+
+        let said = expectation(description: "the picker gave up")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { said.fulfill() }
+        wait(for: [said], timeout: 2)
+
+        XCTAssertTrue(picker.status.contains("pick one below"), picker.status)
+        XCTAssertEqual(picker.entries.map(\.name), ["New tab", "build"],
+                       "told to pick from a list the stale filter emptied")
+        XCTAssertEqual(picker.searchField.stringValue, "")
+    }
+
+    /// The rows are a live list the user can act on during the create window,
+    /// so a tab the peer *closes* in that window must leave it — a frozen
+    /// list would offer a dead id to mirror.
+    func testATabClosingDuringTheCreateWindowLeavesTheList() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [
+            peerTab("@1", title: "build"), peerTab("@2", title: "logs"),
+        ])
+        try run(row: "New tab", in: picker)
+        XCTAssertTrue(picker.status.contains("creating a tab"), picker.status)
+
+        // The peer closed "logs". No new tab, so this is still `.waiting`.
+        try client(0).fire(.sessions([peerTab("@1", title: "build")], edge: nil))
+        drainMain()
+
+        XCTAssertEqual(picker.entries.map(\.name), ["New tab", "build"],
+                       "a tab the peer closed is still offered")
+        XCTAssertEqual(delegate.pendingPeerTabCreate, ["@1", "@2"],
+                       "the create's own baseline must not move")
+        XCTAssertTrue(picker.status.contains("creating a tab"), picker.status)
+        XCTAssertEqual(delegate.tabManager.tabs.compactMap(\.mirror).count, 0)
+
+        // And the create still resolves against the untouched baseline.
+        try client(0).fire(.sessions([peerTab("@1", title: "build"),
+                                      peerTab("@9", title: "zsh")], edge: nil))
+        drainMain()
+        XCTAssertEqual(delegate.tabManager.tabs.compactMap(\.mirror).map(\.peerTabID),
+                       ["@9"])
     }
 
     /// A push that lands *after* the timeout fired must not mirror anything:

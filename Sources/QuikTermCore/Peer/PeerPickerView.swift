@@ -275,6 +275,14 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
     }
 
     /// Step two, answered: the peer's tabs, with "New tab" on top.
+    ///
+    /// The filter the user typed **survives an ordinary push** on purpose:
+    /// `sessions` is broadcast for every change on the peer, and clearing the
+    /// field on each one would rip the query out from under someone still
+    /// typing it.
+    ///
+    /// It does **not** survive `newIDs`. See `clearFilter` — those are the
+    /// rows the user is being asked to choose between.
     func presentTabs(peer: Peer, tabs: [TabInfo],
                      newIDs: Set<String> = [], status: String = "") {
         self.peer = peer
@@ -284,8 +292,33 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
         self.status = status
         mode = .tabs
         titleLabel.stringValue = peer.name
+        // Inside `presentTabs`, not at the one call site that passes `newIDs`
+        // today, so a later caller cannot reintroduce the dead end by
+        // forgetting it.
+        if !newIDs.isEmpty { searchField.stringValue = "" }
         refilter()
         show()
+    }
+
+    /// Drops whatever the user typed into the filter.
+    ///
+    /// **The rule this exists for: when the picker asks the user to pick,
+    /// every candidate must be on screen.** "New tab" is deliberately offered
+    /// unfiltered — filtering it away would make it unreachable the moment
+    /// you typed anything — so a filtered list is exactly the state a user
+    /// can be in when they trigger the `.ambiguous` branch, and the two
+    /// brand-new tabs it asks them to choose between are the rows most likely
+    /// not to match a query typed before they existed. Being told to pick
+    /// between two things that are not on screen is a dead end, and it would
+    /// land on the one path where guessing was ruled out.
+    ///
+    /// Called from `presentTabs` when `newIDs` is non-empty, and from the
+    /// `create-tab` timeout, whose message ("pick one below") makes exactly
+    /// the same promise.
+    func clearFilter() {
+        guard !searchField.stringValue.isEmpty else { return }
+        searchField.stringValue = ""
+        refilter()
     }
 
     /// The connection line only — leaves the rows alone, so a peer that goes
@@ -410,15 +443,24 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
             return
         }
         // The token string goes straight out to the caller and is never held
-        // here beyond the field, which `dismiss` clears.
+        // here beyond the field.
         let stored = onAddPeer?(nameField.stringValue.trimmingCharacters(in: .whitespaces),
                                 address, tokenField.stringValue) ?? false
         guard stored else {
+            // Deliberately NOT cleared on this path: the *address* was wrong,
+            // and making the user re-paste a 64-character token to fix a typo
+            // somewhere else would be its own small cruelty.
             showStatus("that is not an address QuikTerm can reach — "
                        + "try https://host:port or ws://host:port")
             NSSound.beep()
             return
         }
+        // Handed over, so let it go here rather than only in `dismiss`. The
+        // form is about to be replaced by the peer's tab list, and a token
+        // sitting in a hidden field until some later teardown is state with
+        // no reader — hygiene, not a leak, but the comment above says the
+        // field is the only place it lives, and this is what makes that true.
+        tokenField.stringValue = ""
         // Nothing else to do: storing the peer is what makes the caller open
         // it, and that call replaces this form.
     }

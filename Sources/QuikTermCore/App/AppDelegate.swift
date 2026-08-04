@@ -586,12 +586,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             switch NewPeerTab.resolve(knownBefore: snapshot, push: tabs) {
             case .waiting:
                 // A push provoked by something else — a title change, a
-                // divider move, a pane exiting — arriving before the peer got
+                // divider move, a pane closing — arriving before the peer got
                 // to the `create-tab`. `sessions` is broadcast for *every*
                 // change, so on a peer with anything running this is the
                 // common case, not the rare one. The create therefore stays
                 // outstanding: giving up on the first push that answers
                 // something else would abandon the wait almost every time.
+                //
+                // **The rows still update.** They are a live list the user can
+                // act on at any moment, including during this window, and a
+                // frozen one can name a tab the peer has *closed* — picking
+                // which mirrors a dead id. `pendingPeerTabCreate` is untouched
+                // (it is the create's own baseline, and the whole point is
+                // that it does not move); `knownPeerTabIDs` follows the push
+                // so a second create after a timeout diffs against what is
+                // actually there. The status is carried through, because this
+                // push is not an answer and "creating a tab on studio…" is
+                // still true.
+                knownPeerTabIDs = Set(tabs.map(\.id))
+                picker.presentTabs(peer: peer, tabs: tabs, status: picker.status)
                 return
             case .identified(let id):
                 pendingPeerTabCreate = nil
@@ -669,9 +682,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         cancelPeerTabCreateTimeout()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pendingPeerTabCreate != nil else { return }
-            // The rows are still the list from before the create, so the user
-            // has something to act on rather than a spinner that never stops.
             self.pendingPeerTabCreate = nil
+            // "pick one below" is a promise that everything is below. Same
+            // rule as the `.ambiguous` branch — see `PeerPickerView.clearFilter`
+            // — and the same dead end without it: a query that matches nothing
+            // would leave the user told to pick from an empty list.
+            self.peerPicker?.clearFilter()
             self.peerPicker?.showStatus(
                 "\(peer.name) has not reported a new tab — pick one below, or try again")
         }
