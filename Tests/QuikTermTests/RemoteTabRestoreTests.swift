@@ -325,6 +325,23 @@ final class RemoteTabRestoreTests: XCTestCase {
         XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
     }
 
+    /// The twin of the case above, on the OTHER branch of `tabsDidChange`:
+    /// closing a mirrored tab while an ordinary one remains does not take the
+    /// early return, and a prune that only ran on the empty path would leave
+    /// the peer's socket open with nothing on it.
+    func testClosingTheLastMirrorBesideAnOrdinaryTabAlsoDropsTheSocket() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        _ = delegate.tabManager.newTab(cwd: "/tmp")
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        XCTAssertTrue(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+
+        delegate.tabManager.closeTab(at: 1)
+        delegate.tabsDidChange()
+        XCTAssertEqual(delegate.tabManager.tabs.count, 1)
+        XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+    }
+
     // MARK: - Two tabs on one socket
 
     /// Stream ids belong to the *connection*, not to a tab. Two controllers
