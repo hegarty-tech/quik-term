@@ -94,6 +94,14 @@ final class RemoteTabRestoreTests: XCTestCase {
         wait(for: [done], timeout: 2)
     }
 
+    /// The connection the registry built, as a failure rather than a crash
+    /// when it built none — an index into `clients` would take the whole
+    /// suite down with it the first time a mutation broke the path.
+    private func client(_ index: Int) throws -> FakePeerConnection {
+        try XCTUnwrap(clients.indices.contains(index) ? clients[index] : nil,
+                      "the registry never built peer connection #\(index)")
+    }
+
     private func statusText(of tab: Tab) -> String? {
         tab.view.subviews
             .compactMap { $0 as? RemoteTabHost.PeerStatusLineView }
@@ -189,7 +197,7 @@ final class RemoteTabRestoreTests: XCTestCase {
         let first = makeDelegate()
         let peer = pairPeer(first)
         first.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
         XCTAssertEqual(first.tabManager.tabs[0].panes.count, 1)
         first.sessionStore.saveNow(first.snapshotSession(captureCommands: true))
@@ -210,11 +218,11 @@ final class RemoteTabRestoreTests: XCTestCase {
 
         // And it is really attached: the peer's push builds the panes again.
         XCTAssertEqual(clients.count, 2)
-        clients[1].fire(.sessions([peerTab("@7", panes: ["%9"], title: "build")], edge: nil))
+        try client(1).fire(.sessions([peerTab("@7", panes: ["%9"], title: "build")], edge: nil))
         drainMain()
         XCTAssertEqual(tab.panes.count, 1)
         XCTAssertEqual(tab.title, "studio · build")
-        XCTAssertEqual(clients[1].sentAttachTargets(), ["%9"],
+        XCTAssertEqual(try client(1).sentAttachTargets(), ["%9"],
                        "the restored mirror attaches to the peer's CURRENT pane ids")
     }
 
@@ -225,7 +233,7 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
 
         let tabs = delegate.tabManager.tabs.map { tab in
@@ -245,11 +253,11 @@ final class RemoteTabRestoreTests: XCTestCase {
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
         // The peer relaunched: same title, different id.
-        clients[0].fire(.sessions([peerTab("@9", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@9", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
 
         let tab = delegate.tabManager.tabs[0]
-        XCTAssertTrue(clients[0].sentAttaches().isEmpty,
+        XCTAssertTrue(try client(0).sentAttaches().isEmpty,
                       "a title match would have attached to a different shell")
         XCTAssertEqual(delegate.tabManager.tabs.count, 1,
                        "the tab stays: an explicable dead tab beats a vanished one")
@@ -261,12 +269,12 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.sessions([], edge: nil))
+        try client(0).fire(.sessions([], edge: nil))
         drainMain()
         XCTAssertEqual(statusText(of: delegate.tabManager.tabs[0]),
                        "that tab is no longer on studio")
 
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
         XCTAssertNil(statusText(of: delegate.tabManager.tabs[0]))
     }
@@ -331,11 +339,11 @@ final class RemoteTabRestoreTests: XCTestCase {
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@8")
         XCTAssertEqual(clients.count, 1, "one peer, one socket")
 
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build"),
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build"),
                                    peerTab("@8", panes: ["%2"], title: "logs")], edge: nil))
         drainMain()
 
-        let attaches = clients[0].sent.compactMap { message -> (String, UInt8)? in
+        let attaches = try client(0).sent.compactMap { message -> (String, UInt8)? in
             if case .attach(let target, let streamId, _, _, _) = message,
                let target { return (target, streamId) }
             return nil
@@ -405,18 +413,18 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
         let tab = delegate.tabManager.tabs[0]
         let pane = tab.panes[0]
 
-        clients[0].fire(.retrying(after: 8))
+        try client(0).fire(.retrying(after: 8))
         drainMain()
         XCTAssertEqual(statusText(of: tab), "reconnecting to studio… (retrying in 8s)")
         XCTAssertEqual(tab.panes.count, 1)
         XCTAssertTrue(tab.panes[0] === pane, "the pane — and its scrollback — was replaced")
 
-        clients[0].fire(.live)
+        try client(0).fire(.live)
         drainMain()
         XCTAssertNil(statusText(of: tab), "a live connection says nothing")
         XCTAssertTrue(tab.panes[0] === pane)
@@ -428,13 +436,13 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
-        clients[0].fire(.retrying(after: 2))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.retrying(after: 2))
         drainMain()
         let tab = delegate.tabManager.tabs[0]
         XCTAssertNotNil(statusText(of: tab))
 
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1", "%2"], title: "build",
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1", "%2"], title: "build",
                                            layout: .split(sideBySide: true, ratio: 0.5,
                                                           first: .leaf(pane: "%1"),
                                                           second: .leaf(pane: "%2")))],
@@ -454,19 +462,19 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.live)
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.live)
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
-        XCTAssertEqual(clients[0].sentAttachTargets(), ["%1"])
+        XCTAssertEqual(try client(0).sentAttachTargets(), ["%1"])
 
-        clients[0].fire(.retrying(after: 1))
-        clients[0].fire(.live)
+        try client(0).fire(.retrying(after: 1))
+        try client(0).fire(.live)
         drainMain()
-        XCTAssertEqual(clients[0].sentAttachTargets(), ["%1", "%1"],
+        XCTAssertEqual(try client(0).sentAttachTargets(), ["%1", "%1"],
                        "the mirror never re-attached; it would render nothing forever")
 
         // A push identical to what it already shows must not rebuild panes.
-        clients[0].fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
         drainMain()
         XCTAssertEqual(delegate.tabManager.tabs[0].panes.count, 1)
     }
@@ -477,9 +485,9 @@ final class RemoteTabRestoreTests: XCTestCase {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
-        clients[0].fire(.live)
+        try client(0).fire(.live)
         drainMain()
-        XCTAssertTrue(clients[0].sentAttaches().isEmpty)
+        XCTAssertTrue(try client(0).sentAttaches().isEmpty)
     }
 
     // MARK: - The controller's own gone report (Task 11's contract, restated)
