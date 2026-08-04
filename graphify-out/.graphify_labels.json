@@ -200,8 +200,5 @@
   "198": "BrowserToolbarTests",
   "199": "Mode",
   "200": "NewPeerTab",
-  "201": ".syncSurfaceSize",
-  "202": "FakeTokenStore",
-  "203": "PeerListingResult",
   "204": "UnbuiltReason"
 }
