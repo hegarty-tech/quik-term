@@ -274,9 +274,20 @@ final class RemoteMutationTests: XCTestCase {
         _ = broker
     }
 
+    /// The clamp ITSELF, with no view tree anywhere near it.
+    ///
+    /// This is the only place the 0.05/0.95 bounds are pinned as written.
+    /// `testSetSplitRatioClampsAnOutOfRangeRequest` cannot do it: once a real
+    /// `PaneSplitView` is involved its `NSSplitViewDelegate` floors each side
+    /// at 80 pt, which in an 800 pt container is the *tighter* limit (0.9), so
+    /// that test would keep passing if these bounds drifted anywhere inside
+    /// it. `TabManager.buildLayout` and `RemoteTabHost.buildTree` both call
+    /// this function directly, so the bounds are a contract in their own
+    /// right, not an implementation detail of the write path.
     func testRatioIsClampedAtBothEnds() {
         XCTAssertEqual(AppControlFacade.clampRatio(-1), 0.05, accuracy: 0.0001)
         XCTAssertEqual(AppControlFacade.clampRatio(0.5), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(AppControlFacade.clampRatio(5.0), 0.95, accuracy: 0.0001)
         XCTAssertEqual(AppControlFacade.clampRatio(9), 0.95, accuracy: 0.0001)
     }
 

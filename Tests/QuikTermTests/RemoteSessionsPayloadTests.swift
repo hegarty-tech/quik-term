@@ -261,11 +261,18 @@ final class RemoteSessionsPayloadTests: XCTestCase {
         // panes[2] is "/c", the trailing (second) leaf of the inner split.
         XCTAssertNil(facade.setSplitRatio(pane: panes[2], ratio: 0.3))
 
-        guard case .split(_, _, _, let second)? = facade.listTabs()[0].layout,
+        guard case .split(_, let outerRatio, _, let second)? = facade.listTabs()[0].layout,
               case .split(_, let innerRatio, _, _) = second else {
             return XCTFail("expected a nested split layout")
         }
         XCTAssertEqual(innerRatio, 0.7, accuracy: 0.01)
+        // The OUTER divider is bound and asserted rather than discarded: the
+        // whole risk in "name the trailing pane, store the complement" is
+        // applying it to the wrong divider, and a test that reads only the
+        // inner ratio passes just as happily when the outer one moved too.
+        // 0.4 is the value `makeNestedSplitFacade` built, untouched.
+        XCTAssertEqual(outerRatio, 0.4, accuracy: 0.01,
+                       "the divider that was not named must not have moved")
     }
 
     /// Matches `TabManager.buildLayout`'s own `0.05...0.95` clamp: a divider

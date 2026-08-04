@@ -33,7 +33,16 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
     /// Every pty the local view factory forked, terminated in tearDown so a
     /// failing test cannot leave `/bin/cat` processes behind.
     private var ptys: [PtySession] = []
+    /// Every cwd the local view factory was asked for, in order. The only way
+    /// to see what `create-tab` decided to inherit: `TabManager.newTab` hands
+    /// the value to the factory and then forgets it.
+    private var factoryCwds: [String?] = []
     private let command = PaletteCommand(name: "build", command: "make all")
+
+    /// A directory on the PEER's disk. Never exists here, which is the point:
+    /// even a failure has to keep it out of the answer, since `listDirectory`
+    /// puts the path it tried inside "no such directory".
+    private let peerPath = "/Users/peerowner/work/acme-contract"
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -44,7 +53,8 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
         // Local panes get a real pty, because the client has to be able to
         // ATTACH a nil-target stream to one before focus moves to the mirror
         // — which is exactly how a nil-target stream comes to exist.
-        manager = TabManager(viewFactory: { [weak self] _ in
+        manager = TabManager(viewFactory: { [weak self] cwd in
+            self?.factoryCwds.append(cwd)
             let surface = GhosttySurfaceView(surfacelessForTesting: ())
             if let pty = try? PtySession(shell: "/bin/cat", cwd: nil, environment: [:]) {
                 surface.muxSession = pty
@@ -346,6 +356,255 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
 
         client.send(.split(streamId: 0, sideBySide: true))
         XCTAssertEqual(manager.tabs[0].panes.count, 2, "an ordinary tab still splits")
+    }
+
+    // MARK: - Reads with no target at all
+
+    /// `fs-list` has no target *string* and no stream, so it was the one door
+    /// `isRemotelyAddressable` could never watch and the one verb nobody
+    /// thought to guard — while `fs-cd`, two lines away in the same switch,
+    /// is guarded twice.
+    ///
+    /// A mirrored pane is a real ghostty surface being fed the peer's bytes,
+    /// so its `currentPwd` is written by the PEER shell's OSC 7. With a
+    /// mirrored tab focused, `{"cmd":"fs-list"}` from a client holding only
+    /// THIS Mac's token answered with the peer's absolute path and a listing
+    /// of it.
+    func testFsListWithNoPathCannotLeakThePeersDirectory() throws {
+        let pane = try XCTUnwrap(mirroredTab.panes.first)
+        pane.paneSurface?.currentPwd = peerPath
+        manager.select(index: 1)
+        client.textLog.removeAll()
+
+        client.send(.fsList(path: nil))
+
+        let reply = client.textLog.joined()
+        XCTAssertFalse(reply.contains("acme-contract"),
+                       "the peer's directory must not appear, got: \(reply)")
+        XCTAssertFalse(reply.contains(peerPath), "not even inside an error message")
+        XCTAssertTrue(reply.contains(resolved(NSHomeDirectory())),
+                      "it falls back to home, got: \(reply)")
+    }
+
+    /// The placeholder window, where the pane-level check cannot see anything
+    /// at all — the same gap the `split` tests above record.
+    func testFsListWithNoPathIsSafeBeforeTheFirstPushToo() {
+        manager.select(index: 2)
+        client.textLog.removeAll()
+
+        client.send(.fsList(path: nil))
+
+        XCTAssertTrue(client.textLog.joined().contains(resolved(NSHomeDirectory())))
+    }
+
+    /// And the fallback is a fallback, not a removal: an ordinary focused
+    /// pane still lists its own working directory, which is what the file
+    /// browser opens on.
+    func testFsListWithNoPathStillFollowsAnOrdinaryFocusedPane() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-fslist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory,
+                                                withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        manager.tabs[0].panes.first?.paneSurface?.currentPwd = directory.path
+        manager.select(index: 0)
+        client.textLog.removeAll()
+
+        client.send(.fsList(path: nil))
+
+        XCTAssertTrue(client.textLog.joined().contains(resolved(directory.path)),
+                      "got: \(client.textLog)")
+    }
+
+    /// `quikterm read` with no `--pane` is `run`'s twin and was the unguarded
+    /// one — reading the peer's screen AND its scrollback. It does not even
+    /// need the nil-target door: a remote client attached to an ORDINARY pane
+    /// can type `quikterm read --pane <mirrored id>` into that shell, so both
+    /// shapes are pinned here.
+    func testReadingAMirroredPaneIsRefusedWithNoTarget() {
+        manager.select(index: 1)
+
+        let result = facade.readText(pane: nil, history: nil)
+
+        XCTAssertEqual(failureMessage(result)?.contains("mirroring a peer QuikTerm"), true,
+                       "got: \(result)")
+    }
+
+    func testReadingAMirroredPaneIsRefusedWhenNamedExplicitly() {
+        let paneID = facade.listTabs()[1].panes[0].id
+        manager.select(index: 0)
+
+        let result = facade.readText(pane: paneID, history: nil)
+
+        XCTAssertEqual(failureMessage(result)?.contains("mirroring a peer QuikTerm"), true,
+                       "got: \(result)")
+    }
+
+    func testReadingAnOrdinaryPaneIsNotRefusedAsMirrored() {
+        manager.select(index: 0)
+
+        let result = facade.readText(pane: nil, history: nil)
+
+        // A surfaceless test view has no screen text to give, so this cannot
+        // assert success — only that the refusal it gets is not this one.
+        XCTAssertNotEqual(failureMessage(result)?.contains("mirroring a peer QuikTerm"), true,
+                          "got: \(result)")
+    }
+
+    /// `muxSession` applied only the SURFACE half of `isMirroredPane`, so in
+    /// the placeholder window it answered "pane has no mux session" — which
+    /// reads as a spawn failure worth retrying rather than "the shell is on
+    /// another machine".
+    func testMuxSessionNamesTheRealReasonInThePlaceholderWindowToo() {
+        manager.select(index: 2)
+
+        let result = facade.muxSession(target: nil)
+
+        XCTAssertEqual(failureMessage(result)?.contains("pty lives on that peer"), true,
+                       "got: \(result)")
+    }
+
+    // MARK: - create-tab inheriting the peer's directory
+
+    /// `create-tab` with no cwd falls back to the active tab's `lastCwd`, and
+    /// nothing stopped a mirrored tab from having recorded the PEER's path
+    /// there. The new tab is an ordinary LOCAL shell and IS remote-visible, so
+    /// its `PaneInfo.pwd` would echo the peer's directory layout straight back.
+    ///
+    /// `lastCwd` is set by hand here because the two writers that could set it
+    /// now refuse to (see `RemoteLocalEditRoutingTests`) — this pins the read
+    /// side independently, which is what makes an old session file carrying
+    /// the value harmless too.
+    func testCreateTabNeverInheritsAMirroredTabsDirectory() {
+        mirroredTab.lastCwd = peerPath
+        manager.select(index: 1)
+        factoryCwds.removeAll()
+
+        client.send(.createTab(cwd: nil))
+
+        XCTAssertEqual(factoryCwds, [nil],
+                       "a local shell must not be spawned in the peer's directory")
+        XCTAssertNil(manager.tabs.last?.lastCwd)
+        XCTAssertFalse(client.textLog.joined().contains("acme-contract"),
+                       "and it must not come back in the sessions push either")
+    }
+
+    func testCreateTabStillInheritsAnOrdinaryTabsDirectory() {
+        manager.select(index: 0)
+        manager.tabs[0].lastCwd = "/tmp"
+        factoryCwds.removeAll()
+
+        client.send(.createTab(cwd: nil))
+
+        XCTAssertEqual(factoryCwds, ["/tmp"])
+    }
+
+    // MARK: - Closing a mirrored pane
+
+    /// `AppControlFacade.close` mutated the mirrored tree directly while ⌘W
+    /// routed to the peer — the unguarded twin again, and this one lost state
+    /// on BOTH machines. `RemoteTabHost` still held the view in
+    /// `panesByPeerID`, so the next `reshape` re-added the pane the user just
+    /// closed; and the teardown ran `GhosttySurfaceView.deinit` →
+    /// `remoteSession?.close()` = `detachRelay(notify: false)`, so no `detach`
+    /// ever reached the peer and the stream stayed attached there, its id
+    /// consumed for the life of the socket.
+    func testClosingAMirroredPaneAsksThePeerAndTouchesNothingLocally() {
+        let paneID = facade.listTabs()[1].panes[0].id
+        manager.select(index: 1)
+
+        XCTAssertNil(facade.close(target: paneID))
+
+        XCTAssertEqual(peerClient.sentCloseTabTargets(), ["%p1"],
+                       "close-tab with a PANE id is how the peer closes a pane")
+        XCTAssertEqual(mirroredTab.panes.count, 1,
+                       "the pane goes when the peer pushes it gone, not on the request")
+        XCTAssertEqual(manager.tabs.count, 3, "and the tab stays")
+    }
+
+    /// The tab-level target is deliberately NOT routed: closing a mirrored tab
+    /// is the user closing their VIEW, and the peer's shells are not this
+    /// Mac's to end. `TabManager.closeTab` detaches instead.
+    func testClosingAMirroredTabStaysLocalAndNeverClosesThePeersTab() {
+        let tabID = facade.listTabs()[1].id
+
+        XCTAssertNil(facade.close(target: tabID))
+
+        XCTAssertTrue(peerClient.sentCloseTabTargets().isEmpty,
+                      "a mirror must never close the peer's tab")
+        XCTAssertEqual(manager.tabs.count, 2, "the local view is gone")
+    }
+
+    func testClosingAnOrdinaryPaneStaysLocal() {
+        manager.select(index: 0)
+        _ = facade.split(pane: nil, sideBySide: true, name: nil)
+        XCTAssertEqual(manager.tabs[0].panes.count, 2)
+        let paneID = facade.listTabs()[0].panes[1].id
+
+        XCTAssertNil(facade.close(target: paneID))
+
+        XCTAssertEqual(manager.tabs[0].panes.count, 1)
+        XCTAssertTrue(peerClient.sentCloseTabTargets().isEmpty)
+    }
+
+    // MARK: - set-ratio's naked facade half
+
+    /// Safe today — `set-ratio` requires a target, so the broker's
+    /// addressability guard refuses a mirrored pane before this is reached —
+    /// but the facade half was the last write verb still relying on a sibling
+    /// staying exactly as it is. Reached here through the local CLI, which has
+    /// no broker in front of it at all.
+    func testSettingTheRatioOfAMirroredSplitAsksThePeer() throws {
+        mirroredTab.view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        host.apply([TabInfo(id: "@1", position: 1, title: "build", active: true,
+                            panes: [PaneInfo(id: "%p1", name: nil, pwd: "/peer", busy: false,
+                                             focused: true, width: 80, height: 24),
+                                    PaneInfo(id: "%p2", name: nil, pwd: "/peer", busy: false,
+                                             focused: false, width: 80, height: 24)],
+                            layout: .split(sideBySide: true, ratio: 0.5,
+                                           first: .leaf(pane: "%p1"),
+                                           second: .leaf(pane: "%p2")))])
+        XCTAssertEqual(mirroredTab.panes.count, 2, "precondition: the peer split it")
+        let split = try XCTUnwrap(mirroredTab.panes[0].superview as? PaneSplitView)
+        let before = split.dividerPosition
+        let paneID = facade.listTabs()[1].panes[0].id
+
+        XCTAssertNil(facade.setSplitRatio(pane: paneID, ratio: 0.3))
+
+        XCTAssertEqual(peerClient.sentRatios().map(\.target), ["%p1"])
+        XCTAssertEqual(peerClient.sentRatios().first?.ratio ?? -1, 0.3, accuracy: 0.001)
+        XCTAssertEqual(split.dividerPosition, before, accuracy: 0.5,
+                       "the divider moves where the peer puts it, not on the request")
+    }
+
+    func testSettingTheRatioOfAnOrdinarySplitStaysLocal() throws {
+        manager.select(index: 0)
+        manager.tabs[0].view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        _ = facade.split(pane: nil, sideBySide: true, name: nil)
+        let split = try XCTUnwrap(manager.tabs[0].panes[0].superview as? PaneSplitView)
+        split.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        split.adjustSubviews()
+        let paneID = facade.listTabs()[0].panes[0].id
+
+        XCTAssertNil(facade.setSplitRatio(pane: paneID, ratio: 0.3))
+
+        XCTAssertTrue(peerClient.sentRatios().isEmpty, "and tells no peer about it")
+        XCTAssertEqual(Double(split.dividerPosition / split.totalExtent), 0.3, accuracy: 0.02,
+                       "an ordinary divider still moves right here")
+    }
+
+    // MARK: - Helpers
+
+    /// `AppControlFacade.canonicalize`'s answer for a path — `/var` and `/tmp`
+    /// are symlinks on macOS, so a raw string comparison against the reply
+    /// would be checking the wrong thing.
+    private func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardized.path
+    }
+
+    private func failureMessage<T>(_ result: Result<T, ControlFailure>) -> String? {
+        guard case .failure(let failure) = result else { return nil }
+        return failure.message
     }
 }
 

@@ -335,8 +335,11 @@ public final class Tab {
         // rather than falling through to the shell-title salvage below,
         // which would misread it and show "Terminal".
         //
-        // A mirrored tab is the same shape of exception: `lastCwd` is nil
-        // (the directories are the peer's) and `title` already carries
+        // A mirrored tab is the same shape of exception: `lastCwd` is nil —
+        // enforced, not assumed, by the two writers in `AppDelegate`
+        // (`surfacePwdChanged`, `paneDidFocus`), which refuse to record a
+        // mirrored pane's cwd because the directories are the peer's — and
+        // `title` already carries
         // "<peer> · <the peer's tab title>", which is the whole point.
         if isBrowser || isMirrored {
             return title
@@ -425,7 +428,9 @@ public final class TabManager {
         case .split(let sideBySide, let ratio, let first, let second):
             let split = PaneSplitView(sideBySide: sideBySide)
             split.frame = NSRect(origin: .zero, size: size)
-            let r = CGFloat(min(max(ratio, 0.05), 0.95))
+            // The one clamp, not a fourth copy of the literal: a restored
+            // layout is as capable of hiding a pane as a wire message is.
+            let r = CGFloat(AppControlFacade.clampRatio(ratio))
             var firstSize = size, secondSize = size
             if sideBySide {
                 firstSize.width = size.width * r

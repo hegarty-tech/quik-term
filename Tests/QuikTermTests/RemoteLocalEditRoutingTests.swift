@@ -230,6 +230,85 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertTrue(sentCloseTabs().isEmpty)
     }
 
+    // MARK: - The surface asking to close itself
+
+    /// The third door onto `closePane`, alongside ⌘W and
+    /// `AppControlFacade.close`: ghostty asking for a surface to go away
+    /// (the shell exited, or its own close binding fired). Left local, it
+    /// mutated a tree the peer alone writes — `RemoteTabHost` still held the
+    /// view, so the next `reshape` re-added the pane — and the teardown ran
+    /// `remoteSession?.close()`, which detaches WITHOUT notifying, stranding
+    /// the stream and its id on the peer for the life of the socket.
+    func testASurfaceCloseRequestOnAMirroredPaneAsksThePeer() throws {
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        let surface = try XCTUnwrap(mirroredTab.panes[1].paneSurface)
+
+        delegate.surfaceCloseRequested(surface, processAlive: false)
+
+        XCTAssertEqual(sentCloseTabs(), ["%p2"])
+        XCTAssertEqual(mirroredTab.panes.count, 2,
+                       "the pane goes when the peer pushes it gone, not on the request")
+    }
+
+    func testASurfaceCloseRequestOnAnOrdinaryPaneStaysLocal() throws {
+        delegate.tabManager.select(index: 0)
+        _ = delegate.handleShortcut(key("d", .command))
+        XCTAssertEqual(ordinaryTab.panes.count, 2)
+        let surface = try XCTUnwrap(ordinaryTab.panes[1].paneSurface)
+
+        delegate.surfaceCloseRequested(surface, processAlive: false)
+
+        XCTAssertEqual(ordinaryTab.panes.count, 1)
+        XCTAssertTrue(sentCloseTabs().isEmpty)
+    }
+
+    // MARK: - lastCwd is the peer's, and must not be adopted
+
+    /// A mirrored pane is a real ghostty surface being fed the peer's bytes,
+    /// so its OSC 7 names a directory on the PEER's disk.
+    ///
+    /// `Tab.displayTitle` already *claimed* a mirrored tab's `lastCwd` is nil;
+    /// nothing enforced it, and both writers happily recorded the peer's path.
+    /// That is not cosmetic: `AppControlFacade.newTab` falls back to
+    /// `activeTab?.lastCwd`, reachable from a remote `create-tab` with no cwd,
+    /// so this Mac would spawn a LOCAL shell in the peer's directory — in a
+    /// tab that IS remote-visible, echoing the peer's layout back to a client
+    /// holding only THIS Mac's token. `snapshotSession` persists it too.
+    func testAMirroredTabNeverRecordsThePeersDirectoryFromOSC7() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+        mirroredTab.activePane = mirroredTab.panes[0]
+
+        delegate.surfacePwdChanged(surface, pwd: "/Users/peerowner/work/acme-contract")
+
+        XCTAssertNil(mirroredTab.lastCwd,
+                     "a mirrored tab's lastCwd is nil — enforced, not assumed")
+    }
+
+    /// The second writer. Same path, reached when focus lands on the pane
+    /// rather than when the shell reports a directory change.
+    func testAMirroredTabNeverRecordsThePeersDirectoryOnFocus() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+        surface.currentPwd = "/Users/peerowner/work/acme-contract"
+
+        delegate.paneDidFocus(surface)
+
+        XCTAssertNil(mirroredTab.lastCwd)
+    }
+
+    /// And an ordinary tab still records its own, or the tab bar would stop
+    /// showing directory names at all.
+    func testAnOrdinaryTabStillRecordsItsOwnDirectory() throws {
+        delegate.tabManager.select(index: 0)
+        let surface = try XCTUnwrap(ordinaryTab.panes[0].paneSurface)
+        ordinaryTab.activePane = ordinaryTab.panes[0]
+
+        delegate.surfacePwdChanged(surface, pwd: "/usr/local")
+
+        XCTAssertEqual(ordinaryTab.lastCwd, "/usr/local")
+    }
+
     // MARK: - Rename
 
     /// The pane strip's own "Rename…" item is wired for a mirrored pane

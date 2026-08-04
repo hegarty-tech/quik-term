@@ -2040,7 +2040,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         tab.activePane = pane
         panelController.preferredFirstResponder = view
         aiMonitor?.clearAttention(for: view)
-        if tab === tabManager.activeTab, let pwd = view.currentPwd, pwd != tab.lastCwd {
+        // `tab.mirror == nil`: the other writer of `lastCwd`, guarded for the
+        // reason spelled out at `surfacePwdChanged` — a mirrored pane's
+        // `currentPwd` is the peer's, and nothing local may adopt it.
+        if tab === tabManager.activeTab, tab.mirror == nil,
+           let pwd = view.currentPwd, pwd != tab.lastCwd {
             tab.lastCwd = pwd
             refreshTabBar()
             persistSession()
@@ -2430,13 +2434,37 @@ extension AppDelegate: GhosttyRuntimeDelegate {
 
     public func surfacePwdChanged(_ view: GhosttySurfaceView, pwd: String) {
         guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
+        // A mirrored pane is a real ghostty surface being fed the peer's
+        // bytes, so this OSC 7 names a directory on the PEER's disk. Recording
+        // it would make `lastCwd` a laundered path: the tab bar would label
+        // the tab with it, `snapshotSession` would persist it, and
+        // `AppControlFacade.newTab`'s fallback would hand it to a LOCAL shell
+        // in a brand-new tab that IS remote-visible. `Tab.displayTitle`
+        // already states that a mirrored tab's `lastCwd` is nil; this is one
+        // of the two writers that make the claim true rather than hopeful.
+        guard tab.mirror == nil else { return }
         tab.lastCwd = pwd
         refreshTabBar()
         persistSession()
         remoteServer?.tabsChanged()
     }
 
+    /// The surface asked to go away (the shell exited, or ghostty's own close
+    /// binding fired). The third door onto `closePane`, alongside ⌘W and
+    /// `AppControlFacade.close`, and it obeys the same rule they do: a
+    /// mirrored pane belongs to the peer, so it is asked, never taken.
+    ///
+    /// Closing it here would mutate a tree the peer alone writes — leaving
+    /// the view in `RemoteTabHost.panesByPeerID`, so the next `reshape`
+    /// re-adds it — and the teardown would run `remoteSession?.close()`,
+    /// which detaches without notifying, stranding the stream and its id on
+    /// the peer for the life of the socket.
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
+        let pane = tabManager.tab(for: view)?.panes.first { $0.paneSurface === view } ?? view
+        if let host = tabManager.tab(for: view)?.mirror {
+            host.requestClose(pane: pane)
+            return
+        }
         tabManager.closePane(view)
     }
 

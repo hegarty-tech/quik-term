@@ -180,8 +180,26 @@ final class AppControlFacade: AppFacade {
         return .leaf(pane: paneIDs.id(for: node))
     }
 
+    /// The directory a `create-tab` with no `cwd` inherits: the active tab's
+    /// last one — unless the active tab is mirroring a peer, in which case
+    /// its `lastCwd` describes a directory on the PEER's disk.
+    ///
+    /// Belt to `AppDelegate`'s braces. The two writers of `lastCwd`
+    /// (`surfacePwdChanged` and `paneDidFocus`) now refuse to record a
+    /// mirrored tab's path at all, which is what makes `Tab.displayTitle`'s
+    /// "a mirrored tab's `lastCwd` is nil" true rather than merely asserted.
+    /// This is the second condition, on the read side, because the failure it
+    /// prevents is not a cosmetic one: `create-tab` spawns a LOCAL shell, and
+    /// the tab it makes IS remote-visible, so its `PaneInfo.pwd` would echo
+    /// the peer's directory layout straight back to a client holding only
+    /// THIS Mac's token.
+    private var inheritableCwd: String? {
+        guard let tab = tabManager.activeTab, !tab.isMirrored else { return nil }
+        return tab.lastCwd
+    }
+
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) {
-        let tab = tabManager.newTab(cwd: cwd ?? tabManager.activeTab?.lastCwd)
+        let tab = tabManager.newTab(cwd: cwd ?? inheritableCwd)
         if let title { tab.customName = title }
         persist()
         return (tabIDs.id(for: tab),
@@ -229,9 +247,16 @@ final class AppControlFacade: AppFacade {
         }
     }
 
-    /// Shared with the read path's clamp at `TabManager.swift:351`: a
-    /// divider outside this range hides a pane entirely, which no wire
-    /// message should be able to do.
+    /// The one divider clamp in the app. A divider outside this range hides a
+    /// pane entirely, which no wire message should be able to do — and the
+    /// value arrives from three directions, so there is one function rather
+    /// than three literals: this write path, the restore path
+    /// (`TabManager.buildLayout`), and the mirror's tree builder
+    /// (`RemoteTabHost.buildTree`, applying a ratio straight off the wire).
+    ///
+    /// It is deliberately looser than the 80 pt floor `PaneSplitView`'s
+    /// delegate enforces at drag time: this only has to stop a *layout* from
+    /// being unrepresentable, and AppKit tightens it afterwards.
     static func clampRatio(_ ratio: Double) -> Double { min(max(ratio, 0.05), 0.95) }
 
     func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? {
@@ -243,6 +268,22 @@ final class AppControlFacade: AppFacade {
         // naming the trailing pane is the complement of what gets stored.
         let leading = split.arrangedSubviews.first === view
         let share = Self.clampRatio(leading ? ratio : 1 - ratio)
+        // Routed, not written — see `namePane`, and see `AppDelegate`'s
+        // `resizeActiveDivider`, which sends cmd+ctrl+arrow the same way.
+        // A required target means `RemoteBroker.handleSetRatio`'s
+        // addressability guard already refuses a mirrored pane off the wire,
+        // so today this only answers the local CLI. It is here anyway because
+        // that is the rule this file keeps (see `isMirroredPane`): a facade
+        // half left naked is a guard that depends on a sibling staying exactly
+        // as it is, and `setSplitRatio` was the last write verb still doing
+        // that. `requestRatio` reads `ratio` as the LEADING child's share,
+        // which is precisely what `share` already is.
+        if let host = mirroredHost(of: view) {
+            guard host.requestRatio(split: split, ratio: share) else {
+                return Self.noMirroredPaneYet
+            }
+            return nil
+        }
         let extent = split.totalExtent
         guard extent > 0 else {
             return ControlFailure(code: .notFound, message: "pane \(pane) has no size yet")
@@ -258,6 +299,24 @@ final class AppControlFacade: AppFacade {
         return nil
     }
 
+    /// Deliberately **not** mirror-guarded, and this says so because every
+    /// other write verb in this file is (see `isMirroredPane`).
+    ///
+    /// `focus` writes nothing the peer owns. It moves THIS window's selection
+    /// and first responder — the same thing a click, ⌘1..9 or ⌘⌥arrow does,
+    /// and exactly what the desktop user needs in order to type into a
+    /// mirrored pane at all. Refusing would break `quikterm focus @mirror`
+    /// for the one caller with a legitimate reason to ask, and there is
+    /// nothing to route: the wire protocol has no "focus" message, because
+    /// which pane the *viewer* is looking at is not the peer's business.
+    ///
+    /// Nor is it a door into the nil-target hazard. Moving focus onto a
+    /// mirror is precisely what `run`, `readText`, `changeDirectory`,
+    /// `split`, `close`, `namePane`, `colorPane`, `setSplitRatio`,
+    /// `muxSession` and `listDirectory` each already handle for themselves —
+    /// a desktop user does it by hand every time they look at the tab — so
+    /// this cannot reach anything those do not already cover. It is also
+    /// unreachable from `RemoteBroker`, which has no focus handler at all.
     func focus(target: String) -> ControlFailure? {
         if target.hasPrefix("@") {
             guard let tab = tabIDs.object(for: target),
@@ -281,9 +340,42 @@ final class AppControlFacade: AppFacade {
             guard let tab = tabIDs.object(for: target),
                   let index = tabManager.tabs.firstIndex(where: { $0 === tab })
             else { return notFound(target) }
+            // A mirrored TAB is deliberately closed locally, not routed: the
+            // user is closing their VIEW of the peer's tab, not asking the
+            // peer to end shells running on someone else's machine.
+            // `TabManager.closeTab` runs `mirror.close()`, which detaches
+            // every stream and sends no `close-tab` — the same rule ⌘W
+            // follows (`AppDelegate.closeActivePaneOrTab`).
             tabManager.closeTab(at: index)
         } else {
             guard let pane = paneIDs.object(for: target) else { return notFound(target) }
+            // A mirrored PANE is the peer's to close — routed, exactly as
+            // `namePane`/`colorPane` route, and exactly where ⌘W already goes
+            // (`AppDelegate.closeActivePaneOrTab` → `host.requestClose`).
+            //
+            // Closing it locally was wrong twice over. `TabManager.closePane`
+            // mutates a tree the peer alone writes, so `RemoteTabHost` still
+            // holds the view in `panesByPeerID` and the next `reshape` RE-ADDS
+            // the pane the user just closed. And the teardown that follows
+            // runs `GhosttySurfaceView.deinit` → `remoteSession?.close()` =
+            // `detachRelay(notify: false)`, so NO `detach` ever reaches the
+            // peer: the stream stays attached there and its id stays allocated
+            // in `PeerStreamPool` for the life of the socket, one of sixteen
+            // consumed by a pane that no longer exists.
+            //
+            // **Where this diverges from ⌘W, deliberately.** ⌘W treats the
+            // LAST pane of a mirror as "close my view of the peer's tab" and
+            // detaches instead, because one chord has to resolve an ambiguity
+            // the user did not spell out. Here there is no ambiguity: the
+            // caller named a pane, and `close @tab` is how the same caller
+            // says "close the tab". So the last pane is routed like any other,
+            // and if the peer's tab ends as a result the mirror says "that tab
+            // is no longer on <peer>" — explicable, and within a trust model
+            // where ⌘W on a two-pane mirror already ends a shell over there.
+            if let host = mirroredHost(of: pane) {
+                guard host.requestClose(pane: pane) else { return Self.noMirroredPaneYet }
+                return nil
+            }
             tabManager.closePane(pane)
         }
         persist()
@@ -468,6 +560,19 @@ final class AppControlFacade: AppFacade {
 
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure> {
         resolvePane(pane).flatMap { target in
+            // `run`'s twin, and the sharper half of the pair: `run` writes to
+            // the peer's shell, this READS it — screen and scrollback both.
+            // Identical nil-target shape (see `isMirroredPane`), and reachable
+            // even without one: a remote client attached to an ORDINARY pane
+            // can type `quikterm read --pane <mirrored id>` into that shell,
+            // and the CLI resolves the handle with no idea a network client
+            // composed the line. Guarded here for the same reason `run` and
+            // `changeDirectory` are — one choke point cannot drift from three.
+            guard !isMirroredPane(target) else {
+                return .failure(.init(
+                    code: .notFound,
+                    message: "cannot read a pane mirroring a peer QuikTerm"))
+            }
             guard let surface = target.paneSurface,
                   let text = surface.readScreenText(historyLines: history)
             else { return .failure(.init(code: .notFound, message: "pane has no surface")) }
@@ -484,7 +589,17 @@ final class AppControlFacade: AppFacade {
             // on another machine. `RemoteBroker` never gets this far — the
             // `remoteKind` filter refuses a mirrored target before dispatch —
             // so in practice this answers the local CLI.
-            if pane.paneSurface?.remoteSession != nil {
+            //
+            // `isMirroredPane`, not the surface half of it on its own: the
+            // note at that declaration says both checks are needed, and a
+            // guard that quietly uses one of them is how the two drift apart.
+            // The tab half also gives the placeholder window a truthful
+            // answer — before the first push a mirrored tab's pane has no
+            // surface at all, so the surface check said "not mirrored" and
+            // the caller got "pane has no mux session", which reads as a
+            // spawn failure to retry rather than "the shell is on another
+            // machine".
+            if isMirroredPane(pane) {
                 return .failure(.init(
                     code: .notFound,
                     message: "pane mirrors a peer QuikTerm; its pty lives on that peer"))
@@ -666,10 +781,38 @@ final class AppControlFacade: AppFacade {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardized
     }
 
+    /// Where `listDirectory(path: nil)` starts. The focused pane's cwd —
+    /// unless that pane is mirroring a peer, in which case its cwd is the
+    /// PEER's.
+    ///
+    /// The same nil-target hazard `isMirroredPane` documents, arriving
+    /// through the one door with no target string at all: a mirrored pane is
+    /// a real ghostty surface being fed the peer's bytes, so `currentPwd`
+    /// comes from the PEER shell's OSC 7. Left alone, a client holding THIS
+    /// Mac's token could send `{"cmd":"fs-list"}` while the desktop happens
+    /// to focus a mirrored tab and be handed the peer's absolute path plus a
+    /// listing of it — or the path back inside "no such directory" when it
+    /// does not exist locally, which leaks it just as completely.
+    ///
+    /// **Fall back rather than refuse**, unlike `fs-cd` two lines away. The
+    /// difference is what the verb does: `fs-cd` *writes* into a shell, so
+    /// there is no correct thing to do with a mirrored target except say no.
+    /// `fs-list` reads THIS Mac's own filesystem, and the only thing wrong
+    /// with the mirrored case is which directory it defaults to. Home is
+    /// already the last fallback here, it is a correct and useful answer, and
+    /// it keeps the browser's file tree working when the desktop user happens
+    /// to be looking at a mirrored tab — where a refusal would break a
+    /// feature for an unrelated client with no leak to show for it. Nothing
+    /// about the peer survives the substitution.
+    private func defaultListingPath() -> String {
+        guard let pane = tabManager.activeTab?.activePane, !isMirroredPane(pane) else {
+            return NSHomeDirectory()
+        }
+        return pane.paneSurface?.currentPwd ?? NSHomeDirectory()
+    }
+
     func listDirectory(path: String?) -> Result<FsListing, ControlFailure> {
-        let requested = path
-            ?? tabManager.activeTab?.activePane?.paneSurface?.currentPwd
-            ?? NSHomeDirectory()
+        let requested = path ?? defaultListingPath()
         let resolved = canonicalize(requested)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
