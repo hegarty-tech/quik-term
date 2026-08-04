@@ -299,9 +299,16 @@ final class PeerConnections {
         }
         let client = makeClient(peer, tokens.token(for: peer.origin) ?? "")
         let connection = Connection(client: client)
+        // Wired **before** the insert, and before the lock is dropped, so no
+        // observer can ever see a `connections` entry whose client has no
+        // callbacks on it. Nothing can fire yet either way (a client is silent
+        // until `start()`, which the callers make after registering), but the
+        // half-built window is not something a reader should have to reason
+        // about. `wire` only assigns closure properties — it never re-enters
+        // this lock — so holding it across the call is safe.
+        wire(client, key: key)
         connections[key] = connection
         lock.unlock()
-        wire(client, key: key)
         return connection
     }
 
@@ -364,8 +371,18 @@ final class PeerConnections {
     }
 
     /// Records the state and answers "was this a reconnection?".
+    ///
+    /// Nothing is recorded for a key `prune` has already dropped. A state
+    /// change is in flight the whole time it is hopping to main, so one can
+    /// land *after* the connection it describes was stopped and removed — and
+    /// writing it then would resurrect `lastState`/`wasLive` entries for a key
+    /// with no connection, which is precisely what `prune` clears them to
+    /// avoid: the peer's next mirror gets a NEW socket, and a stale `wasLive`
+    /// would make its first `.live` look like a reconnection and re-`attach`
+    /// streams that socket never had.
     private func noteState(_ state: PeerClient.State, key: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard connections[key] != nil else { return false }
         lastState[key] = state
         guard case .live = state else { return false }
         let seen = wasLive.contains(key)

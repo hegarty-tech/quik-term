@@ -203,6 +203,18 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         // `listTabs()` report `remoteKind`, and an unmarked mirrored tab is
         // relayable to this Mac's own remote clients.
         tab.mirror = host
+        // A mirrored tab's title belongs to the peer, and `applyTabTitle`
+        // writes `Tab.title` — but `displayTitle` prefers `customName`, so a
+        // custom name riding on this tab would outrank every title the peer
+        // ever sends, for good, with no UI to clear it.
+        //
+        // Enforced *here* rather than trusted to the callers. Several of them
+        // (`AppDelegate.restoreTab`, `AppControlFacade`'s rename paths) each
+        // carry their own comment explaining that they must not set one on a
+        // mirror; that is four places that have to keep remembering, and the
+        // one that forgets fails silently. This is the invariant stated once,
+        // in the function that makes a tab a mirror.
+        tab.customName = nil
         host.tab = tab
         host.onChange = { [weak tabManager] in tabManager?.notifyChanged() }
         host.applyTabTitle(peerTabTitle)
@@ -339,7 +351,32 @@ final class RemoteTabHost: RemoteTabPaneFactory {
 
     /// A `sessions` push from the peer. Main only, like everything the
     /// controller does with the app layer.
-    func apply(_ tabs: [TabInfo]) { controller.apply(tabs) }
+    func apply(_ tabs: [TabInfo]) {
+        controller.apply(tabs)
+        warnAboutStreamExhaustedPanes()
+    }
+
+    /// The set last logged, so a peer pushing `sessions` every second does
+    /// not reprint the same line every second. Reported again — correctly —
+    /// the moment the set changes, including when it empties.
+    private var reportedStreamExhausted: Set<String> = []
+
+    /// Panes the peer has that the 16-stream cap turned away. Surfaced here,
+    /// next to `warnAboutUnplacedPanes`, for exactly its reason: the
+    /// controller's `streamExhaustedPanes` is the fact, but a fact no
+    /// production code reads is a fact nobody ever learns. The user's
+    /// experience of this is a mirrored tab that is simply missing a pane,
+    /// with nothing anywhere saying why.
+    private func warnAboutStreamExhaustedPanes() {
+        let exhausted = controller.streamExhaustedPanes
+        guard exhausted != reportedStreamExhausted else { return }
+        reportedStreamExhausted = exhausted
+        guard !exhausted.isEmpty else { return }
+        NSLog("QuikTerm peer: mirrored pane(s) %@ from %@ could not be built — all 16 "
+              + "streams of this peer's connection are in use; they appear as soon as "
+              + "one frees",
+              RemoteTabMirror.sortedPaneIDs(exhausted).joined(separator: ", "), peerName)
+    }
 
     /// Peer output for one stream. Safe from the client's queue.
     func deliver(streamId: UInt8, _ data: Data) {
@@ -581,9 +618,10 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// screen to show for it.
     private func warnAboutUnplacedPanes(placed: [NSView]) {
         let placedIDs = Set(placed.map(ObjectIdentifier.init))
-        let unplaced = panesByPeerID
-            .filter { !placedIDs.contains(ObjectIdentifier($0.value)) }
-            .keys.sorted()
+        let unplaced = RemoteTabMirror.sortedPaneIDs(
+            panesByPeerID
+                .filter { !placedIDs.contains(ObjectIdentifier($0.value)) }
+                .keys)
         guard !unplaced.isEmpty else { return }
         NSLog("QuikTerm peer: mirrored pane(s) %@ are absent from the peer's layout "
               + "and render nowhere; they keep their streams for the next push",

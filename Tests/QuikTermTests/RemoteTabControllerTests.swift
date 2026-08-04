@@ -355,6 +355,40 @@ final class RemoteTabControllerTests: XCTestCase {
         XCTAssertNotNil(harness.controller.streamID(forPeerPane: skipped))
     }
 
+    /// **Which** pane the cap turns away is decided by the order creates are
+    /// emitted in, and that order used to be lexicographic: `%1, %10, %11 …
+    /// %17, %2, %3 …`, which leaves out `%9`. The peer's ninth pane going
+    /// missing because sixteen streams were available is not something a user
+    /// could ever predict or explain. Ordered by the numeric suffix, the pane
+    /// left out is the peer's seventeenth — the only answer that matches
+    /// "the connection ran out of streams".
+    func testTheStreamCapTurnsAwayTheHighestNumberedPaneNotTheLastLexicographically() throws {
+        let harness = try Harness()
+        let many = (1...17).map { "%\($0)" }
+        harness.controller.apply([tab(many)])
+        XCTAssertEqual(harness.factory.created, (1...16).map { "%\($0)" })
+        XCTAssertEqual(harness.controller.streamExhaustedPanes, ["%17"])
+    }
+
+    /// The same ordering on the *retry* path, which is a separate `.sorted()`
+    /// — and the one that decides which pane comes back when a single stream
+    /// frees. Ids chosen so lexicographic and numeric order genuinely
+    /// disagree: `%100` sorts before `%20` as text, after it as a number.
+    func testTheRetryOfUnbuiltPanesTakesTheLowestNumberedPaneFirst() throws {
+        let harness = try Harness()
+        let many = (1...16).map { "%\($0)" } + ["%20", "%100"]
+        harness.controller.apply([tab(many)])
+        XCTAssertEqual(harness.controller.streamExhaustedPanes, ["%20", "%100"])
+
+        // Drop %1. `RemoteTabMirror` creates before it removes, so both
+        // retries in the plan itself still fail; the freed stream is picked
+        // up by the second pass, which is what this pins.
+        harness.controller.apply([tab(Array(many.dropFirst()))])
+        XCTAssertEqual(harness.factory.created.last, "%20",
+                       "the freed stream must go to the peer's lower-numbered pane")
+        XCTAssertEqual(harness.controller.streamExhaustedPanes, ["%100"])
+    }
+
     /// A pane the cap turned away and the peer then dropped stops being
     /// reported -- the list is what is missing now, not what once failed.
     func testAPaneTurnedAwayAndThenRemovedStopsBeingReported() throws {

@@ -129,6 +129,106 @@ final class RemotePaneSessionTests: XCTestCase {
                       "pre-connect bytes must be replayed once the relay attaches")
     }
 
+    /// `backlogCapacity` is a real bound, not decoration. The ring holds what
+    /// arrived before the relay did, and a pane whose ghostty helper never
+    /// appears (or appears minutes later) would otherwise accumulate the
+    /// peer's entire output for the life of the tab. Past the cap the OLDEST
+    /// bytes go — the newest screen is what the user needs to see.
+    func testTheBacklogReplayIsTruncatedToItsCapacity() throws {
+        let session = try RemotePaneSession(streamId: 0, backlogCapacity: 8)
+        defer { session.close() }
+        session.deliver(Data("0123456789ABCDEF".utf8)) // 16 bytes, twice the cap
+        // A barrier, not a sleep: `isRelayConnectedForTesting` runs on the
+        // session's own serial queue, so it cannot return until the `deliver`
+        // queued above has already run. Connecting before that lands would
+        // make this test race the replay it is asserting on.
+        XCTAssertFalse(session.isRelayConnectedForTesting)
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        let decoder = MuxFrameDecoder()
+        var seen = Data()
+        readUntilContains(sock, decoder, &seen, needle: "89ABCDEF")
+        XCTAssertEqual(String(decoding: seen, as: UTF8.self), "89ABCDEF",
+                       "the replay must be the last backlogCapacity bytes, no more")
+    }
+
+    // MARK: - Backpressure
+
+    /// A relay that has stopped reading with its socket still open — ghostty
+    /// wedged, or gone without closing — must not be buffered indefinitely.
+    /// Past `pendingCap` the relay is dropped and the controller told, so the
+    /// mirror detaches instead of the app growing by the peer's whole output.
+    ///
+    /// Deadline-bounded throughout: the writes are non-blocking by
+    /// construction and the wait has an explicit timeout, so a regression
+    /// fails this test rather than parking the suite.
+    func testARelayThatNeverReadsIsDroppedOnceThePendingCapIsPassed() throws {
+        // A tiny backlog so the ring's front-trim does not dominate the test;
+        // the cap under test is `pendingWrite`'s, not the ring's.
+        let session = try RemotePaneSession(streamId: 0, backlogCapacity: 1024)
+        defer { session.close() }
+        let closed = Locked(false)
+        session.onRelayClosed = { closed.set(true) }
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        // 8 MB, past the 4 MB cap even after the socket buffer has taken all
+        // it will. Nothing ever reads `sock`.
+        let chunk = Data(repeating: 0x41, count: 64 * 1024)
+        for _ in 0..<128 { session.deliver(chunk) }
+
+        wait { closed.value }
+        XCTAssertTrue(closed.value,
+                      "past the cap the relay must be dropped, not buffered forever")
+        XCTAssertFalse(session.isRelayConnectedForTesting)
+    }
+
+    /// The relay fd is non-blocking, so a payload larger than the socket
+    /// buffer is written in pieces across several `EAGAIN`s and a
+    /// `DispatchSourceWrite`. Every piece must land, once, in order: a
+    /// remainder dropped or re-sent from the wrong offset desynchronises the
+    /// length-prefixed mux stream, and the damage shows up as garbage in the
+    /// pane rather than as an error anywhere.
+    ///
+    /// The reader here is deliberately slow (small reads with a pause), which
+    /// is what keeps the socket buffer full and forces that path.
+    func testALargeFrameReachesASlowReaderIntact() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        // Position-dependent content: a payload of one repeated byte would
+        // still look intact if a chunk were duplicated or dropped.
+        var payload = Data(count: 512 * 1024)
+        for i in payload.indices { payload[i] = UInt8((i &* 31 &+ 7) & 0xFF) }
+        session.deliver(payload)
+
+        let decoder = MuxFrameDecoder()
+        var received = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(20)
+        while received.count < payload.count, Date() < deadline {
+            // `connect` gave `sock` a 1s receive timeout, so a stall returns
+            // EAGAIN and the deadline is re-checked rather than parking the
+            // suite inside read(2).
+            let n = read(sock, &buf, buf.count)
+            if n == 0 { break } // EOF: nothing more is coming
+            guard n > 0 else { continue }
+            for frame in decoder.feed(Data(buf[0..<n])) {
+                if case .data(let d) = frame { received.append(d) }
+            }
+            usleep(500)
+        }
+        XCTAssertEqual(received.count, payload.count)
+        XCTAssertEqual(received, payload,
+                       "a short write must not lose, duplicate or reorder bytes")
+    }
+
     // MARK: - Lifecycle
 
     /// The relay socket closing must be observable, so the controller can

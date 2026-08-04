@@ -10,16 +10,31 @@ enum WebSocketClientCodec {
     /// 16 random bytes, base64 — RFC 6455 §4.1. `SecRandomCopyBytes`
     /// matches how `RemoteAuth` mints its token.
     static func randomKey() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return Data(bytes).base64EncodedString()
+        Data(randomBytes(16)).base64EncodedString()
     }
 
     /// The 4-byte masking key applied to every client frame (RFC 6455
     /// §5.3). A fresh key must be drawn per frame.
     static func randomMask() -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: 4)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        randomBytes(4)
+    }
+
+    /// **The status must be checked.** `SecRandomCopyBytes` leaves the buffer
+    /// untouched when it fails, so a discarded `OSStatus` hands back all
+    /// zeroes — a fixed `Sec-WebSocket-Key`, and a mask that XORs with 0 and
+    /// therefore does not mask at all. That is silent: the frames still decode
+    /// and the connection still works, so nothing anywhere would report that
+    /// the one thing this file exists to do had stopped happening.
+    ///
+    /// `SystemRandomNumberGenerator` (what `UInt8.random` uses) is itself
+    /// seeded from the system CSPRNG on Darwin, so the fallback is a weaker
+    /// *API* rather than weaker bytes — and it is unconditionally better than
+    /// a buffer of zeroes.
+    private static func randomBytes(_ count: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: count)
+        guard SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else {
+            return (0..<count).map { _ in UInt8.random(in: .min ... .max) }
+        }
         return bytes
     }
 

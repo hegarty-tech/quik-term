@@ -194,4 +194,76 @@ final class RemoteTabMirrorTests: XCTestCase {
             XCTAssertEqual(RemoteTabMirror.plan(current: current, desired: desired), first)
         }
     }
+
+    // MARK: - A peer tab with no panes
+
+    /// The zero-pane case `MirrorState.init(tab:)` can genuinely produce: a
+    /// peer tab caught between its last pane closing and the tab itself
+    /// disappearing. There is no tree to describe, so `layout` is nil.
+    func testATabInfoWithNoPanesHasNoLayout() {
+        let tab = TabInfo(id: "@1", position: 1, title: "t", active: true, panes: [])
+        let s = MirrorState(tab: tab)
+        XCTAssertTrue(s.paneIDs.isEmpty)
+        XCTAssertNil(s.layout, "no panes means no tree, not an empty one")
+    }
+
+    /// And what that plans: every pane removed, and **no reshape**.
+    ///
+    /// Deliberate, not an oversight. There is no honest tree to send — an
+    /// empty split is not a thing, and a leaf would have to name a pane that
+    /// is gone — and `RemoteTabHost.removePane` drops each view from the tab
+    /// itself rather than waiting for a reshape, precisely so this case
+    /// leaves nothing stranded on screen.
+    func testATabThatLostEveryPanePlansRemovesAndNoReshape() {
+        let current = state(["%1", "%2"],
+                            layout: .split(sideBySide: true, ratio: 0.5,
+                                           first: .leaf(pane: "%1"),
+                                           second: .leaf(pane: "%2")),
+                            tabTitle: "t")
+        let desired = state([], layout: nil, tabTitle: "t")
+        XCTAssertEqual(RemoteTabMirror.plan(current: current, desired: desired),
+                       [.removePane("%1"), .removePane("%2")])
+    }
+
+    // MARK: - Pane id ordering
+
+    /// `sorted()` on these ids is lexicographic, which puts `%10` before
+    /// `%2`. That decides which panes get built first, and therefore which
+    /// ones get streams when the connection is near its 16-stream cap — so
+    /// "the peer's tenth pane outranks its second" is a user-visible
+    /// arbitrariness, not a cosmetic one.
+    func testSortedPaneIDsOrdersByNumericSuffixRatherThanLexicographically() {
+        XCTAssertEqual(RemoteTabMirror.sortedPaneIDs(["%10", "%2", "%1"]),
+                       ["%1", "%2", "%10"])
+        XCTAssertEqual(RemoteTabMirror.sortedPaneIDs(["%3", "%21", "%100", "%20"]),
+                       ["%3", "%20", "%21", "%100"])
+    }
+
+    /// The ids come off the wire, so the comparator has to stay a total order
+    /// for input this app never produces — `sorted(by:)` on a comparator that
+    /// is not one is undefined behaviour, not merely a wrong order.
+    func testSortedPaneIDsIsTotalForIDsWithoutANumericSuffix() {
+        XCTAssertEqual(RemoteTabMirror.sortedPaneIDs(["%b", "%2", "%a", "%10"]),
+                       ["%2", "%10", "%a", "%b"])
+        // Same number, different spelling: ordered, and stably so.
+        XCTAssertEqual(RemoteTabMirror.sortedPaneIDs(["%02", "%2"]), ["%02", "%2"])
+    }
+
+    /// The ordering as `plan` actually emits it — creates and removes both.
+    func testCreatesAndRemovesAreEmittedInNumericPaneOrder() {
+        let current = state(["%1", "%2", "%10"],
+                            layout: .leaf(pane: "%1"))
+        let desired = state(["%1", "%3", "%20"], layout: .leaf(pane: "%1"))
+        let ops = RemoteTabMirror.plan(current: current, desired: desired)
+        let creates: [String] = ops.compactMap {
+            if case .createPane(let id) = $0 { return id }
+            return nil
+        }
+        let removes: [String] = ops.compactMap {
+            if case .removePane(let id) = $0 { return id }
+            return nil
+        }
+        XCTAssertEqual(creates, ["%3", "%20"])
+        XCTAssertEqual(removes, ["%2", "%10"])
+    }
 }

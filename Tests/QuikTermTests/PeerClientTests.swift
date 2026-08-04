@@ -132,6 +132,16 @@ private final class StubPeer {
         /// 101, then a fragmented control frame — RFC 6455 §5.5 forbids it
         /// and `WebSocketFrameDecoder` marks itself `failed`, permanently.
         case malformedFrame
+        /// A perfectly valid 101 whose headers are larger than the client's
+        /// 32 KB handshake cap. The cap exists to bound a peer that never
+        /// sends `\r\n\r\n` at all; this one does, so the upgrade must
+        /// succeed. See `testAnOversizeButTerminatedHandshakeIsAccepted`.
+        case oversizeButTerminatedHandshake
+        /// 101, then a binary frame with a ZERO-length payload (no stream
+        /// id byte), then a well-formed one. The first names no pane and
+        /// must be dropped; the second proves the guard did not simply
+        /// break binary handling.
+        case emptyBinaryFrame
     }
 
     private let behaviour: Behaviour
@@ -225,6 +235,25 @@ private final class StubPeer {
         case .malformedFrame:
             out = Data(upgrade.utf8)
             out.append(Data([0x09, 0x00])) // FIN=0, opcode=9 (ping), length 0
+        case .oversizeButTerminatedHandshake:
+            // 40 KB of padding header, comfortably past the client's 32 KB
+            // cap, with the terminator still present and correct.
+            let padded = upgrade.replacingOccurrences(
+                of: "\r\n\r\n",
+                with: "\r\nX-Padding: \(String(repeating: "p", count: 40 * 1024))\r\n\r\n")
+            out = Data(padded.utf8)
+            out.append(WebSocketCodec.encodeFrame(
+                .text, Data(RemoteServerMessage.authed.encoded().utf8)))
+        case .emptyBinaryFrame:
+            out = Data(upgrade.utf8)
+            out.append(WebSocketCodec.encodeFrame(.binary, Data()))
+            out.append(WebSocketCodec.encodeFrame(.binary, Data([7, 0x68, 0x69])))
+            // A text frame after both, purely as a sentinel: when this has
+            // been delivered the two binary frames provably have been too,
+            // so "onBinary fired once" is an assertion about a settled state
+            // rather than a race against the next read.
+            out.append(WebSocketCodec.encodeFrame(
+                .text, Data(RemoteServerMessage.authed.encoded().utf8)))
         }
         connection.send(content: out, completion: .contentProcessed { _ in })
     }
@@ -580,6 +609,56 @@ final class PeerClientTests: XCTestCase {
         let accepted = peer.acceptedCount
         scheduler.fireNext()
         waitUntil("reconnect") { peer.acceptedCount > accepted }
+    }
+
+    /// The 32 KB handshake cap is a guard against a peer that never
+    /// terminates its response head — NOT a limit on how much may have
+    /// arrived by the time it *is* terminated. Checking the byte count before
+    /// looking for `\r\n\r\n` rejects a handshake that is entirely valid and
+    /// merely large (or, far more commonly in this app, one whose 101 shares
+    /// a read with the peer's first frames), and the user meets that as a
+    /// peer that simply never connects.
+    func testAnOversizeButTerminatedHandshakeIsAccepted() throws {
+        let peer = try StubPeer(behaviour: .oversizeButTerminatedHandshake)
+        defer { peer.stop() }
+        let scheduler = PeerManualScheduler()
+        let client = PeerClient(origin: "ws://127.0.0.1:\(peer.port)", token: "t",
+                                scheduler: scheduler)
+        let authed = Locked(false)
+        client.onMessage = { if case .authed = $0 { authed.set(true) } }
+        client.start()
+        defer { client.stop() }
+        waitUntil("the upgrade to be accepted") { authed.value }
+        XCTAssertTrue(client.isLive)
+        XCTAssertEqual(scheduler.scheduledCount, 0,
+                       "a valid handshake must not be retried as a failure")
+    }
+
+    /// A binary frame is `[streamId:1][bytes]`, so an empty payload names no
+    /// pane. There is no safe default — routing it to stream 0 would deliver
+    /// another pane's bytes — so it is dropped, and the guard that drops it
+    /// must not also drop the well-formed frame behind it.
+    func testAZeroLengthBinaryFrameIsDroppedWithoutFiringOnBinary() throws {
+        let peer = try StubPeer(behaviour: .emptyBinaryFrame)
+        defer { peer.stop() }
+        let client = PeerClient(origin: "ws://127.0.0.1:\(peer.port)", token: "t",
+                                scheduler: PeerManualScheduler())
+        let binaries = Locked<[(UInt8, Data)]>([])
+        let authed = Locked(false)
+        client.onBinary = { streamId, data in
+            binaries.with { $0.append((streamId, data)) }
+        }
+        client.onMessage = { if case .authed = $0 { authed.set(true) } }
+        client.start()
+        defer { client.stop() }
+        // The sentinel: it is sent after both binary frames and the client
+        // processes frames in wire order, so its arrival means both have
+        // already been handled.
+        waitUntil("the sentinel that follows both binary frames") { authed.value }
+        XCTAssertEqual(binaries.value.count, 1,
+                       "the empty frame must not reach onBinary")
+        XCTAssertEqual(binaries.value.first?.0, 7)
+        XCTAssertEqual(binaries.value.first?.1, Data([0x68, 0x69]))
     }
 
     /// A peer that answers the upgrade with 401 has decided at the HTTP layer

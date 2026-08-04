@@ -187,8 +187,15 @@ final class RemotePaneSession {
         // handler is what keeps libdispatch's kevent unregistration from
         // racing a fd number a later socket() reuses.
         source.setCancelHandler { Darwin.close(fd) }
-        source.resume()
+        // Assigned before `resume()`, not after. `startListener` runs on the
+        // *caller's* thread (from `init`) while the source's handler runs on
+        // `queue`, so a relay that connects the instant the source is live
+        // races this assignment: `acceptRelay` — and worse, a `close()` from
+        // that same queue — would see `acceptSource` still nil and leak the
+        // listener source. `relaySource` in `acceptRelay` needs no such care:
+        // it is both assigned and read on `queue`, which is serial.
         acceptSource = source
+        source.resume()
     }
 
     private func acceptRelay() {

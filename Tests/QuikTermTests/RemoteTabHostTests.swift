@@ -269,6 +269,40 @@ final class RemoteTabHostTests: XCTestCase {
         XCTAssertEqual(liveTab.color, .teal)
     }
 
+    /// A mirrored tab's title is the peer's: `applyTabTitle` writes
+    /// `Tab.title`. But `displayTitle` prefers `customName`, so a custom name
+    /// already sitting on the tab when it becomes a mirror outranks every
+    /// title the peer will ever send — permanently, with no UI to clear it.
+    ///
+    /// The `onChange` hook is how a name gets onto the tab inside that
+    /// window: `newTab` notifies while the tab exists and is not yet a
+    /// mirror, which is the same window `AppDelegate.restoreTab` and
+    /// `AppControlFacade`'s rename paths each carry their own comment about.
+    /// One-shot, because `openTab` notifies again on its way out and a hook
+    /// that fired twice would be re-stamping the name after the code under
+    /// test had cleared it.
+    func testAMirroredTabIsStrippedOfAnyCustomNameSoThePeersTitleWins() {
+        let manager = TabManager(viewFactory: { _ in NSView() })
+        var stamped = false
+        manager.onChange = { [weak manager] in
+            guard !stamped else { return }
+            stamped = true
+            manager?.tabs.last?.customName = "a name from an old session file"
+        }
+        let opened = RemoteTabHost.openTab(
+            in: manager, client: RecordingPeerClient(), peerName: "studio",
+            peerTabID: "@1", peerTabTitle: "build", makePane: { _ in NSView() })
+        defer { opened.host.close() }
+
+        XCTAssertTrue(stamped, "the test's own precondition: a name was set")
+        XCTAssertNil(opened.tab.customName)
+        XCTAssertEqual(opened.tab.displayTitle, "studio · build")
+
+        opened.host.retitleTab(title: "deploy", color: nil)
+        XCTAssertEqual(opened.tab.displayTitle, "studio · deploy",
+                       "every later title the peer sends must still win")
+    }
+
     func testAPeerPaneTitleReachesThePaneStrip() {
         var info = tab(["%1"])
         info.panes[0].title = "logs"

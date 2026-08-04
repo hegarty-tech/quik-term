@@ -154,4 +154,34 @@ final class WebSocketClientCodecTests: XCTestCase {
         let masks = (0..<20).map { _ in WebSocketClientCodec.randomMask() }
         XCTAssertTrue(masks.dropFirst().contains { $0 != masks[0] })
     }
+
+    /// The all-zero case specifically, and over enough draws that a single
+    /// legitimate 1-in-4-billion zero mask cannot fail it.
+    ///
+    /// This is the failure mode of a discarded `SecRandomCopyBytes` status:
+    /// the buffer is left as it was initialised — all zeroes — and a mask of
+    /// zeroes XORs the payload with nothing. Every frame still decodes, so
+    /// the connection keeps working and *nothing* reports that the masking
+    /// this file exists to do has stopped happening.
+    func testRandomMaskIsNeverAllZeroAcrossManyDraws() {
+        let zero: [UInt8] = [0, 0, 0, 0]
+        let masks = (0..<64).map { _ in WebSocketClientCodec.randomMask() }
+        XCTAssertEqual(masks.filter { $0 == zero }.count, 0,
+                       "an all-zero mask does not mask; see randomBytes")
+        XCTAssertTrue(masks.allSatisfy { $0.count == 4 })
+    }
+
+    /// The same failure, one step earlier: an all-zero `Sec-WebSocket-Key` is
+    /// a *constant* nonce, which defeats the point of RFC 6455 §4.1 — and
+    /// every connection would present the identical key.
+    func testRandomKeyIsNeverAllZeroAcrossManyDraws() {
+        let keys = (0..<64).map { _ in WebSocketClientCodec.randomKey() }
+        for key in keys {
+            let bytes = Data(base64Encoded: key)
+            XCTAssertEqual(bytes?.count, 16)
+            XCTAssertFalse(bytes?.allSatisfy { $0 == 0 } ?? true,
+                           "an all-zero key is a fixed nonce")
+        }
+        XCTAssertEqual(Set(keys).count, keys.count, "keys must not repeat")
+    }
 }

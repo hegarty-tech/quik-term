@@ -153,7 +153,6 @@ final class PeerClient: PeerConnecting {
 
     private let lock = NSLock()
     private var _connection: NWConnection?
-    private var _state: State = .connecting
     private var _live = false
     private var _stopped = false
     /// Set by `refuse`. Terminal: nothing reconnects afterwards.
@@ -205,12 +204,6 @@ final class PeerClient: PeerConnecting {
         lock.lock()
         defer { lock.unlock() }
         return _live
-    }
-
-    var state: State {
-        lock.lock()
-        defer { lock.unlock() }
-        return _state
     }
 
     func start() {
@@ -301,8 +294,10 @@ final class PeerClient: PeerConnecting {
                 self.fail(gen, "connection waiting: \(error)")
             case .failed(let error):
                 self.fail(gen, "connection failed: \(error)")
-            case .cancelled:
-                self.fail(gen, "connection cancelled")
+            // `.cancelled` is deliberately absent: `teardown()` nils this
+            // handler before cancelling, so the only cancellations that reach
+            // an installed handler cannot happen. Treating it as a failure
+            // here would be dead code that reads like a retry path.
             default:
                 break
             }
@@ -392,11 +387,17 @@ final class PeerClient: PeerConnecting {
             return
         }
         handshakeBuffer.append(data)
-        guard handshakeBuffer.count <= Self.maxHandshakeBytes else {
-            fail(gen, "handshake response never terminated")
+        // Terminator first, cap second. The cap is a guard against a peer
+        // that never terminates its header — it must not reject a handshake
+        // that *is* terminated and merely arrived alongside a large first read
+        // (the 101 and the peer's first frames routinely land together), which
+        // is what checking the byte count first would do.
+        guard let end = handshakeBuffer.range(of: Data("\r\n\r\n".utf8)) else {
+            if handshakeBuffer.count > Self.maxHandshakeBytes {
+                fail(gen, "handshake response never terminated")
+            }
             return
         }
-        guard let end = handshakeBuffer.range(of: Data("\r\n\r\n".utf8)) else { return }
         let header = Data(handshakeBuffer[..<end.upperBound])
         guard WebSocketClientCodec.acceptsHandshake(header, key: handshakeKey) else {
             // 401/403 is the peer deciding, at the HTTP layer, that this
@@ -496,10 +497,11 @@ final class PeerClient: PeerConnecting {
         })
     }
 
+    /// The state is *pushed*, never stored: `onStateChange` is the only
+    /// consumer, and `PeerConnections.lastState` is where the last value is
+    /// kept for the replay a newly-opened mirror needs. A second copy here
+    /// would be a second source of truth that nothing read.
     private func setState(_ new: State) {
-        lock.lock()
-        _state = new
-        lock.unlock()
         onStateChange?(new)
     }
 

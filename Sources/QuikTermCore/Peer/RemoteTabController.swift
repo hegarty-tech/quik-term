@@ -546,7 +546,11 @@ final class RemoteTabController {
     /// reason. Returns whether anything was built; `apply` turns that into
     /// the reshape that keeps `current.layout`'s invariant.
     private func retryUnbuiltPanes(desired: MirrorState) -> Bool {
-        let retryable = unbuilt.keys.filter { desired.paneIDs.contains($0) }.sorted()
+        // `sortedPaneIDs`, not `sorted()`: this is the retry that hands out
+        // streams as they free, so the order is which pane comes back when.
+        // See `RemoteTabMirror.sortedPaneIDs`.
+        let retryable = RemoteTabMirror.sortedPaneIDs(
+            unbuilt.keys.filter { desired.paneIDs.contains($0) })
         guard !retryable.isEmpty else { return false }
         var built = false
         for id in retryable {
