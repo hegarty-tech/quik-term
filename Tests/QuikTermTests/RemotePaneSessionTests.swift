@@ -1,0 +1,271 @@
+import XCTest
+@testable import QuikTermCore
+@testable import QuikTermMuxShared
+
+final class RemotePaneSessionTests: XCTestCase {
+    /// Same helper as `PtySessionRelayTests`: a bounded receive timeout so a
+    /// regression fails this test instead of hanging the suite in read(2).
+    private func connect(_ path: String) -> Int32 {
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard var addr = UnixSocketAddress.make(path: path) else {
+            XCTFail("socket path too long: \(path)")
+            return sock
+        }
+        let rc = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.connect(sock, $0, UnixSocketAddress.size)
+        }
+        XCTAssertEqual(rc, 0, "connect to \(path)")
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        return sock
+    }
+
+    /// Spins (on the calling thread) until `condition` holds or `timeout`
+    /// elapses. Every callback under test fires on the session's own serial
+    /// queue — never on main — so blocking the test thread here cannot
+    /// starve the thing it is waiting for.
+    private func wait(_ timeout: TimeInterval = 5,
+                      until condition: @escaping () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { usleep(20_000) }
+    }
+
+    /// Reads `.data` frames from `sock` until `seen` contains `needle` or 5s
+    /// elapse. `connect` gave `sock` a 1s receive timeout, so a stalled read
+    /// returns EAGAIN and the deadline is re-checked instead of parking the
+    /// suite inside read(2) forever.
+    private func readUntilContains(_ sock: Int32, _ decoder: MuxFrameDecoder,
+                                   _ seen: inout Data, needle: String) {
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(5)
+        while !String(decoding: seen, as: UTF8.self).contains(needle),
+              Date() < deadline {
+            let n = read(sock, &buf, buf.count)
+            guard n > 0 else {
+                if n == 0 { return } // EOF: no more data is ever coming
+                continue
+            }
+            for f in decoder.feed(Data(buf[0..<n])) {
+                if case .data(let d) = f { seen.append(d) }
+            }
+        }
+    }
+
+    // MARK: - Relay -> peer
+
+    func testRelayBytesBecomeOutboundBytes() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let outbound = Locked(Data())
+        session.onOutbound = { data in outbound.with { $0.append(data) } }
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        let frame = MuxFrameCodec.encode(.data(Data("typed\n".utf8)))
+        frame.withUnsafeBytes { _ = write(sock, $0.baseAddress, $0.count) }
+
+        wait { String(decoding: outbound.value, as: UTF8.self).contains("typed") }
+        XCTAssertTrue(String(decoding: outbound.value, as: UTF8.self).contains("typed"))
+    }
+
+    func testWinsizeFramesBecomeResizeCallbacks() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let grid = Locked<(UInt16, UInt16)?>(nil)
+        let outbound = Locked(Data())
+        session.onResize = { cols, rows in grid.set((cols, rows)) }
+        session.onOutbound = { data in outbound.with { $0.append(data) } }
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        let frame = MuxFrameCodec.encode(.winsize(cols: 150, rows: 42))
+        frame.withUnsafeBytes { _ = write(sock, $0.baseAddress, $0.count) }
+
+        wait { grid.value != nil }
+        XCTAssertEqual(grid.value?.0, 150)
+        XCTAssertEqual(grid.value?.1, 42)
+        // A winsize frame is control, not keystrokes: forwarding it as
+        // outbound bytes would inject "\0\u{96}\0*" into the peer's shell.
+        XCTAssertTrue(outbound.value.isEmpty,
+                      "winsize must not be reported as terminal input")
+    }
+
+    // MARK: - Peer -> relay
+
+    func testDeliveredBytesReachTheRelayAsDataFrames() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        session.deliver(Data("from peer\n".utf8))
+
+        let decoder = MuxFrameDecoder()
+        var seen = Data()
+        readUntilContains(sock, decoder, &seen, needle: "from peer")
+        XCTAssertTrue(String(decoding: seen, as: UTF8.self).contains("from peer"))
+    }
+
+    /// The peer's attach snapshot routinely arrives before ghostty has even
+    /// spawned its relay helper (a WebSocket round trip beats process spawn
+    /// + surface init). Dropping those bytes leaves a permanently blank
+    /// mirrored pane until the peer's shell happens to emit something else,
+    /// so they are held and replayed on connect — exactly what
+    /// `PtySession`'s ring replay does for a local shell's first prompt.
+    func testBytesDeliveredBeforeTheRelayConnectsAreReplayed() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        XCTAssertFalse(session.isRelayConnectedForTesting)
+
+        session.deliver(Data("snapshot\n".utf8))
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        let decoder = MuxFrameDecoder()
+        var seen = Data()
+        readUntilContains(sock, decoder, &seen, needle: "snapshot")
+        XCTAssertTrue(String(decoding: seen, as: UTF8.self).contains("snapshot"),
+                      "pre-connect bytes must be replayed once the relay attaches")
+    }
+
+    // MARK: - Lifecycle
+
+    /// The relay socket closing must be observable, so the controller can
+    /// send `detach` — and must NOT be reported as terminal output.
+    func testRelayDisconnectFiresOnRelayClosed() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let closed = Locked(false)
+        session.onRelayClosed = { closed.set(true) }
+        let sock = connect(session.socketPath)
+        wait { session.isRelayConnectedForTesting }
+        close(sock)
+        wait { closed.value }
+        XCTAssertTrue(closed.value)
+        XCTAssertFalse(session.isRelayConnectedForTesting)
+    }
+
+    /// `close()` means *detach*, not terminate, and it is the caller's own
+    /// action: firing `onRelayClosed` from it would make the controller send
+    /// a second `detach` for a mirror it already tore down.
+    func testCloseDoesNotFireOnRelayClosed() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        let closed = Locked(false)
+        session.onRelayClosed = { closed.set(true) }
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        session.close()
+        session.close() // idempotent: a second close must not throw or crash
+        usleep(200_000) // let any (incorrect) queued callback land
+        XCTAssertFalse(closed.value, "a local close is not a peer-visible event")
+    }
+
+    /// `close()` is reachable from inside `onRelayClosed`, which runs on the
+    /// session's own serial queue. A naive `queue.sync` there deadlocks the
+    /// session queue forever (and the 5s wait below would then fail).
+    func testCloseFromInsideACallbackDoesNotDeadlock() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        let done = Locked(false)
+        session.onRelayClosed = { [weak session] in
+            session?.close()
+            done.set(true)
+        }
+        let sock = connect(session.socketPath)
+        wait { session.isRelayConnectedForTesting }
+        close(sock)
+
+        wait { done.value }
+        XCTAssertTrue(done.value, "close() from a callback must run inline, not deadlock")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.socketPath))
+    }
+
+    /// A ghostty re-spawn reconnects to the same socket. The stale relay is
+    /// replaced (its fd closed) and, because a live relay took its place,
+    /// that replacement is not a detach.
+    func testSecondRelayReplacesTheFirstWithoutReportingADetach() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let closed = Locked(false)
+        session.onRelayClosed = { closed.set(true) }
+
+        let first = connect(session.socketPath)
+        defer { close(first) }
+        wait { session.isRelayConnectedForTesting }
+
+        let second = connect(session.socketPath)
+        defer { close(second) }
+
+        // The replaced relay's connection must end in EOF. Drain rather than
+        // asserting the *first* read is 0: bytes written before the swap are
+        // legitimately still queued on that socket, and a closed unix socket
+        // hands them over before reporting EOF. `first`'s 1s receive timeout
+        // bounds each read, so a leaked fd fails here instead of hanging.
+        var atEOF = false
+        var probe = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(5)
+        while !atEOF, Date() < deadline {
+            if read(first, &probe, probe.count) == 0 { atEOF = true }
+        }
+        XCTAssertTrue(atEOF, "the replaced relay's connection must be closed")
+        XCTAssertFalse(closed.value, "a replacement is not a detach")
+
+        // With the swap now definitely complete, the new relay is the one
+        // that receives delivered bytes.
+        session.deliver(Data("after respawn\n".utf8))
+        let decoder = MuxFrameDecoder()
+        var seen = Data()
+        readUntilContains(second, decoder, &seen, needle: "after respawn")
+        XCTAssertTrue(String(decoding: seen, as: UTF8.self).contains("after respawn"),
+                      "the new relay must receive delivered bytes")
+    }
+
+    /// close() must unlink the socket: a stale entry would leak one file per
+    /// mirrored pane for the life of the process.
+    func testCloseUnlinksTheSocket() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        let path = session.socketPath
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        session.close()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    func testDeliverAfterCloseIsIgnored() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+        session.close()
+        session.deliver(Data("too late\n".utf8)) // must not write to a closed fd
+        usleep(200_000)
+        XCTAssertFalse(session.isRelayConnectedForTesting)
+    }
+
+    /// Dropping the last reference must release the socket file too — the
+    /// deinit path runs the same teardown, from an arbitrary thread.
+    func testDeinitUnlinksTheSocket() throws {
+        var session: RemotePaneSession? = try RemotePaneSession(streamId: 3)
+        let path = session!.socketPath
+        XCTAssertEqual(session?.streamId, 3)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        session = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+}
+
+/// Minimal lock box so callbacks arriving on the session queue can be read
+/// from the test thread without a data race.
+final class Locked<T> {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T { lock.lock(); defer { lock.unlock() }; return stored }
+    func set(_ value: T) { lock.lock(); stored = value; lock.unlock() }
+    /// Read-modify-write under the lock. The brief's `mutate` sketch had an
+    /// empty body, which would have made the append tests assert nothing.
+    func with(_ body: (inout T) -> Void) {
+        lock.lock(); body(&stored); lock.unlock()
+    }
+}
