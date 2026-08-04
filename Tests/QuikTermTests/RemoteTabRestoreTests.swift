@@ -48,6 +48,13 @@ final class RemoteTabRestoreTests: XCTestCase {
         delegate.sessionStore = SessionStore(url: base.appendingPathComponent("session.json"))
         delegate.savedTabStore = SavedTabStore(
             url: base.appendingPathComponent("saved-tabs.json"))
+        // **Exactly as production wires it** (AppDelegate.swift:136), and
+        // BEFORE the restore loop, which is what makes `newTab` re-enter
+        // `tabsDidChange` — and therefore `peerConnections.prune()` — in the
+        // middle of opening a mirror. A harness that omits this models an app
+        // that cannot produce that bug, which is how review round 1 caught a
+        // Critical this file had missed.
+        delegate.tabManager.onChange = { [weak delegate] in delegate?.tabsDidChange() }
         BrowserTabWiringTests.redirectStores(delegate, base: base)
         // The token store is per-delegate and in-memory, so seeding it here is
         // what stands in for the Keychain surviving the relaunch.
@@ -363,6 +370,81 @@ final class RemoteTabRestoreTests: XCTestCase {
         delegate.tabsDidChange()
         XCTAssertEqual(delegate.tabManager.tabs.count, 1)
         XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+    }
+
+    /// Opening a mirrored tab creates a tab, and creating a tab re-enters
+    /// `tabsDidChange` → `prune()` — while the connection being opened has no
+    /// host on it yet. A prune that judged it by that not-yet-final count
+    /// dropped the connection it was standing in the middle of building: the
+    /// host was then registered on an orphaned object and `start()` ran on a
+    /// stopped client, so no push, no frame and no status line ever arrived
+    /// again. The dead rectangle this whole type exists to prevent, on the
+    /// FIRST mirrored tab of every peer.
+    func testOpeningAMirrorSurvivesThePruneItsOwnNewTabTriggers() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+
+        XCTAssertTrue(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString),
+                      "the connection was pruned while it was being opened")
+        XCTAssertFalse(try client(0).stopped, "start() ran on a stopped client")
+
+        // And it is really wired: the push has to reach the host.
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        drainMain()
+        XCTAssertEqual(delegate.tabManager.tabs[0].panes.count, 1,
+                       "the peer's push never reached the mirror")
+        XCTAssertEqual(try client(0).sentAttachTargets(), ["%1"])
+    }
+
+    /// The same re-entrancy on the SECOND mirror of a peer, where the
+    /// connection being reused already has a host: `make` runs a `newTab`
+    /// whose prune must not judge that connection either.
+    func testOpeningASecondMirrorSurvivesTheSamePrune() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        delegate.openMirroredTab(peer: peer, peerTabID: "@8", peerTabTitle: "logs")
+        XCTAssertEqual(clients.count, 1, "one peer, one socket")
+        XCTAssertTrue(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+        XCTAssertFalse(try client(0).stopped)
+    }
+
+    /// A mirror opened onto a connection that is already down must say so at
+    /// once. `showConnectionState` is only pushed on transitions, so a second
+    /// mirror would otherwise sit blank until the next one — up to 30s of a
+    /// tab that looks fine and is not.
+    func testAMirrorOpenedOntoADownConnectionShowsItImmediately() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        try client(0).fire(.retrying(after: 12))
+        drainMain()
+
+        let second = delegate.openMirroredTab(peer: peer, peerTabID: "@8",
+                                              peerTabTitle: "logs")
+        XCTAssertEqual(statusText(of: second.tab),
+                       "reconnecting to studio… (retrying in 12s)")
+    }
+
+    /// A peer whose last mirror closed and which is later mirrored again is a
+    /// FRESH connection: its first `.live` must not be read as a reconnect and
+    /// re-attach streams that no longer exist.
+    func testAReMirroredPeerDoesNotTreatItsFirstLiveAsAReconnect() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        try client(0).fire(.live)
+        drainMain()
+        delegate.tabManager.closeTab(at: 0)
+        XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        XCTAssertEqual(clients.count, 2, "a new socket, not the stopped one")
+        try client(1).fire(.live)
+        drainMain()
+        XCTAssertTrue(try client(1).sentAttaches().isEmpty,
+                      "a fresh connection re-attached streams it never had")
     }
 
     // MARK: - Two tabs on one socket
