@@ -13,6 +13,14 @@ final class RemoteBroker {
     /// no live-update path to keep in sync.
     private let leaderKey: String
     private let edge: String
+    /// `[remote] resize_policy`, needed here — not just as the boolean
+    /// verdict `AppDelegate` already feeds to `setRemoteGridSuppressed` —
+    /// because a grid-priority client is only exempt under `hidden_only`.
+    /// Both `hidden_only` (panel visible) and `local_wins` (always) reach
+    /// `PtySession` as the *same* suppression flag, so without the policy
+    /// itself the exemption could not tell them apart and would silently
+    /// defeat `local_wins`. Fixed for this broker's life, like `leaderKey`.
+    private let resizePolicy: RemoteConfig.ResizePolicy
     private var connections: [ObjectIdentifier: Connection] = [:]
 
     /// Per-session bookkeeping for connections currently attached to that
@@ -48,18 +56,29 @@ final class RemoteBroker {
         /// attach, kept current on resize), so a handoff has something to
         /// re-apply.
         var grids: [ObjectIdentifier: (cols: UInt16, rows: UInt16)] = [:]
+        /// Connections that currently hold at least one grid-priority stream
+        /// on this session (see `attach`'s `gridPriority`). A set of
+        /// connections, not a count of attaches: `attach` runs once per
+        /// *stream* and one connection may hold several streams on the same
+        /// pane, while `detachTracking` runs once per connection — a counter
+        /// would drift. The caller recomputes "does this connection still
+        /// have a priority stream here" and passes the answer, so mixed
+        /// priority across one connection's streams resolves to "any".
+        var priority: Set<ObjectIdentifier> = []
     }
 
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) },
          leaderKey: String = RemoteConfig().leaderKey,
-         edge: String = QuikConfig.default.edge.rawValue) {
+         edge: String = QuikConfig.default.edge.rawValue,
+         resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy) {
         self.facade = facade
         self.auth = auth
         self.main = main
         self.leaderKey = leaderKey
         self.edge = edge
+        self.resizePolicy = resizePolicy
     }
 
     /// Main-thread contract: the insert into `connections` is dispatched via
@@ -236,9 +255,47 @@ final class RemoteBroker {
             guard let self else { return }
             self.remoteGridSuppressed = suppressed
             for attachment in self.attachments.values {
-                attachment.session?.setRemoteGridSuppressed(suppressed)
+                guard let session = attachment.session else { continue }
+                self.applySuppression(to: session)
             }
         }
+    }
+
+    /// The one place suppression is decided for a session: the app's current
+    /// verdict, minus any exemption a grid-priority client has earned.
+    ///
+    /// Priority is honoured under `hidden_only` ONLY. That is not a
+    /// nicety — `ResizePolicy.suppressesRemoteGrid` returns `true`
+    /// unconditionally for `local_wins` and feeds the same
+    /// `remoteGridSuppressed` flag that `hidden_only` sets while the panel is
+    /// visible, so `PtySession` cannot tell the two apart. Exempting priority
+    /// without checking the policy here would let any client that sends
+    /// `gridPriority:"client"` reflow the panes of someone who explicitly
+    /// configured "the desktop always wins" — a leaked token away.
+    /// `remote_wins` never suppresses in the first place, so priority is
+    /// simply irrelevant there.
+    ///
+    /// Main thread, like the rest of the attachment bookkeeping.
+    private func applySuppression(to session: PtySession) {
+        let hasPriority = attachments[ObjectIdentifier(session)]?.priority.isEmpty == false
+        let exempt = hasPriority && resizePolicy == .hiddenOnly
+        session.setRemoteGridSuppressed(remoteGridSuppressed && !exempt)
+    }
+
+    /// Records whether `connection` currently holds a grid-priority stream on
+    /// `session` and re-applies suppression. Called on every attach and
+    /// whenever a stream teardown leaves that connection's remaining streams
+    /// on this pane with a different answer.
+    fileprivate func setGridPriority(_ claimed: Bool, for connection: Connection,
+                                     on session: PtySession) {
+        guard let attachment = attachments[ObjectIdentifier(session)] else { return }
+        let connectionID = ObjectIdentifier(connection)
+        if claimed {
+            attachment.priority.insert(connectionID)
+        } else {
+            attachment.priority.remove(connectionID)
+        }
+        applySuppression(to: session)
     }
 
     // MARK: - Per-session attach bookkeeping (main thread only)
@@ -252,8 +309,12 @@ final class RemoteBroker {
     /// notification (Important finding #3): the first connection would
     /// never learn the shell exited, and later detaching would nil out the
     /// second connection's handler too.
+    ///
+    /// `gridPriority` is "does this connection still have a priority stream
+    /// on this session", the caller having already recorded the new stream —
+    /// see `SessionAttachment.priority`.
     fileprivate func attach(_ connection: Connection, to session: PtySession,
-                            cols: UInt16, rows: UInt16) {
+                            cols: UInt16, rows: UInt16, gridPriority: Bool) {
         let key = ObjectIdentifier(session)
         let attachment = attachments[key] ?? SessionAttachment()
         let isFirstAttach = attachment.connections.isEmpty
@@ -266,12 +327,19 @@ final class RemoteBroker {
         attachment.order.append(connectionID)
         attachment.connections[connectionID] = connection
         attachment.grids[connectionID] = (cols, rows)
+        if gridPriority {
+            attachment.priority.insert(connectionID)
+        } else {
+            attachment.priority.remove(connectionID)
+        }
         attachment.session = session
         attachments[key] = attachment
         // A session that has never been attached starts unsuppressed, so a
         // pane picked up while the policy says "local wins" has to be told
-        // before the caller applies the client's grid to it.
-        session.setRemoteGridSuppressed(remoteGridSuppressed)
+        // before the caller applies the client's grid to it — and a priority
+        // client has to be exempted before that same grid lands, or the pane
+        // would sit at the desktop's dimensions until something nudged it.
+        applySuppression(to: session)
         // Get the panel out of the way *before* the caller applies this
         // client's grid: hiding flips the policy's verdict, and doing it
         // second would apply the grid while it was still suppressed and leave
@@ -335,13 +403,23 @@ final class RemoteBroker {
         attachment.order.removeAll { $0 == connectionID }
         attachment.connections.removeValue(forKey: connectionID)
         attachment.grids.removeValue(forKey: connectionID)
+        attachment.priority.remove(connectionID)
 
         guard !attachment.connections.isEmpty else {
             attachments.removeValue(forKey: key)
             session.onExit = nil
+            // No attachment record left, so this re-states the app's plain
+            // verdict on the session: a pane must not carry a departed
+            // priority client's exemption into whatever attaches next.
+            applySuppression(to: session)
             return true
         }
 
+        // Before the grid handoff: the connection that just left may have
+        // been the only priority one, in which case whoever remains has to
+        // be suppressed again — and that has to be true by the time their
+        // grid is re-applied below.
+        applySuppression(to: session)
         if wasCurrentWriter, let newWriterID = attachment.order.last,
            let grid = attachment.grids[newWriterID] {
             session.setRemoteGrid(cols: grid.cols, rows: grid.rows)
@@ -478,6 +556,11 @@ final class RemoteBroker {
             let gate: ReplayGate
             var cols: UInt16
             var rows: UInt16
+            /// Whether this stream claimed the pane's grid on attach. Kept
+            /// per stream, not per connection, so tearing one stream down
+            /// can re-state the connection's claim from the streams that are
+            /// actually left (see `detach`).
+            let gridPriority: Bool
         }
 
         /// Main thread only, exactly like the old single `attached` field —
@@ -592,8 +675,9 @@ final class RemoteBroker {
                 break // handled above
             case .list:
                 send(broker.sessionsMessage())
-            case .attach(let target, let streamId, let cols, let rows):
-                attach(target: target, streamId: streamId, cols: cols, rows: rows)
+            case .attach(let target, let streamId, let cols, let rows, let gridPriority):
+                attach(target: target, streamId: streamId, cols: cols, rows: rows,
+                       gridPriority: gridPriority)
             case .detach(let streamId):
                 // Unknown id: drop it, don't close. See `protocolError`.
                 // Detaching something that isn't attached is idempotent.
@@ -816,10 +900,23 @@ final class RemoteBroker {
             send(.error(code: "fs", message: failure.message))
         }
 
+        /// Whether any stream this connection currently holds on `session`
+        /// claimed the pane's grid. The connection is the unit the broker's
+        /// per-session bookkeeping is keyed by, so several views of one pane
+        /// have to collapse to a single answer, and "any" is the safe one:
+        /// the pane stays sized for the client that asked for it as long as
+        /// that view is open.
+        private func hasPriorityStream(on session: PtySession) -> Bool {
+            let key = ObjectIdentifier(session)
+            return streams.values.contains {
+                ObjectIdentifier($0.session) == key && $0.gridPriority
+            }
+        }
+
         /// Main thread. Binds `streamId` to a pane for the life of the
         /// stream.
         private func attach(target: String?, streamId: UInt8,
-                            cols: UInt16, rows: UInt16) {
+                            cols: UInt16, rows: UInt16, gridPriority: Bool) {
             guard let broker else { return }
             // No implicit detach: re-using a live id would swap the session
             // out from under a stream the client still believes in, and the
@@ -847,8 +944,12 @@ final class RemoteBroker {
                 let sinkID = UUID()
                 let gate = ReplayGate()
                 streams[streamId] = Stream(session: session, target: target, sinkID: sinkID,
-                                           gate: gate, cols: cols, rows: rows)
-                broker.attach(self, to: session, cols: cols, rows: rows)
+                                           gate: gate, cols: cols, rows: rows,
+                                           gridPriority: gridPriority)
+                // "Any stream of this connection on this pane claims it",
+                // computed after the insert above so the new stream counts.
+                broker.attach(self, to: session, cols: cols, rows: rows,
+                              gridPriority: hasPriorityStream(on: session))
                 // ORDERING INVARIANT — `attached` precedes the replay
                 // bytes; the client uses it to open its gate.
                 //
@@ -942,7 +1043,15 @@ final class RemoteBroker {
             // rendering it.
             let key = ObjectIdentifier(stream.session)
             guard !streams.values.contains(where: { ObjectIdentifier($0.session) == key })
-            else { return }
+            else {
+                // Other views of this pane remain on this connection, so the
+                // per-session bookkeeping stays — but the grid claim has to
+                // be re-stated from the streams that are actually left, or a
+                // closed priority view would keep the pane exempt forever.
+                broker?.setGridPriority(hasPriorityStream(on: stream.session),
+                                        for: self, on: stream.session)
+                return
+            }
 
             // detachTracking() itself hands grid ownership to any
             // remaining attacher (see SessionAttachment.order); it only

@@ -10,10 +10,10 @@ final class RemoteMessagesTests: XCTestCase {
         XCTAssertEqual(
             RemoteClientMessage.decode(
                 #"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#),
-            .attach(target: "%1", streamId: 0, cols: 80, rows: 24))
+            .attach(target: "%1", streamId: 0, cols: 80, rows: 24, gridPriority: false))
         XCTAssertEqual(
             RemoteClientMessage.decode(#"{"type":"attach","streamId":3,"cols":80,"rows":24}"#),
-            .attach(target: nil, streamId: 3, cols: 80, rows: 24))
+            .attach(target: nil, streamId: 3, cols: 80, rows: 24, gridPriority: false))
         XCTAssertEqual(RemoteClientMessage.decode(#"{"type":"detach","streamId":2}"#),
                        .detach(streamId: 2))
         XCTAssertEqual(
@@ -34,7 +34,7 @@ final class RemoteMessagesTests: XCTestCase {
     func testStreamIdsAreValidatedAtDecode() {
         XCTAssertEqual(
             RemoteClientMessage.decode(#"{"type":"attach","streamId":15,"cols":80,"rows":24}"#),
-            .attach(target: nil, streamId: 15, cols: 80, rows: 24))
+            .attach(target: nil, streamId: 15, cols: 80, rows: 24, gridPriority: false))
         XCTAssertNil(
             RemoteClientMessage.decode(#"{"type":"attach","streamId":16,"cols":80,"rows":24}"#))
         XCTAssertNil(
@@ -56,7 +56,7 @@ final class RemoteMessagesTests: XCTestCase {
         XCTAssertEqual(
             RemoteClientMessage.decode(
                 #"{"type":"attach","target":"%1","streamId":0,"cols":0,"rows":0}"#),
-            .attach(target: "%1", streamId: 0, cols: 1, rows: 1))
+            .attach(target: "%1", streamId: 0, cols: 1, rows: 1, gridPriority: false))
         XCTAssertEqual(
             RemoteClientMessage.decode(
                 #"{"type":"resize","streamId":0,"cols":65535,"rows":65535}"#),

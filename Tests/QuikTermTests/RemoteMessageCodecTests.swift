@@ -9,7 +9,11 @@ final class RemoteMessageCodecTests: XCTestCase {
         let cases: [RemoteClientMessage] = [
             .auth(token: "abc"),
             .list,
-            .attach(target: "%1", streamId: 3, cols: 80, rows: 24),
+            .attach(target: "%1", streamId: 3, cols: 80, rows: 24, gridPriority: false),
+            // Priority takes a different path in both directions — encode
+            // writes the field, a plain attach omits it entirely — so one
+            // case cannot cover both.
+            .attach(target: "%1", streamId: 3, cols: 80, rows: 24, gridPriority: true),
             .detach(streamId: 3),
             .resize(streamId: 0, cols: 120, rows: 40),
             .createTab(cwd: "/tmp"),

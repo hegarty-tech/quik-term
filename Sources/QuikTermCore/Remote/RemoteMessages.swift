@@ -7,7 +7,12 @@ import QuikTermControl
 enum RemoteClientMessage: Equatable {
     case auth(token: String)
     case list
-    case attach(target: String?, streamId: UInt8, cols: UInt16, rows: UInt16)
+    /// `gridPriority`: the client is asking to own the pane's grid even
+    /// while the desktop panel is on screen — see `RemoteBroker`'s
+    /// `applySuppression`. A native peer pane is a full-size desktop pane,
+    /// not a phone, so it asks; a browser omits the field and doesn't.
+    case attach(target: String?, streamId: UInt8, cols: UInt16, rows: UInt16,
+                gridPriority: Bool)
     case detach(streamId: UInt8)
     case resize(streamId: UInt8, cols: UInt16, rows: UInt16)
     case createTab(cwd: String?)
@@ -36,6 +41,14 @@ enum RemoteClientMessage: Equatable {
         var streamId: Int?
         var cols: UInt16?
         var rows: UInt16?
+        /// Deliberately a `String`, not a `Bool`, so a later build can add
+        /// priority tiers ("client-strong", …) without another field. Only
+        /// `"client"` grants priority here; anything else — a future tier
+        /// this build doesn't know, or the field being absent entirely —
+        /// decodes as non-priority, which is today's behaviour. That is what
+        /// keeps the addition additive: an older client that never sends it
+        /// keeps working against a newer peer.
+        var gridPriority: String?
         var cwd: String?
         var kind: String?
         var id: String?
@@ -53,6 +66,11 @@ enum RemoteClientMessage: Equatable {
     /// Clamped here, at the single decode boundary, so no message path can
     /// skip it.
     static func clampGrid(_ value: UInt16) -> UInt16 { min(max(value, 1), 1000) }
+
+    /// The only `attach.gridPriority` value this build recognises (see
+    /// `Raw.gridPriority`). "the client's own grid wins", as opposed to any
+    /// tier a later build might name.
+    static let gridPriorityClient = "client"
 
     /// Streams are per-connection and capped at `maxStreams`, so a valid id
     /// is `0...15`. Anything else — missing, negative, or past the cap — is
@@ -75,7 +93,8 @@ enum RemoteClientMessage: Equatable {
             guard let streamId = streamId(raw.streamId),
                   let cols = raw.cols, let rows = raw.rows else { return nil }
             return .attach(target: raw.target, streamId: streamId,
-                           cols: clampGrid(cols), rows: clampGrid(rows))
+                           cols: clampGrid(cols), rows: clampGrid(rows),
+                           gridPriority: raw.gridPriority == Self.gridPriorityClient)
         case "detach":
             guard let streamId = streamId(raw.streamId) else { return nil }
             return .detach(streamId: streamId)
@@ -135,9 +154,13 @@ enum RemoteClientMessage: Equatable {
             raw.type = "auth"; raw.token = token
         case .list:
             raw.type = "list"
-        case .attach(let target, let streamId, let cols, let rows):
+        case .attach(let target, let streamId, let cols, let rows, let gridPriority):
             raw.type = "attach"; raw.target = target
             raw.streamId = Int(streamId); raw.cols = cols; raw.rows = rows
+            // Omitted, not `"none"`, when there is no claim: a non-priority
+            // attach stays byte-identical to what every build before this
+            // one put on the wire.
+            raw.gridPriority = gridPriority ? Self.gridPriorityClient : nil
         case .detach(let streamId):
             raw.type = "detach"; raw.streamId = Int(streamId)
         case .resize(let streamId, let cols, let rows):

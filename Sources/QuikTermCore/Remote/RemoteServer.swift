@@ -48,15 +48,24 @@ final class RemoteServer {
     /// `leaderKey`/`edge` are the desktop config facts the client mirrors.
     /// Passed at construction because `AppDelegate` rebuilds the server on
     /// every config reload, so there is no stale-value window.
+    ///
+    /// `resizePolicy` rides along for the same reason. It is NOT redundant
+    /// with `setRemoteGridSuppressed`: that carries only the policy's
+    /// boolean verdict, and `hidden_only`-with-the-panel-up and `local_wins`
+    /// produce the same `true`. The broker has to tell them apart to decide
+    /// whether a grid-priority client may be exempted — see
+    /// `RemoteBroker.applySuppression`.
     init(bind: String, port: UInt16, staticDir: URL?,
          facade: AppFacade, auth: RemoteAuth,
          leaderKey: String = RemoteConfig().leaderKey,
-         edge: String = QuikConfig.default.edge.rawValue) {
+         edge: String = QuikConfig.default.edge.rawValue,
+         resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy) {
         self.bind = bind
         self.port = port
         self.staticDir = staticDir
         self.broker = RemoteBroker(facade: facade, auth: auth,
-                                   leaderKey: leaderKey, edge: edge)
+                                   leaderKey: leaderKey, edge: edge,
+                                   resizePolicy: resizePolicy)
     }
 
     func start() throws {
