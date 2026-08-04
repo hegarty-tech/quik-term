@@ -5,8 +5,8 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785819492.2108278,
-    "ast_hash": "5aac9b206ce7516f708fe4b9eeef4a08",
+    "mtime": 1785820678.330064,
+    "ast_hash": "bcc2c31dbd8dc52aeabfcfd9591ca3df",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -80,8 +80,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabManager.swift": {
-    "mtime": 1785816742.142353,
-    "ast_hash": "8817cc7442686afcce8fdf3dd2c5facc",
+    "mtime": 1785820394.6518452,
+    "ast_hash": "d6b338137eba8ce49f484f648538854c",
     "semantic_hash": ""
   },
   "Sources/QuikTermMain/main.swift": {
@@ -410,8 +410,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/AppControlFacade.swift": {
-    "mtime": 1785819682.7261903,
-    "ast_hash": "e4e2e5843665026658904785740e75fc",
+    "mtime": 1785820691.6670673,
+    "ast_hash": "a36aa79880e111306a1373e8720a98c7",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/AppFacade.swift": {
@@ -1100,8 +1100,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PeerTestSupport.swift": {
-    "mtime": 1785818626.9054928,
-    "ast_hash": "ace96067d0026734b0b91ff2150befbc",
+    "mtime": 1785820542.1535556,
+    "ast_hash": "066e3a9855d6355861d48118788fbee6",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTabControllerTests.swift": {
@@ -1110,8 +1110,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemoteTabHost.swift": {
-    "mtime": 1785819583.3927748,
-    "ast_hash": "0eaaec52ad510f9520d88c0f48f25b50",
+    "mtime": 1785820445.8926928,
+    "ast_hash": "e0c88cbabdbe782087d56f5736f0e83a",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemotePaneSurfaceTests.swift": {
@@ -1125,13 +1125,13 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteMirroredWriteGuardTests.swift": {
-    "mtime": 1785819610.6528902,
-    "ast_hash": "739e091cbeb5d59f76b3d0c1ca7adcc2",
+    "mtime": 1785820363.0018165,
+    "ast_hash": "c19226fd74a1163e93b565f941682311",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteLocalEditRoutingTests.swift": {
-    "mtime": 1785819109.653312,
-    "ast_hash": "f9f7dbcb3c12c8b428ebde041bb2d727",
+    "mtime": 1785820550.495761,
+    "ast_hash": "79211576eda0bb65a4b9a3e7e0a9ef32",
     "semantic_hash": ""
   }
 }
