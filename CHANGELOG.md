@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Remote tabs
+
+Mirror a tab from another running QuikTerm onto this one — real ghostty
+locally (scrollback, copy-on-select, themes, link highlighting) with the
+shell running on the peer. Splits, ratios, per-pane titles and colours
+reproduce the peer tab's layout and stay in sync as either side edits it.
+
+- **Add Remote Tab** (command palette, desktop only — deliberately absent
+  from the palette a browser client can run) pairs a peer, name + origin
+  in `peers.json` and the token in the Keychain, then lists its tabs to
+  mirror or opens a new one there.
+- One WebSocket per peer, streams `0...15` — 16 mirrored panes per peer.
+- A mirror claims grid priority on its panes, so under the default
+  `resize_policy = "hidden_only"` attaching one can reflow the panes of
+  whoever is at the *peer's* desk, even with their panel visible.
+  `local_wins` is how that person refuses; `remote_wins` makes it moot.
+- Closing a mirrored tab detaches — it never touches the peer's shell.
+- Mirrored tabs are invisible to this Mac's own remote clients, same
+  reasoning as browser tabs: relaying a peer's shell onward would launder
+  a credential nobody there authorised.
+- Restored across relaunch, matched by the peer's tab id only; a tab the
+  peer no longer has comes back as a visible dead mirror rather than a
+  silent reattach to something else.
+- Protocol additions: `rename`, `set-color`, `set-ratio`, and a string
+  `gridPriority` field (value `"client"`) on `attach`. All four are
+  additive, so a mixed-version peer pair degrades gracefully rather than
+  breaking.
+
 ## v1.1.0
 
 The first release since `v1.0.10`, and a large one: 102 user-facing commits

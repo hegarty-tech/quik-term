@@ -219,6 +219,67 @@ leader expires after two seconds.
 `Esc` closes whichever overlay is open and returns focus to the pane you
 were typing in.
 
+## Remote tabs
+
+Mirror a tab from another running QuikTerm onto this one. It renders with
+real ghostty locally — full scrollback, copy-on-select, your themes, link
+highlighting, context menus — but the shell runs on the peer machine.
+Splits, ratios, per-pane titles and colours reproduce the peer tab's
+layout and stay in sync as either side changes them.
+
+This is **not** the same as typing `ssh host` in an ordinary tab — that
+already works today, and remote paste/drop (above) already covers it. A
+remote tab needs **both ends running QuikTerm**, and the peer needs
+`[remote] enabled = true`: a mirror connects to the peer's `/ws` endpoint
+and speaks the same protocol a browser client does, it just isn't one.
+
+**Pairing a peer.** Command palette → **Add Remote Tab** opens a picker of
+known peers with an **Add peer…** row. Paste the peer's "Copy Remote URL"
+link (or type its address by hand) and give it a name; the token in the
+URL's fragment is picked up automatically, or type one into the access
+token field. The name and origin are stored in
+`~/Library/Application Support/QuikTerm/peers.json`; the token goes to
+the Keychain and is never written to that file. Picking a paired peer
+lists its open tabs to mirror, or lets you start a new one there.
+
+**Add Remote Tab is desktop-only** — it is deliberately not one of the
+actions a browser client's own command palette can run. It makes this Mac
+dial a third machine using a Keychain credential a remote caller can
+neither see nor supply, the same trust boundary that keeps Quit, Hide
+Panel and Edit Config off that palette.
+
+One WebSocket connection is shared by every mirrored tab from a given
+peer; each mirrored pane rides a stream on it, capped at **16 panes per
+peer**.
+
+**The sizing trade-off.** A mirrored tab asks for grid priority on its
+panes, so under the default `resize_policy = "hidden_only"` it can
+reflow the panes of whoever is sitting at the *peer's* desk — even while
+their panel is visible. That's deliberate: `hidden_only` normally gives
+the grid to the desktop while its own panel is up (see Remote access,
+above), but a mirror is a full-size desktop pane rather than a phone
+letterboxing itself, so it asks for — and gets — priority regardless. If
+your QuikTerm is the one other people mirror from, `local_wins` is how
+you keep your own desktop always in charge; `remote_wins` makes the whole
+question moot (most recent attacher wins, mirror or not, same as
+before). Worth a word with whoever owns the peer machine before you rely
+on this.
+
+**Closing** a mirrored tab detaches it — it never touches the peer's
+shell, which keeps running exactly as if the mirror had never opened.
+
+Mirrored tabs are invisible to *this* Mac's own remote clients, for the
+same reason browser tabs are: relaying a peer's shell onward to whoever
+holds this Mac's own token would launder a credential nobody there
+authorised.
+
+Mirrored tabs restore across a relaunch, matched by the peer's tab id —
+never by title, since ids don't survive the peer's own relaunch either.
+If that tab is gone, or you've since un-paired the peer, the tab comes
+back showing a visible dead state ("no longer paired" / that tab is no
+longer on the peer) rather than silently attaching to a different shell
+that happens to share a name.
+
 ## Build
 
 Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
