@@ -202,6 +202,20 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
         fire(.sessions(tabs, edge: nil))
     }
 
+    /// The socket dropped and the client is parked in backoff — the tailnet
+    /// went away, the peer's lid closed. The connection is **not** stopped:
+    /// `PeerClient` keeps retrying, and the mirrors riding on it stay open.
+    ///
+    /// What this models that a bare state push cannot: `PeerClient.send`
+    /// drops every frame written while the socket is not upgraded, so a
+    /// mirror opened right now cannot ask the peer anything and will not be
+    /// told anything either. Anything it manages to render, it renders from
+    /// what the app already knew.
+    func peerWentAway(retryingIn seconds: Double = 4) {
+        live = false
+        fire(.retrying(after: seconds))
+    }
+
     /// `PeerClient` fires its callbacks on its own serial queue; these fire
     /// on the caller's thread, which for these tests is main. What matters to
     /// the code under test is that `PeerConnections` does its own hop, which

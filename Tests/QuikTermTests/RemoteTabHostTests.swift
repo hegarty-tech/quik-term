@@ -100,6 +100,32 @@ final class RemoteTabHostTests: XCTestCase {
         XCTAssertTrue(RemoteBroker.remoteVisibleTabs(makeFacade().listTabs()).isEmpty)
     }
 
+    /// **The signature of a mirror that was never fed**, pinned here because
+    /// it was misread once and cost an investigation.
+    ///
+    /// A blank mirrored tab was reported as showing "one of the peer's two
+    /// panes, and that pane had no cwd" — which sounds like a layout fault
+    /// downstream of `apply`, panes built and then half-placed. It is not.
+    /// A mirror that has received nothing has no peer pane at all: what
+    /// `quikterm list` reports is the `PlaceholderPaneView` the tab was born
+    /// with, and a placeholder has no `paneSurface`, so it has no cwd and can
+    /// never print a byte. One pane, no cwd, is what *zero* mirrored panes
+    /// looks like from the outside.
+    ///
+    /// The corollary that settles it: no pane means no `RemotePaneSession`,
+    /// so a tab in this state owns no `qtpeer-*.sock` at all — any that are
+    /// lying around belong to something else.
+    func testAMirrorWithNoPushShowsOnePlaceholderPaneWithNoCwd() throws {
+        XCTAssertEqual(liveTab.panes.count, 1)
+        XCTAssertTrue(liveTab.panes[0] is RemoteTabHost.PlaceholderPaneView)
+        XCTAssertTrue(socketPaths.isEmpty, "no peer pane means no peer socket")
+        XCTAssertNil(host.controller.streamID(forPeerPane: "%1"))
+
+        let listed = try XCTUnwrap(makeFacade().listTabs().first)
+        XCTAssertEqual(listed.panes.count, 1)
+        XCTAssertNil(listed.panes[0].pwd, "the placeholder has no cwd — nothing renders")
+    }
+
     // MARK: - Building the tab
 
     func testAPeerPaneBecomesAPaneBuiltFromItsSocket() throws {

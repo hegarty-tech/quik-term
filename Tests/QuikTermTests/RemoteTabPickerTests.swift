@@ -438,6 +438,33 @@ final class RemoteTabPickerTests: XCTestCase {
         XCTAssertNotNil(second.host.controller.streamID(forPeerPane: "%2"))
     }
 
+    /// **Why the mirror is handed the snapshot and does not merely ask for
+    /// it.** Asking is a round trip, and `PeerClient` drops anything written
+    /// to a socket that is not upgraded — so a mirror opened while the peer
+    /// is unreachable asks into the void. The tabs the app already knows
+    /// about are not a round trip and cannot be dropped, so the tab renders
+    /// its panes and its "reconnecting" line together instead of rendering
+    /// nothing at all until the tailnet comes back.
+    ///
+    /// This is the case that tells the two halves of the fix apart: delete
+    /// the inline replay and only this test fails.
+    func testAMirrorOpenedWhileThePeerIsUnreachableStillRendersWhatIsKnown() throws {
+        let delegate = makeDelegate()
+        let (_, picker) = try browsing(delegate, tabs: [
+            peerTab("@2", title: "logs", panes: ["%1", "%2"]),
+        ])
+        let connection = try client(0)
+        connection.peerWentAway()
+        drainMain()
+
+        try run(row: "logs", in: picker)
+        drainMain()
+
+        let host = try XCTUnwrap(delegate.tabManager.tabs.compactMap(\.mirror).first)
+        XCTAssertNotNil(host.controller.streamID(forPeerPane: "%1"))
+        XCTAssertNotNil(host.controller.streamID(forPeerPane: "%2"))
+    }
+
     /// The other half of the diagnosis, kept as a test because it is what
     /// made the bug survivable in the field: a blank mirror came alive the
     /// instant anything changed on the peer. The broadcast path was never

@@ -212,13 +212,29 @@ final class PeerConnections {
         // find the host already listening.
         connection.client.start()
         // And ask, in case the snapshot above is stale or absent. Dropped
-        // silently by `PeerClient.send` when the socket is not upgraded yet —
+        // silently by `PeerClient.send` when the socket is not upgraded —
         // which is exactly the case where the free post-auth push is still
         // coming, so nothing is lost either way. The same defence, and the
         // same reasoning, as `AppDelegate.startPeerBrowse`'s deliberate
-        // double `list`; the browse was given it and the mirror was not,
-        // which is the whole of this bug. Costs at most one extra `sessions`
-        // per mirrored tab opened.
+        // double `list`. Costs one frame per mirrored tab opened.
+        //
+        // **Redundant today, and kept deliberately — do not delete it as
+        // dead code.** Mutation testing says so outright: remove this line
+        // and nothing fails, because on a live socket `lastSessions` is
+        // always current (every push is recorded before it is fanned out)
+        // and on a dead one this frame is dropped anyway. It is here for the
+        // two reasons that survive that:
+        //
+        // 1. The replay can only ever be as good as what this object
+        //    *observed*. It is one lost or one skipped push away from being
+        //    stale, and then a mirror renders a layout the peer no longer
+        //    has with nothing to correct it until the peer next changes —
+        //    which is precisely the failure being fixed here, wearing a
+        //    different hat. Asking makes the mirror self-healing instead.
+        // 2. `startPeerBrowse` has exactly this line for exactly this case.
+        //    A browse that asks and a mirror that does not is the asymmetry
+        //    that produced this bug in the first place; restoring it in the
+        //    name of tidiness would be the same mistake a second time.
         connection.client.send(.list)
         return made
     }
