@@ -1053,5 +1053,25 @@
     "mtime": 1785809566.395314,
     "ast_hash": "88f0c0650ebf50de0a994124d3516ad7",
     "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Peer/RemoteTabMirror.swift": {
+    "mtime": 1785810119.15383,
+    "ast_hash": "96fd8ac026002f9c4a21032238a2cc3c",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteTabMirrorTests.swift": {
+    "mtime": 1785810106.9073412,
+    "ast_hash": "eeb5427b5f3ddf36b8ccbde1edbdb372",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Peer/RemotePaneSession.swift": {
+    "mtime": 1785810918.4757245,
+    "ast_hash": "4f4715ddaae14bbb2eee7853e0b9b395",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemotePaneSessionTests.swift": {
+    "mtime": 1785810857.801361,
+    "ast_hash": "9b7a0c989d7698a3b755119277914d0c",
+    "semantic_hash": ""
   }
 }
