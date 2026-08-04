@@ -101,48 +101,30 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         client.sent.forEach { _ in }
     }
 
-    private func key(_ chars: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+    private func key(_ chars: String, _ flags: NSEvent.ModifierFlags,
+                     keyCode: UInt16 = 0) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags,
             timestamp: 0, windowNumber: 0, context: nil,
             characters: chars, charactersIgnoringModifiers: chars,
-            isARepeat: false, keyCode: 0)!
+            isARepeat: false, keyCode: keyCode)!
     }
 
+    /// The right-arrow chord, which `AppDelegate.arrowDirection` reads by
+    /// key code (123-126), not by character.
+    private func rightArrow(_ flags: NSEvent.ModifierFlags) -> NSEvent {
+        key("\u{F703}", flags, keyCode: 124)
+    }
+
+    // The wire accessors live on `RecordingPeerClient` (PeerTestSupport), so
+    // this suite and the controller's share one copy.
     private func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] {
-        client.sent.compactMap {
-            if case .split(let s, let side) = $0 { return (s, side) }
-            return nil
-        }
+        client.sentSplits()
     }
-
-    private func sentCloseTabs() -> [String] {
-        client.sent.compactMap {
-            if case .closeTab(let target) = $0 { return target }
-            return nil
-        }
-    }
-
-    private func sentRenames() -> [(target: String, name: String)] {
-        client.sent.compactMap {
-            if case .rename(let t, let n) = $0 { return (t, n) }
-            return nil
-        }
-    }
-
-    private func sentColors() -> [(target: String, color: String?)] {
-        client.sent.compactMap {
-            if case .setColor(let t, let c) = $0 { return (t, c) }
-            return nil
-        }
-    }
-
-    private func sentRatios() -> [(target: String, ratio: Double)] {
-        client.sent.compactMap {
-            if case .setRatio(let t, let r) = $0 { return (t, r) }
-            return nil
-        }
-    }
+    private func sentCloseTabs() -> [String] { client.sentCloseTabTargets() }
+    private func sentRenames() -> [(target: String, name: String)] { client.sentRenames() }
+    private func sentColors() -> [(target: String, color: String?)] { client.sentColors() }
+    private func sentRatios() -> [(target: String, ratio: Double)] { client.sentRatios() }
 
     // MARK: - cmd+d / cmd+shift+d
 
@@ -406,7 +388,135 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertNil(split?.onDividerDragEnd)
     }
 
+    // MARK: - Divider KEYBOARD shortcuts
+
+    /// cmd+ctrl+arrow moved the divider by calling `setPosition` straight on
+    /// the mirrored `PaneSplitView` — no message, so the local tree silently
+    /// diverged from the peer until some unrelated push repainted it. The
+    /// same divider, the same rule as a drag: name it on the wire and wait.
+    func testCmdCtrlArrowOnAMirroredTabAsksThePeerAndDoesNotMoveTheDivider() throws {
+        sizeMirror()
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        let split = try XCTUnwrap(mirroredTab.panes[0].superview as? PaneSplitView)
+        split.setPosition(split.totalExtent / 2, ofDividerAt: 0)
+        mirroredTab.activePane = mirroredTab.panes[0]
+        let extent = split.totalExtent
+        let before = split.dividerPosition
+        XCTAssertGreaterThan(extent, 0, "precondition: the split has a size")
+
+        XCTAssertTrue(delegate.handleShortcut(rightArrow([.command, .control])))
+
+        XCTAssertEqual(sentRatios().map(\.target), ["%p1"])
+        XCTAssertEqual(sentRatios().first?.ratio ?? -1,
+                       Double((before + AppDelegate.dividerKeyStep) / extent),
+                       accuracy: 0.001)
+        XCTAssertEqual(split.dividerPosition, before, accuracy: 0.5,
+                       "the divider moves where the peer puts it, not on the keystroke")
+    }
+
+    /// cmd+ctrl+= walks the whole tree, so it becomes one `set-ratio` per
+    /// divider this protocol can name — the same addressability rule a drag
+    /// obeys, applied to every split at once instead of one.
+    func testCmdCtrlEqualsOnAMirroredTabAsksThePeerForEveryNameableDivider() throws {
+        sizeMirror()
+        let nested = LayoutNode.split(
+            sideBySide: true, ratio: 0.7,
+            first: .leaf(pane: "%p1"),
+            second: .split(sideBySide: false, ratio: 0.3,
+                           first: .leaf(pane: "%p2"), second: .leaf(pane: "%p3")))
+        showMirror(["%p1", "%p2", "%p3"], layout: nested)
+        let outer = try XCTUnwrap(mirroredTab.panes[0].superview as? PaneSplitView)
+        let inner = try XCTUnwrap(mirroredTab.panes[1].superview as? PaneSplitView)
+        let before = (outer.dividerPosition, inner.dividerPosition)
+        XCTAssertNotEqual(before.0 / outer.totalExtent, 0.5, accuracy: 0.01,
+                          "precondition: the dividers are not already equal")
+
+        XCTAssertTrue(delegate.handleShortcut(key("=", [.command, .control])))
+
+        XCTAssertEqual(sentRatios().map(\.target), ["%p1", "%p2"])
+        XCTAssertEqual(Set(sentRatios().map { $0.ratio }), [0.5])
+        XCTAssertEqual(outer.dividerPosition, before.0, accuracy: 0.5,
+                       "no divider moves on the keystroke")
+        XCTAssertEqual(inner.dividerPosition, before.1, accuracy: 0.5)
+    }
+
+    func testDividerShortcutsStillMoveAnOrdinaryTabsSplitsLocally() throws {
+        delegate.tabManager.select(index: 0)
+        _ = delegate.handleShortcut(key("d", .command))
+        let split = try XCTUnwrap(ordinaryTab.panes[0].superview as? PaneSplitView)
+        split.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        split.adjustSubviews()
+        split.setPosition(200, ofDividerAt: 0)
+
+        XCTAssertTrue(delegate.handleShortcut(rightArrow([.command, .control])))
+        XCTAssertEqual(split.dividerPosition, 200 + AppDelegate.dividerKeyStep, accuracy: 0.5)
+
+        XCTAssertTrue(delegate.handleShortcut(key("=", [.command, .control])))
+        XCTAssertEqual(split.dividerPosition, 200, accuracy: 0.5)
+        XCTAssertTrue(sentRatios().isEmpty, "and tells no peer about it")
+    }
+
+    // MARK: - cmd+shift+s
+
+    /// `customName` WINS over `Tab.title`, and the mirror only ever writes
+    /// `title` — so saving a mirrored tab masked the peer's own title for
+    /// good, with no way back short of clearing it by hand. And the snapshot
+    /// records mirrored panes as local cwd leaves, which `SavedTab` has no
+    /// field able to mark, so restoring one hands the user LOCAL shells where
+    /// they expected their peer's.
+    ///
+    /// Refused, following `AppControlFacade.saveCurrentTab`'s existing
+    /// browser precedent, and refused at the KEYBOARD too — the CLI already
+    /// refuses, and the two paths diverging is the whole finding.
+    func testCmdShiftSOnAMirroredTabOpensNoFormAndMasksNothing() {
+        showMirror(["%p1"])
+
+        XCTAssertTrue(delegate.handleShortcut(key("s", [.command, .shift])),
+                      "the chord is still claimed")
+
+        XCTAssertNil(delegate.commandPalette,
+                     "no save form for a tab the saved format cannot represent")
+        XCTAssertNil(mirroredTab.customName,
+                     "nothing may mask the peer's own title locally")
+        XCTAssertTrue(delegate.savedTabs.isEmpty)
+    }
+
+    /// The write itself, which the palette's form and the facade both reach.
+    func testSavingAMirroredTabIsRefusedAtTheWriteToo() {
+        showMirror(["%p1"])
+
+        delegate.saveActiveTab(named: "build")
+
+        XCTAssertNil(mirroredTab.customName)
+        XCTAssertTrue(delegate.savedTabs.isEmpty,
+                      "a mirror cannot be stored as local cwd leaves")
+    }
+
+    func testCmdShiftSStillOpensTheFormOnAnOrdinaryTab() {
+        delegate.tabManager.select(index: 0)
+
+        XCTAssertTrue(delegate.handleShortcut(key("s", [.command, .shift])))
+
+        XCTAssertNotNil(delegate.commandPalette, "the ordinary case is untouched")
+    }
+
+    func testSavingAnOrdinaryTabStillWorks() {
+        delegate.tabManager.select(index: 0)
+
+        delegate.saveActiveTab(named: "work")
+
+        XCTAssertEqual(ordinaryTab.customName, "work")
+        XCTAssertEqual(delegate.savedTabs.map(\.name), ["work"])
+    }
+
     // MARK: - Helpers
+
+    /// Gives the mirrored tab's view a real size BEFORE the push that builds
+    /// its tree: `Tab.setTree` frames the root at `view.bounds`, so without
+    /// this every split has zero extent and no ratio can be computed at all.
+    private func sizeMirror() {
+        mirroredTab.view.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+    }
 
     /// Picks a colour from a real `TabColorMenu`, the way a click does.
     private func pick(_ title: String, in menu: NSMenu) {

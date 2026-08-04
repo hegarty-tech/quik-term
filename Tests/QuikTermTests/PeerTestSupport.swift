@@ -36,6 +36,80 @@ final class RecordingPeerClient: PeerSending {
     func sendBinary(streamId: UInt8, _ data: Data) {
         lock.lock(); _binary.append((streamId, data)); lock.unlock()
     }
+
+    // MARK: - What went out, by kind
+    //
+    // On the CLIENT rather than on `Harness`, because the routing tests
+    // (`RemoteLocalEditRoutingTests`) drive a real `RemoteTabHost` inside a
+    // real `AppDelegate` and have no `Harness` at all. Having had two copies
+    // of these for one round was one copy too many.
+
+    func sentAttaches() -> [RemoteClientMessage] {
+        sent.filter { if case .attach = $0 { return true }; return false }
+    }
+
+    func sentAttachTargets() -> [String] {
+        sent.compactMap {
+            if case .attach(let target, _, _, _, _) = $0 { return target }
+            return nil
+        }
+    }
+
+    func sentDetachStreams() -> [UInt8] {
+        sent.compactMap {
+            if case .detach(let streamId) = $0 { return streamId }
+            return nil
+        }
+    }
+
+    func sentCloseTabTargets() -> [String] {
+        sent.compactMap {
+            if case .closeTab(let target) = $0 { return target }
+            return nil
+        }
+    }
+
+    func sentResizes() -> [(streamId: UInt8, cols: UInt16, rows: UInt16)] {
+        sent.compactMap {
+            if case .resize(let streamId, let cols, let rows) = $0 {
+                return (streamId, cols, rows)
+            }
+            return nil
+        }
+    }
+
+    /// A `split` names a STREAM, not a pane: the peer resolves it through
+    /// that stream's attach target, so the mirror has to have built the pane
+    /// before it can ask for it to be split.
+    func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] {
+        sent.compactMap {
+            if case .split(let streamId, let sideBySide) = $0 {
+                return (streamId, sideBySide)
+            }
+            return nil
+        }
+    }
+
+    func sentRenames() -> [(target: String, name: String)] {
+        sent.compactMap {
+            if case .rename(let target, let name) = $0 { return (target, name) }
+            return nil
+        }
+    }
+
+    func sentColors() -> [(target: String, color: String?)] {
+        sent.compactMap {
+            if case .setColor(let target, let color) = $0 { return (target, color) }
+            return nil
+        }
+    }
+
+    func sentRatios() -> [(target: String, ratio: Double)] {
+        sent.compactMap {
+            if case .setRatio(let target, let ratio) = $0 { return (target, ratio) }
+            return nil
+        }
+    }
 }
 
 /// Records what the controller asked the app layer to build, so the
@@ -88,81 +162,26 @@ final class Harness {
     /// Unlinks every pane socket even when a test fails before `close()`.
     deinit { controller.close() }
 
-    func sentAttaches() -> [RemoteClientMessage] {
-        client.sent.filter { if case .attach = $0 { return true }; return false }
+    // Forwards to the recorder, which is where these now live (one copy, see
+    // `RecordingPeerClient`). Kept so the existing controller tests read as
+    // they always have.
+    func sentAttaches() -> [RemoteClientMessage] { client.sentAttaches() }
+    func sentAttachTargets() -> [String] { client.sentAttachTargets() }
+    func sentDetachStreams() -> [UInt8] { client.sentDetachStreams() }
+    func sentDetachCount() -> Int { client.sentDetachStreams().count }
+    func sentCloseTabTargets() -> [String] { client.sentCloseTabTargets() }
+    func sentResizes() -> [(streamId: UInt8, cols: UInt16, rows: UInt16)] {
+        client.sentResizes()
     }
-
-    func sentAttachTargets() -> [String] {
-        client.sent.compactMap {
-            if case .attach(let target, _, _, _, _) = $0 { return target }
-            return nil
-        }
-    }
-
-    func sentDetachStreams() -> [UInt8] {
-        client.sent.compactMap {
-            if case .detach(let streamId) = $0 { return streamId }
-            return nil
-        }
-    }
-
-    func sentDetachCount() -> Int { sentDetachStreams().count }
-
-    func sentCloseTabTargets() -> [String] {
-        client.sent.compactMap {
-            if case .closeTab(let target) = $0 { return target }
-            return nil
-        }
-    }
+    func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] { client.sentSplits() }
+    func sentRenames() -> [(target: String, name: String)] { client.sentRenames() }
+    func sentColors() -> [(target: String, color: String?)] { client.sentColors() }
+    func sentRatios() -> [(target: String, ratio: Double)] { client.sentRatios() }
 
     /// The assertion that keeps a mirror from destroying someone else's
     /// running work: closing a view of a peer's shell must never close the
     /// shell.
-    func sentCloseTabCount() -> Int { sentCloseTabTargets().count }
-
-    func sentResizes() -> [(streamId: UInt8, cols: UInt16, rows: UInt16)] {
-        client.sent.compactMap {
-            if case .resize(let streamId, let cols, let rows) = $0 {
-                return (streamId, cols, rows)
-            }
-            return nil
-        }
-    }
-
-    // MARK: - Local edits driving the peer (Task 14)
-
-    /// A `split` names a STREAM, not a pane: the peer resolves it through
-    /// that stream's attach target, so the mirror has to have built the pane
-    /// before it can ask for it to be split.
-    func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] {
-        client.sent.compactMap {
-            if case .split(let streamId, let sideBySide) = $0 {
-                return (streamId, sideBySide)
-            }
-            return nil
-        }
-    }
-
-    func sentRenames() -> [(target: String, name: String)] {
-        client.sent.compactMap {
-            if case .rename(let target, let name) = $0 { return (target, name) }
-            return nil
-        }
-    }
-
-    func sentColors() -> [(target: String, color: String?)] {
-        client.sent.compactMap {
-            if case .setColor(let target, let color) = $0 { return (target, color) }
-            return nil
-        }
-    }
-
-    func sentRatios() -> [(target: String, ratio: Double)] {
-        client.sent.compactMap {
-            if case .setRatio(let target, let ratio) = $0 { return (target, ratio) }
-            return nil
-        }
-    }
+    func sentCloseTabCount() -> Int { client.sentCloseTabTargets().count }
 
     /// Everything the factory was told to do, as one comparable value. The
     /// "one writer" rule is a statement about this: a local edit must leave

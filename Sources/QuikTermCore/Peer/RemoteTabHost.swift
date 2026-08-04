@@ -199,24 +199,82 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// A finished divider drag on one of this mirror's splits — wired by
     /// `buildTree` onto every split it makes, and fired on **drag end only**
     /// (see `PaneSplitView.onDividerDragEnd`).
-    ///
-    /// `set-ratio` names a pane and the peer reads the value as that pane's
-    /// own share (`AppControlFacade.setSplitRatio` takes the complement
-    /// itself for a trailing pane). So the leading child is named when it is
-    /// a pane, and otherwise the trailing one, from the other side. A divider
-    /// whose children are BOTH nested splits cannot be named at all in this
-    /// protocol; it is left alone, and the next push puts it back where the
-    /// peer thinks it belongs.
     private func dividerDragEnded(_ split: PaneSplitView) {
-        guard !closed, split.arrangedSubviews.count == 2 else { return }
-        let extent = split.totalExtent
-        guard extent > 0 else { return }
-        let ratio = Double(split.dividerPosition / extent)
-        if let leading = peerPaneID(for: split.arrangedSubviews[0]) {
-            controller.requestRatio(peerPane: leading, ratio: ratio)
-        } else if let trailing = peerPaneID(for: split.arrangedSubviews[1]) {
-            controller.requestRatio(peerPane: trailing, ratio: 1 - ratio)
+        guard !closed, split.totalExtent > 0 else { return }
+        requestRatio(split: split, ratio: Double(split.dividerPosition / split.totalExtent))
+    }
+
+    /// Puts one of this mirror's dividers at `ratio` — by asking the peer,
+    /// never by moving it. Shared by the drag path and by cmd+ctrl+arrow, so
+    /// a keyed divider and a dragged one cannot end up obeying different
+    /// rules. Returns whether the divider could be named at all.
+    @discardableResult
+    func requestRatio(split: PaneSplitView, ratio: Double) -> Bool {
+        guard !closed, let target = Self.ratioTarget(for: split, ratio: ratio,
+                                                     id: peerPaneID) else { return false }
+        controller.requestRatio(peerPane: target.pane, ratio: target.ratio)
+        return true
+    }
+
+    /// cmd+ctrl+= on a mirrored tab: one `set-ratio` per divider this
+    /// protocol can name.
+    ///
+    /// **Why send several rather than refuse.** Equalize is one gesture, but
+    /// the wire has no "equalize" — it has `set-ratio`, which addresses a
+    /// divider by naming a pane that is its direct child. So the honest
+    /// translation is one message per divider, under exactly the same
+    /// addressability rule a single drag already obeys: name what can be
+    /// named, leave what cannot. Refusing outright was the alternative and is
+    /// worse — every tab of two or three panes (the overwhelmingly common
+    /// case) has every divider nameable, so refusing would break the case
+    /// that works to protect the case that cannot, and the drag path would
+    /// then be more capable than the keyboard for no reason a user could see.
+    ///
+    /// The burst is bounded by the number of splits in ONE tab, and each
+    /// message provokes a `sessions` broadcast the mirror reconciles — the
+    /// same cost a drag pays, paid a handful of times.
+    ///
+    /// Targets are collected before any is sent: the sends are what make the
+    /// peer replace this tree, and walking a tree while something can replace
+    /// it is a bug waiting for a slower machine.
+    func requestEqualSplits() {
+        guard !closed, let tab else { return }
+        var targets: [(pane: String, ratio: Double)] = []
+        func walk(_ node: NSView) {
+            guard let split = node as? PaneSplitView else { return }
+            if split.totalExtent > 0,
+               let target = Self.ratioTarget(for: split, ratio: 0.5, id: peerPaneID) {
+                targets.append(target)
+            }
+            split.arrangedSubviews.forEach(walk)
         }
+        tab.view.subviews.forEach(walk)
+        for target in targets {
+            controller.requestRatio(peerPane: target.pane, ratio: target.ratio)
+        }
+    }
+
+    /// Which pane to name for a divider, and the share to name it with.
+    ///
+    /// `set-ratio` names a pane and the peer reads the value as **that
+    /// pane's own share** (`AppControlFacade.setSplitRatio` takes the
+    /// complement itself for a trailing pane). So the leading child is named
+    /// when it is a pane, and otherwise the trailing one, from the other side.
+    ///
+    /// Nil when a divider's children are BOTH nested splits: no pane is its
+    /// direct child, so this protocol cannot address it at all. Such a
+    /// divider is left alone and the next push puts it back where the peer
+    /// thinks it belongs — the same outcome a drag on it already produces.
+    ///
+    /// Static and taking the lookup as a function so the mapping rule is one
+    /// piece of code with no access to anything it could accidentally mutate.
+    private static func ratioTarget(for split: PaneSplitView, ratio: Double,
+                                    id: (NSView) -> String?)
+    -> (pane: String, ratio: Double)? {
+        guard split.arrangedSubviews.count == 2 else { return nil }
+        if let leading = id(split.arrangedSubviews[0]) { return (leading, ratio) }
+        if let trailing = id(split.arrangedSubviews[1]) { return (trailing, 1 - ratio) }
+        return nil
     }
 
     // MARK: - RemoteTabPaneFactory

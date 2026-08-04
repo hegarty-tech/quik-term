@@ -1003,11 +1003,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         if flags == [.command, .control] {
             if let direction = Self.arrowDirection(event) {
-                tabManager.activeTab?.resizeActivePane(direction, by: 30)
+                resizeActiveDivider(direction)
                 return true
             }
             if chars == "=" {
-                tabManager.activeTab?.equalizeSplits()
+                equalizeSplits()
                 return true
             }
         }
@@ -1019,6 +1019,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         return false
     }
+
+    /// How far cmd+ctrl+arrow moves a divider. Named rather than inline
+    /// because the mirrored path has to compute the SAME target as a ratio,
+    /// and two spellings of "30" would silently disagree.
+    static let dividerKeyStep: CGFloat = 30
 
     private static func arrowDirection(_ event: NSEvent) -> PaneDirection? {
         switch event.keyCode {
@@ -1327,8 +1332,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// Snapshots the active tab (splits, directories, running commands,
     /// zooms) under `name`, replacing a saved tab with the same name.
     /// The tab shows the name from now on.
+    ///
+    /// **Never a mirrored tab**, for two independent reasons:
+    ///
+    /// * `customName` WINS over `Tab.title` in `displayTitle`, and the mirror
+    ///   only ever writes `title`. So the name would mask the peer's own
+    ///   title *permanently* — not until the next push, like every other
+    ///   local write this task routes, but for good.
+    /// * `snapshotSavedTab` records mirrored panes as local cwd leaves and
+    ///   `SavedTab` has no field able to mark one as a mirror, so reopening
+    ///   the saved tab hands the user LOCAL shells where they expected their
+    ///   peer's — commands typed at what looks like the peer's prompt would
+    ///   run here.
+    ///
+    /// The same shape of reason `AppControlFacade.saveCurrentTab` already
+    /// refuses a browser tab: the format cannot represent it. Guarded here,
+    /// at the single write, so the keyboard, the palette form and the facade
+    /// cannot diverge — which is exactly what they had done.
     func saveActiveTab(named name: String) {
-        guard let tab = tabManager.activeTab else { return }
+        guard let tab = tabManager.activeTab, !tab.isMirrored else { return }
         let saved = snapshotSavedTab(tab, named: name)
         if let i = savedTabs.firstIndex(where: { $0.name == name }) {
             savedTabs[i] = saved
@@ -1367,6 +1389,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             titleFor: { ($0 as? PaneContainer)?.customTitle },
             colorFor: { ($0 as? PaneContainer)?.color?.rawValue })
         return SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
+    }
+
+    /// cmd+ctrl+arrow. A divider is a divider however it is moved: on a
+    /// mirrored tab this names the SAME split a local resize would have
+    /// moved (`Tab.splitForResize`) and asks the peer to put it there,
+    /// rather than calling `setPosition` on a tree the peer alone writes.
+    ///
+    /// Left local, this was the drag path's bug with no drag: the divider
+    /// moved, no message went out, and the local tree quietly disagreed with
+    /// the peer until some unrelated push repainted it.
+    ///
+    /// **Repeats.** The divider does not move here, so a second press within
+    /// the round trip computes from the same base and re-sends the same
+    /// target. Harmless — the peer applies it once and its push moves the
+    /// base — and it is the price of the one-writer rule, not a defect of it.
+    func resizeActiveDivider(_ direction: PaneDirection) {
+        guard let tab = tabManager.activeTab else { return }
+        guard let host = tab.mirror else {
+            tab.resizeActivePane(direction, by: Self.dividerKeyStep)
+            return
+        }
+        guard let split = tab.splitForResize(direction), split.totalExtent > 0
+        else { return }
+        let target = split.dividerPosition
+            + Tab.resizeDelta(direction, by: Self.dividerKeyStep)
+        host.requestRatio(split: split, ratio: Double(target / split.totalExtent))
+    }
+
+    /// cmd+ctrl+=. On a mirrored tab this becomes one `set-ratio` per
+    /// divider the wire can name — see `RemoteTabHost.requestEqualSplits`
+    /// for why several messages rather than a refusal.
+    func equalizeSplits() {
+        guard let tab = tabManager.activeTab else { return }
+        guard let host = tab.mirror else {
+            tab.equalizeSplits()
+            return
+        }
+        host.requestEqualSplits()
     }
 
     /// cmd+w. Two different acts wear the same chord on a mirrored tab, and
@@ -1491,7 +1551,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     /// cmd+shift+s: open the palette directly on the Save Tab As form.
+    ///
+    /// Never for a mirrored tab — see `saveActiveTab`. Refused *here* rather
+    /// than only at the write so the user is not offered a form that would
+    /// silently do nothing; the write guards too, because the palette's form
+    /// is not the only way in.
     func promptSaveTabAs() {
+        if tabManager.activeTab?.isMirrored == true {
+            NSLog("QuikTerm peer: a tab mirroring a peer QuikTerm cannot be saved "
+                  + "— the saved format has no way to record a mirror, and the name "
+                  + "would mask the peer's own title")
+            return
+        }
         let palette = ensureCommandPalette()
         if !palette.isActive {
             palette.present(commands: paletteCommands, savedTabs: savedTabs,

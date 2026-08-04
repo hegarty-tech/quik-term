@@ -304,7 +304,9 @@ final class AppControlFacade: AppFacade {
             // here as well would make this a second writer of state that has
             // one, and the push would flip it back a moment later.
             if let host = mirroredHost(of: target) {
-                host.requestRename(pane: target, name: name)
+                guard host.requestRename(pane: target, name: name) else {
+                    return Self.noMirroredPaneYet
+                }
                 return nil
             }
             guard let container = target as? PaneContainer else {
@@ -322,6 +324,16 @@ final class AppControlFacade: AppFacade {
     private func mirroredHost(of pane: NSView) -> RemoteTabHost? {
         tabManager.tab(for: pane)?.mirror
     }
+
+    /// The mirrored tab is real but the pane is not one the peer has sent
+    /// yet — a `PlaceholderPaneView` before the first `sessions` push, or
+    /// forever when no relay binary exists. There is nothing to name on the
+    /// wire, so the write is dropped; saying so is the point, because
+    /// answering "ok" to a write that went nowhere is a lie the caller has
+    /// no way to notice.
+    private static let noMirroredPaneYet = ControlFailure(
+        code: .notFound,
+        message: "that tab mirrors a peer QuikTerm but has no pane from it yet")
 
     func titleTab(_ tab: String, title: String) -> ControlFailure? {
         guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
@@ -348,7 +360,9 @@ final class AppControlFacade: AppFacade {
         case .success(let target):
             // Routed, not written — see `namePane`.
             if let host = mirroredHost(of: target) {
-                host.requestColor(pane: target, color: resolved)
+                guard host.requestColor(pane: target, color: resolved) else {
+                    return Self.noMirroredPaneYet
+                }
                 return nil
             }
             guard let container = target as? PaneContainer else {
@@ -548,6 +562,19 @@ final class AppControlFacade: AppFacade {
         // idea is there, named after it. ⌘⇧S on the desk is fine; this is not.
         guard !activeTab.isBrowser else {
             return ControlFailure(code: .notFound, message: "cannot save a browser tab")
+        }
+        // A mirrored tab is refused for the *older* of the two reasons —
+        // what can be stored. `SavedTab` has no field able to mark a pane as
+        // mirrored, so `snapshotSavedTab` records the peer's panes as local
+        // cwd leaves and reopening hands the user LOCAL shells where they
+        // expected their peer's. And `customName` masks the peer's own title
+        // for good, since the mirror only ever writes `title`. See
+        // `AppDelegate.saveActiveTab`, which refuses at the write so the
+        // keyboard path cannot drift from this one.
+        guard !activeTab.isMirrored else {
+            return ControlFailure(
+                code: .notFound,
+                message: "cannot save a tab mirroring a peer QuikTerm")
         }
         saveActiveTabAction(name)
         return nil

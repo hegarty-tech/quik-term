@@ -280,17 +280,37 @@ public final class Tab {
 
     /// Moves the divider of the innermost enclosing split running along
     /// `direction`'s axis. Top/left directions shrink the leading pane.
-    public func resizeActivePane(_ direction: PaneDirection, by step: CGFloat) {
+    /// The split a keyboard resize in `direction` would move: the nearest
+    /// ancestor split of the active pane whose axis matches. Nil when there
+    /// is no divider on that axis to move.
+    ///
+    /// Split out of `resizeActivePane` so a MIRRORED tab can name the same
+    /// divider on the wire instead of moving it — one walk, so the divider
+    /// the peer is asked about can never drift from the one a local tab
+    /// would have moved.
+    public func splitForResize(_ direction: PaneDirection) -> PaneSplitView? {
         var node = activePane
         while let current = node, current !== view {
             if let split = current.superview as? PaneSplitView,
                split.isVertical == direction.isHorizontalAxis {
-                let delta = direction.shrinksLeading ? -step : step
-                split.setPosition(split.dividerPosition + delta, ofDividerAt: 0)
-                return
+                return split
             }
             node = current.superview
         }
+        return nil
+    }
+
+    public func resizeActivePane(_ direction: PaneDirection, by step: CGFloat) {
+        guard let split = splitForResize(direction) else { return }
+        split.setPosition(split.dividerPosition + Self.resizeDelta(direction, by: step),
+                          ofDividerAt: 0)
+    }
+
+    /// Signed movement for a keyboard resize: toward the top/left shrinks the
+    /// leading pane. Shared with the mirrored path so both compute the same
+    /// target from the same divider.
+    public static func resizeDelta(_ direction: PaneDirection, by step: CGFloat) -> CGFloat {
+        direction.shrinksLeading ? -step : step
     }
 
     /// Resets every split in the tab to 50/50.

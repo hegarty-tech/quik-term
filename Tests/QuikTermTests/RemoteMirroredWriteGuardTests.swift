@@ -270,6 +270,43 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
         XCTAssertNil(manager.tabs[1].color)
     }
 
+    /// A mirrored tab whose panes are still placeholders has nothing on the
+    /// peer to name, so the message is dropped. Reporting success for a
+    /// dropped write is a lie the CLI has no way to notice.
+    func testTheCLIIsToldWhenAMirrorHasNoPaneToRenameYet() {
+        manager.select(index: 2)
+
+        let renamed = facade.namePane(nil, name: "build")
+        let coloured = facade.colorPane(nil, color: "green")
+
+        XCTAssertEqual(renamed?.code, .notFound)
+        XCTAssertEqual(coloured?.code, .notFound)
+        XCTAssertTrue(renamed?.message.contains("peer") == true,
+                      "got: \(renamed?.message ?? "nil")")
+        XCTAssertTrue(coloured?.message.contains("peer") == true,
+                      "got: \(coloured?.message ?? "nil")")
+    }
+
+    /// `SavedTab` has no field able to mark a pane as mirrored, so a saved
+    /// mirror restores as LOCAL shells where the user expected their peer's
+    /// — and `customName` would mask the peer's own title for good. Refused,
+    /// exactly as a browser tab already is and for the same shape of reason.
+    func testTheCLICannotSaveAMirroredTab() {
+        manager.select(index: 1)
+
+        let failure = facade.saveCurrentTab(name: "build")
+
+        XCTAssertEqual(failure?.code, .notFound)
+        XCTAssertTrue(failure?.message.contains("mirroring a peer QuikTerm") == true,
+                      "got: \(failure?.message ?? "nil")")
+        XCTAssertNil(manager.tabs[1].customName)
+    }
+
+    func testTheCLIStillSavesAnOrdinaryTab() {
+        manager.select(index: 0)
+        XCTAssertNil(facade.saveCurrentTab(name: "work"))
+    }
+
     /// And the ordinary case the routing sits in front of is untouched.
     func testTheCLIStillRenamesAndColoursOrdinaryPanesLocally() throws {
         manager.select(index: 0)
