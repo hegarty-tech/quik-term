@@ -256,7 +256,8 @@ private final class StubPeer {
         case .coalescedFrames:
             out = Data(upgrade.utf8)
             out.append(WebSocketCodec.encodeFrame(
-                .text, Data(RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b")
+                .text, Data(RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b",
+                                                      features: [])
                     .encoded().utf8)))
             out.append(WebSocketCodec.encodeFrame(
                 .text, Data(RemoteServerMessage.authed.encoded().utf8)))

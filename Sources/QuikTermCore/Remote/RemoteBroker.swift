@@ -67,18 +67,26 @@ final class RemoteBroker {
         var priority: Set<ObjectIdentifier> = []
     }
 
+    /// Opens a file for `fs-read`. A seam, so the broker's tests can drive a
+    /// source that chunks, runs out early and fails mid-transfer without
+    /// touching the disk of the machine running the suite.
+    let openFile: PeerFileOpening
+
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) },
          leaderKey: String = RemoteConfig().leaderKey,
          edge: String = QuikConfig.default.edge.rawValue,
-         resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy) {
+         resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy,
+         openFile: @escaping PeerFileOpening = { PeerDiskFile.open(path: $0) }) {
         self.facade = facade
         self.auth = auth
         self.main = main
         self.leaderKey = leaderKey
         self.edge = edge
         self.resizePolicy = resizePolicy
+        self.openFile = openFile
+        RemoteBinaryChannel.assertChannelsDisjoint()
     }
 
     /// Main-thread contract: the insert into `connections` is dispatched via
@@ -98,7 +106,8 @@ final class RemoteBroker {
         main { [weak self] in
             self?.connections[ObjectIdentifier(connection)] = connection
         }
-        connection.send(.hello(version: Self.protocolVersion, leaderKey: leaderKey))
+        connection.send(.hello(version: Self.protocolVersion, leaderKey: leaderKey,
+                               features: Self.features))
         return connection
     }
 
@@ -219,6 +228,16 @@ final class RemoteBroker {
     /// `sessions`, palette and filesystem APIs. The client refuses to attach
     /// against an unexpected version.
     static let protocolVersion = 2
+
+    /// The optional verbs this build answers, sent in `hello`.
+    ///
+    /// **Not a version bump**, and `RemoteServerMessage.hello` explains why at
+    /// length: the browser client refuses any version but its own, so bumping
+    /// would break every open page for a feature browsers do not have. A
+    /// feature list is also the honest shape — verbs land one at a time (piece
+    /// 2 adds `fs-write` here), and a client wants to know which ones exist,
+    /// not how many releases have happened.
+    static let features = [RemoteFeature.fsRead]
 
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {
@@ -754,6 +773,17 @@ final class RemoteBroker {
                 if let failure = facade.openPath(path) {
                     sendFsError(failure)
                 }
+            case .fsRead(let transfer, let path):
+                startFileRead(transfer: transfer, path: path)
+            case .fsAck(let transfer, let bytes):
+                // An unknown id is dropped, never a protocol error: an ack
+                // crossing the `fs-end` (or a cancel) that ended the transfer
+                // is ordinary timing, not a disagreement about the wire.
+                transfers[transfer]?.acknowledged(bytes)
+            case .fsCancel(let transfer):
+                // Idempotent, and silent for an id that is already gone — see
+                // `PeerFileSend.cancel`.
+                transfers.removeValue(forKey: transfer)?.cancel()
             case .split(let streamId, let sideBySide):
                 handleSplit(streamId: streamId, sideBySide: sideBySide)
             case .rename(let target, let name):
@@ -907,6 +937,70 @@ final class RemoteBroker {
             default:
                 notFound("unknown palette kind \(kind)")
             }
+        }
+
+        /// File transfers this connection is sending, keyed by the client's
+        /// transfer id. Main thread only, like `streams`.
+        ///
+        /// Per connection, not per broker: ids are the client's to choose and
+        /// are only unique within its own socket, and a connection dropping
+        /// must take exactly its own transfers (and their open file handles)
+        /// down with it.
+        private var transfers: [UInt32: PeerFileSend] = [:]
+
+        /// Starts an `fs-read`.
+        ///
+        /// **Recoverable-error discipline, exactly like `fs-list`**: a path
+        /// that is missing, unreadable, a directory or over the size cap
+        /// answers `fs-error` and leaves the socket usable for the next
+        /// request. Nothing here closes the connection.
+        ///
+        /// **No addressability guard, and that is a considered answer, not an
+        /// omission.** `isRemotelyAddressable` exists to stop a client acting
+        /// on a *tab or pane* it was never shown — it takes a target string
+        /// and resolves it against the tab list. `fs-read` names a filesystem
+        /// path and no tab at all, exactly like `fs-list` and `fs-open`, so
+        /// there is nothing for that guard to resolve. The reach question it
+        /// would otherwise stand in for is answered at `PeerDiskFile`: a
+        /// token-holder can already type into this Mac's shells, so it can
+        /// already read any file this user can.
+        private func startFileRead(transfer: UInt32, path: String) {
+            guard let broker else { return }
+            guard transfers[transfer] == nil else {
+                // Recoverable, and deliberately not silent: merging two
+                // transfers onto one id would interleave two files' bytes into
+                // whichever temp file won.
+                send(.fsError(transfer: transfer,
+                              message: "transfer \(transfer) is already in flight"))
+                return
+            }
+            switch broker.openFile(path) {
+            case .failure(let failure):
+                send(.fsError(transfer: transfer, message: failure.message))
+            case .success(let reader):
+                let sending = PeerFileSend(
+                    transfer: transfer, path: path, reader: reader,
+                    // The channel byte goes on at the transport, where every
+                    // other binary frame's prefix goes on too — so a chunk is
+                    // charged against the same per-connection backpressure cap
+                    // as terminal output.
+                    sendChunk: { [weak self] payload in
+                        self?.sendBinary(RemoteBinaryChannel.file, payload)
+                    },
+                    sendMessage: { [weak self] message in self?.send(message) },
+                    onFinished: { [weak self] id in self?.transfers.removeValue(forKey: id) })
+                transfers[transfer] = sending
+                sending.start()
+            }
+        }
+
+        /// Ends every transfer this connection is sending, releasing their file
+        /// handles. Called from `closed()`: a client that vanished mid-fetch
+        /// must not leave a descriptor open for the life of the app, and there
+        /// is nobody left to answer.
+        private func cancelAllTransfers() {
+            for sending in transfers.values { sending.cancel() }
+            transfers.removeAll()
         }
 
         /// `fs-*` failures (missing/unreadable path) are reported as
@@ -1132,6 +1226,9 @@ final class RemoteBroker {
                 // app.
                 // Snapshot the ids: `detach` mutates `streams`.
                 for streamId in Array(self.streams.keys) { self.detach(streamId) }
+                // File handles go the same way the streams do — see
+                // `cancelAllTransfers`.
+                self.cancelAllTransfers()
                 self.broker?.forget(self)
             }
         }
