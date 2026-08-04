@@ -31,6 +31,66 @@ protocol PeerConnecting: PeerSending {
     var onStateChange: ((PeerClient.State) -> Void)? { get set }
     func start()
     func stop()
+    /// Bring a pending reconnect forward. See `PeerClient.retryNow`.
+    func retryNow()
+}
+
+/// Whether this Mac has a usable network path at all.
+///
+/// A seam, because the behaviour worth testing is what a client does when the
+/// path comes **back**, and nothing in a unit test can take a tailnet down and
+/// put it up again.
+///
+/// Deliberately reports only the *transition* into satisfied, and never the
+/// first observation: `NWPathMonitor` publishes the current path as soon as it
+/// starts, and a client that treated that as "the network came back" would
+/// reset its backoff moments after every launch — including in the middle of a
+/// curve that had already climbed.
+protocol NetworkPathWatching: AnyObject {
+    var onPathSatisfied: (() -> Void)? { get set }
+    func start(queue: DispatchQueue)
+    func cancel()
+}
+
+/// `NetworkPathWatching` over the real `NWPathMonitor`.
+final class SystemNetworkPathWatcher: NetworkPathWatching {
+    var onPathSatisfied: (() -> Void)?
+    private let monitor = NWPathMonitor()
+    /// Touched only on the queue the monitor was started on. Nil until the
+    /// first report, which is the baseline and never a transition.
+    private var lastStatus: NWPath.Status?
+
+    /// Whether a report is the network *returning*, as opposed to the first
+    /// look at it or one satisfied path replacing another.
+    ///
+    /// Static and pure because it is the whole rule, and the alternative way
+    /// to test it would be to unplug the machine mid-suite.
+    static func isReturn(previous: NWPath.Status?, current: NWPath.Status) -> Bool {
+        // Nil is the baseline `NWPathMonitor` publishes the moment it starts.
+        // Treating that as a return would reset the backoff seconds after
+        // every launch — including on a curve that had already climbed.
+        guard let previous else { return false }
+        // A flapping interface (Wi-Fi changing band, a VPN cycling) is exactly
+        // what backoff exists for, so only a real unsatisfied → satisfied edge
+        // counts.
+        return current == .satisfied && previous != .satisfied
+    }
+
+    func start(queue: DispatchQueue) {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let previous = self.lastStatus
+            self.lastStatus = path.status
+            guard Self.isReturn(previous: previous, current: path.status) else { return }
+            self.onPathSatisfied?()
+        }
+        monitor.start(queue: queue)
+    }
+
+    func cancel() {
+        monitor.pathUpdateHandler = nil
+        monitor.cancel()
+    }
 }
 
 /// One WebSocket to one peer QuikTerm. Shared by every mirrored tab from
@@ -144,6 +204,17 @@ final class PeerClient: PeerConnecting {
     private var decoder = WebSocketFrameDecoder()
     private var attempt = 0
     private var started = false
+    /// True between scheduling a retry and that retry running — the only
+    /// window in which "try now" has anything to bring forward. Mid-connect
+    /// there is already an attempt in flight, and live there is nothing wrong.
+    private var awaitingRetry = false
+    /// Bumped whenever a retry is scheduled *or* claimed. A scheduled retry
+    /// checks it before connecting, so a `retryNow` that took the pending one
+    /// over cannot be followed by the timer starting a second `NWConnection`
+    /// on the same client. (`ControlScheduling` has no cancel, by design —
+    /// the manual scheduler the tests drive is a queue you fire, not a timer
+    /// you revoke.)
+    private var retrySequence = 0
     /// Bumped on every connect and every teardown, and captured by every
     /// `NWConnection` callback. A cancelled connection still delivers
     /// `.cancelled` and a final receive completion; without this a teardown
@@ -182,16 +253,23 @@ final class PeerClient: PeerConnecting {
         }
     }
 
+    /// The network-path seam. See `NetworkPathWatching`.
+    private let pathWatcher: NetworkPathWatching
+
     /// `scheduler` is the time seam (`ControlScheduling`); nil means the real
     /// clock. Tests pass a manual one so backoff is asserted rather than
-    /// slept through.
-    init(origin: String, token: String, scheduler: ControlScheduling? = nil) {
+    /// slept through. `pathWatcher` is the same idea for the network coming
+    /// back; nil means the real `NWPathMonitor`.
+    init(origin: String, token: String, scheduler: ControlScheduling? = nil,
+         pathWatcher: NetworkPathWatching? = nil) {
         self.endpoint = Endpoint(origin: origin)
         self.token = token
         self.scheduler = scheduler ?? QueueScheduler(queue: queue)
+        self.pathWatcher = pathWatcher ?? SystemNetworkPathWatcher()
     }
 
     deinit {
+        pathWatcher.cancel()
         // Releases the file descriptor if the owner dropped the client
         // without calling `stop()`. `_connection` is lock-guarded precisely
         // so this is safe from an arbitrary thread.
@@ -210,6 +288,60 @@ final class PeerClient: PeerConnecting {
         queue.async { [weak self] in
             guard let self, !self.started else { return }
             self.started = true
+            // Inside the `started` guard, not in front of it: `PeerConnections`
+            // calls `start()` for every mirror and every browse opened on this
+            // peer, and `NWPathMonitor.start` is not something to call twice.
+            //
+            // Wired before the first `connect` so no path change can fall
+            // between them. The watcher publishes on this client's own queue,
+            // where every other piece of socket state already lives.
+            self.pathWatcher.onPathSatisfied = { [weak self] in self?.retryNow() }
+            self.pathWatcher.start(queue: self.queue)
+            self.connect()
+        }
+    }
+
+    /// Bring a pending reconnect forward: reset the backoff curve and connect
+    /// **now**.
+    ///
+    /// Two callers, both of them "the reason to wait has gone away": the
+    /// network path becoming satisfied again (a tailnet coming back after an
+    /// outage) and the user clicking the reconnect line on a mirrored tab.
+    /// Without it a 30s cap means every mirror stays dead for up to half a
+    /// minute after the network is demonstrably fine, with no way to say
+    /// "try now".
+    ///
+    /// **A refused client stays refused.** The peer's `RemoteAuth` allows
+    /// three failures per 300s per host, so a bad token that retried on every
+    /// path change would lock the user out of their own Mac — and a Wi-Fi hop
+    /// is something a laptop does several times an hour. `.refused` is the
+    /// answer the peer *gave*; nothing about the network changes it. The only
+    /// recovery remains re-pairing, which builds a new `PeerClient`.
+    ///
+    /// **Three independent fences hold that**, and mutation testing found all
+    /// three: removing any *one* of them changes nothing observable, because
+    /// each alone is sufficient. Recorded here so a future reader does not
+    /// delete one as dead code:
+    ///
+    /// 1. `isTerminal` below, checked before anything is touched;
+    /// 2. `awaitingRetry` below — a refusal never leaves a retry parked (see
+    ///    `fail`, which is itself terminal-guarded), so there is nothing to
+    ///    bring forward;
+    /// 3. `connect()`'s own `!isTerminal`, the last line of defence for every
+    ///    caller, not just this one.
+    ///
+    /// A stopped client (the tab was closed) is equally untouchable, and one
+    /// that was never started has nothing to bring forward.
+    func retryNow() {
+        queue.async { [weak self] in
+            guard let self, self.started, !self.isStopped, !self.isTerminal else { return }
+            self.attempt = 0
+            // Only when parked in backoff: mid-connect an attempt is already
+            // in flight, and tearing down a live socket to "try now" would be
+            // the opposite of responsive.
+            guard self.awaitingRetry else { return }
+            self.awaitingRetry = false
+            self.retrySequence &+= 1
             self.connect()
         }
     }
@@ -222,6 +354,9 @@ final class PeerClient: PeerConnecting {
         _stopped = true
         _live = false
         lock.unlock()
+        // Belt to `retryNow`'s braces: nothing may reconnect after this, so
+        // the path watcher is silenced as well as ignored.
+        pathWatcher.cancel()
         queue.async { [weak self] in self?.teardown() }
     }
 
@@ -327,11 +462,18 @@ final class PeerClient: PeerConnecting {
         teardown()
         let delay = min(Self.baseDelay * pow(2, Double(attempt)), Self.maxDelay)
         attempt += 1
+        awaitingRetry = true
+        retrySequence &+= 1
+        let sequence = retrySequence
         setState(.retrying(after: delay))
         scheduler.after(delay) { [weak self] in
             guard let self else { return }
             self.queue.async { [weak self] in
-                guard let self, !self.isStopped, !self.isTerminal else { return }
+                // `sequence`: a `retryNow` may already have taken this retry
+                // over and connected. See `retrySequence`.
+                guard let self, self.awaitingRetry, sequence == self.retrySequence,
+                      !self.isStopped, !self.isTerminal else { return }
+                self.awaitingRetry = false
                 self.connect()
             }
         }
@@ -350,6 +492,11 @@ final class PeerClient: PeerConnecting {
         guard !_terminal else { lock.unlock(); return }
         _terminal = true
         lock.unlock()
+        // The second of the two guards keeping a refusal terminal. `retryNow`
+        // refuses to act on `isTerminal`, and this stops the network from even
+        // asking — so a bad token cannot burn the peer's three-failures-per-300s
+        // budget on a laptop that hops Wi-Fi networks all afternoon.
+        pathWatcher.cancel()
         teardown()
         setState(.refused(reason))
     }

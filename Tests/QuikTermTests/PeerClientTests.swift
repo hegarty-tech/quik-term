@@ -113,6 +113,34 @@ private final class PeerManualScheduler: ControlScheduling {
     }
 }
 
+/// Manual network path, so "the tailnet came back" is an event a test can
+/// produce.
+///
+/// `fire()` deliberately works even after `cancel()`: the claim under test is
+/// that the *client* ignores a returning path once it is refused, not merely
+/// that nobody bothered to tell it. `cancelled` is asserted separately, as the
+/// second half of the same guarantee.
+private final class FakePathWatcher: NetworkPathWatching {
+    var onPathSatisfied: (() -> Void)?
+
+    private let lock = NSLock()
+    private var _started = false
+    private var _cancelled = false
+
+    var started: Bool { lock.lock(); defer { lock.unlock() }; return _started }
+    var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
+
+    func start(queue: DispatchQueue) {
+        lock.lock(); _started = true; lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock(); _cancelled = true; lock.unlock()
+    }
+
+    func firePathSatisfied() { onPathSatisfied?() }
+}
+
 /// A deliberately misbehaving WebSocket peer, for the handful of wire
 /// conditions a real `RemoteServer` will not produce on demand.
 ///
@@ -522,6 +550,160 @@ final class PeerClientTests: XCTestCase {
         XCTAssertEqual(scheduler.scheduledCount, before,
                        "a retry that fires after stop() must not reconnect")
         XCTAssertFalse(client.isLive)
+    }
+
+    // MARK: - The network coming back
+
+    /// A tailscale outage ends and every mirror is still dead for up to 30s,
+    /// because the curve had already climbed and nothing tells it the reason
+    /// to wait has gone.
+    ///
+    /// Asserted **after** the curve has climbed, for the reason
+    /// `testBackoffResetsAfterASuccessfulConnection` gives: measuring the
+    /// first delay would pass with no reset at all, since `attempt` is 0 there
+    /// anyway.
+    func testAReturningNetworkPathResetsTheBackoffAndRetriesAtOnce() {
+        let scheduler = PeerManualScheduler()
+        let watcher = FakePathWatcher()
+        // Port 1 has nothing listening; loopback answers RST immediately.
+        let client = PeerClient(origin: "ws://127.0.0.1:1", token: "t",
+                                scheduler: scheduler, pathWatcher: watcher)
+        client.start()
+        defer { client.stop() }
+        waitUntil("the watcher is running") { watcher.started }
+        waitUntil("first retry scheduled") { scheduler.scheduledCount >= 1 }
+        scheduler.fireNext()
+        waitUntil("second retry scheduled") { scheduler.scheduledCount >= 2 }
+        scheduler.fireNext()
+        waitUntil("third retry scheduled") { scheduler.scheduledCount >= 3 }
+        XCTAssertEqual(scheduler.delays, [1, 2, 4], "precondition: the curve has climbed")
+
+        watcher.firePathSatisfied()
+
+        waitUntil("a retry provoked by the path change") { scheduler.scheduledCount >= 4 }
+        XCTAssertEqual(scheduler.delays, [1, 2, 4, 1],
+                       "the network coming back resets the curve and reconnects now")
+    }
+
+    /// The retry the path change overtook must not *also* fire.
+    /// `ControlScheduling` has no cancel, so the stale timer arrives
+    /// regardless — and a second `connect()` would leave two `NWConnection`s
+    /// racing on one client.
+    func testTheOvertakenRetryDoesNotAlsoConnect() {
+        let scheduler = PeerManualScheduler()
+        let watcher = FakePathWatcher()
+        let client = PeerClient(origin: "ws://127.0.0.1:1", token: "t",
+                                scheduler: scheduler, pathWatcher: watcher)
+        client.start()
+        defer { client.stop() }
+        waitUntil("first retry scheduled") { scheduler.scheduledCount >= 1 }
+
+        watcher.firePathSatisfied()
+        waitUntil("the path change reconnected and failed") { scheduler.scheduledCount >= 2 }
+
+        // The original timer, arriving late.
+        let before = scheduler.scheduledCount
+        scheduler.fireNext()
+        pump(for: 0.5)
+        XCTAssertEqual(scheduler.scheduledCount, before,
+                       "the overtaken retry connected a second time")
+    }
+
+    /// **The rule this whole feature is fenced around.** `RemoteAuth` allows
+    /// three failures per 300s per host, so a client that retried a bad token
+    /// on every path change would lock the user out of their own Mac — and a
+    /// laptop changes network path several times an hour.
+    ///
+    /// Driven against the real server, so the refusal is a real `error auth`
+    /// off the wire rather than a state poked into the client.
+    func testAPathChangeCannotResurrectARefusedClient() throws {
+        let (server, port, _) = try liveServer()
+        defer { server.stop() }
+        let scheduler = PeerManualScheduler()
+        let watcher = FakePathWatcher()
+        let client = PeerClient(origin: "ws://127.0.0.1:\(port)",
+                                token: "definitely-wrong",
+                                scheduler: scheduler, pathWatcher: watcher)
+        let refused = Locked(false)
+        let states = Locked<[String]>([])
+        client.onStateChange = { state in
+            states.with { $0.append("\(state)") }
+            if case .refused = state { refused.set(true) }
+        }
+        client.start()
+        defer { client.stop() }
+        waitUntil("refusal") { refused.value }
+        XCTAssertEqual(scheduler.scheduledCount, 0, "precondition: no retry was scheduled")
+
+        // The network "returns" repeatedly — a laptop waking, a VPN cycling.
+        for _ in 0..<5 { watcher.firePathSatisfied() }
+        pump(for: 0.75)
+
+        XCTAssertEqual(scheduler.scheduledCount, 0,
+                       "a path change scheduled a retry on a refused client")
+        XCTAssertFalse(states.value.contains { $0.contains("retrying") },
+                       "a refused client must never re-enter the retry loop")
+        XCTAssertFalse(states.value.dropFirst().contains { $0.contains("connecting") },
+                       "a refused client must not reconnect")
+        XCTAssertFalse(client.isLive)
+        // And the other half of the guarantee: it stops listening at all.
+        XCTAssertTrue(watcher.cancelled, "a refusal silences the path watcher")
+    }
+
+    /// `stop()` is the user closing the tab. A path change afterwards is no
+    /// more entitled to reconnect than a scheduled retry is.
+    func testAPathChangeAfterStopReconnectsNothing() {
+        let scheduler = PeerManualScheduler()
+        let watcher = FakePathWatcher()
+        let client = PeerClient(origin: "ws://127.0.0.1:1", token: "t",
+                                scheduler: scheduler, pathWatcher: watcher)
+        client.start()
+        waitUntil("first retry scheduled") { scheduler.scheduledCount >= 1 }
+        client.stop()
+        let before = scheduler.scheduledCount
+
+        watcher.firePathSatisfied()
+        pump(for: 0.5)
+
+        XCTAssertEqual(scheduler.scheduledCount, before)
+        XCTAssertTrue(watcher.cancelled)
+        XCTAssertFalse(client.isLive)
+    }
+
+    /// A live connection is not torn down to "try now": there is nothing to
+    /// bring forward, and dropping a healthy socket on a Wi-Fi hop would cost
+    /// the user their mirrors for the sake of responsiveness they already had.
+    func testAPathChangeLeavesALiveConnectionAlone() throws {
+        let (server, port, token) = try liveServer()
+        defer { server.stop() }
+        let scheduler = PeerManualScheduler()
+        let watcher = FakePathWatcher()
+        let client = PeerClient(origin: "ws://127.0.0.1:\(port)", token: token,
+                                scheduler: scheduler, pathWatcher: watcher)
+        client.start()
+        defer { client.stop() }
+        waitUntil("live") { client.isLive }
+
+        watcher.firePathSatisfied()
+        pump(for: 0.5)
+
+        XCTAssertTrue(client.isLive, "a live socket was dropped by a path change")
+        XCTAssertEqual(scheduler.scheduledCount, 0)
+    }
+
+    /// The transition rule itself. `NWPathMonitor` publishes the current path
+    /// the moment it starts, and treating that as "the network came back"
+    /// would reset the backoff seconds after every launch.
+    func testOnlyARealReturnCounts() {
+        XCTAssertFalse(SystemNetworkPathWatcher.isReturn(previous: nil, current: .satisfied),
+                       "the first report is a baseline, not a return")
+        XCTAssertTrue(SystemNetworkPathWatcher.isReturn(previous: .unsatisfied,
+                                                        current: .satisfied))
+        XCTAssertFalse(SystemNetworkPathWatcher.isReturn(previous: .satisfied,
+                                                         current: .satisfied),
+                       "one satisfied path replacing another is not a return")
+        XCTAssertFalse(SystemNetworkPathWatcher.isReturn(previous: .satisfied,
+                                                         current: .unsatisfied))
     }
 
     // MARK: - Framing

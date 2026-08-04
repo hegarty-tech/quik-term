@@ -168,6 +168,14 @@ final class PeerConnections {
             self.connections[key]?.remove(host: hostID)
             self.lock.unlock()
         }
+        // The strip's "Retry now". Weak on the client for the same reason
+        // every other reference here is: the connection registry owns it, and
+        // a closure on a host that outlived a `prune` must not be what keeps a
+        // dropped socket alive. `retryNow` is itself inert on a refused or
+        // stopped client, so a late click is a no-op rather than a hazard.
+        made.host.onRetryRequested = { [weak client = connection.client] in
+            client?.retryNow()
+        }
         lock.lock()
         connection.add(made.host)
         let state = lastState[key]

@@ -110,9 +110,32 @@ final class RemoteTabRestoreTests: XCTestCase {
     }
 
     private func statusText(of tab: Tab) -> String? {
+        statusStrip(of: tab)?.text
+    }
+
+    private func statusStrip(of tab: Tab) -> RemoteTabHost.PeerStatusLineView? {
         tab.view.subviews
             .compactMap { $0 as? RemoteTabHost.PeerStatusLineView }
-            .first?.text
+            .first
+    }
+
+    /// A real left-click at the centre of the strip, routed the way AppKit
+    /// routes one: `hitTest` from the strip's superview decides who receives
+    /// it, and only then is `mouseDown` delivered. A test that called
+    /// `mouseDown` directly would pass even with the strip click-through.
+    @discardableResult
+    private func click(_ strip: RemoteTabHost.PeerStatusLineView) -> Bool {
+        // `hitTest` takes a point in the *superview's* coordinates — which is
+        // exactly the call AppKit makes, and the one the strip overrides to
+        // stay click-through unless it is offering a retry.
+        let centre = NSPoint(x: strip.frame.midX, y: strip.frame.midY)
+        guard let hit = strip.hitTest(centre), hit === strip else { return false }
+        guard let event = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+        hit.mouseDown(with: event)
+        return true
     }
 
     // MARK: - The session file format
@@ -574,6 +597,101 @@ final class RemoteTabRestoreTests: XCTestCase {
         XCTAssertNil(statusText(of: tab), "a live connection says nothing")
         XCTAssertTrue(tab.panes[0] === pane)
         XCTAssertTrue(pane.isDescendant(of: tab.view))
+    }
+
+    // MARK: - "Retry now"
+
+    /// The user sat out a tailscale outage and, when the network came back,
+    /// had no way to say "try now" — the strip reported a 30s wait and that
+    /// was that.
+    ///
+    /// Travelled the whole way: a real `PeerConnections` builds the client and
+    /// wires the host, the state comes off the connection, and the click is
+    /// routed by `hitTest` exactly as AppKit would route it. Calling
+    /// `onRetryRequested` directly would pass with the strip still
+    /// click-through.
+    func testClickingTheReconnectStripRetriesImmediately() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
+        try client(0).fire(.retrying(after: 30))
+        drainMain()
+        let tab = delegate.tabManager.tabs[0]
+        let strip = try XCTUnwrap(statusStrip(of: tab))
+        XCTAssertEqual(strip.retryHint, "Retry now", "the strip has to look clickable")
+        XCTAssertEqual(try client(0).retries, 0)
+
+        XCTAssertTrue(click(strip), "the click never reached the strip")
+
+        XCTAssertEqual(try client(0).retries, 1,
+                       "the click has to reach the peer connection")
+    }
+
+    /// `.connecting` offers it too: the first attempt can sit on a dead path
+    /// for a whole TCP timeout, and "try now" is just as useful there.
+    func testTheConnectingStripAlsoOffersRetry() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
+        try client(0).fire(.connecting)
+        drainMain()
+        let strip = try XCTUnwrap(statusStrip(of: delegate.tabManager.tabs[0]))
+        XCTAssertEqual(strip.retryHint, "Retry now")
+        XCTAssertTrue(click(strip))
+        XCTAssertEqual(try client(0).retries, 1)
+    }
+
+    /// **A refusal offers nothing.** The peer's `RemoteAuth` allows three
+    /// failures per 300s per host, so a retry button on a bad token is a
+    /// button that locks the user out of their own Mac in three clicks. The
+    /// strip must stay the click-through report it was — the terminal is
+    /// underneath it.
+    func testARefusedStripOffersNoRetryAndStaysClickThrough() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
+        try client(0).fire(.refused("the peer rejected this token"))
+        drainMain()
+        let strip = try XCTUnwrap(statusStrip(of: delegate.tabManager.tabs[0]))
+        XCTAssertNil(strip.retryHint, "a refusal must not look actionable")
+
+        XCTAssertFalse(click(strip), "a refused strip swallowed a click")
+
+        XCTAssertEqual(try client(0).retries, 0,
+                       "a refused connection must never be retried")
+    }
+
+    /// And it stays refused across a re-render: the state is re-applied on
+    /// every reshape, and an offer that came back on the second pass would be
+    /// the same lockout arriving a moment later.
+    func testARefusalAfterARetryingStripWithdrawsTheOffer() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.restoreMirroredTab(peerID: peer.id.uuidString, peerTabID: "@7")
+        try client(0).fire(.retrying(after: 4))
+        drainMain()
+        XCTAssertNotNil(try XCTUnwrap(
+            statusStrip(of: delegate.tabManager.tabs[0])).retryHint)
+
+        try client(0).fire(.refused("no"))
+        drainMain()
+
+        let strip = try XCTUnwrap(statusStrip(of: delegate.tabManager.tabs[0]))
+        XCTAssertNil(strip.retryHint)
+        XCTAssertFalse(click(strip))
+    }
+
+    /// The rule on its own, with no window: the two states that offer a retry
+    /// and the three that must not.
+    func testOnlyAnInProgressConnectionOffersRetry() {
+        XCTAssertTrue(RemoteTabHost.offersRetry(state: .connecting))
+        XCTAssertTrue(RemoteTabHost.offersRetry(state: .retrying(after: 30)))
+        XCTAssertFalse(RemoteTabHost.offersRetry(state: .refused("bad token")))
+        XCTAssertFalse(RemoteTabHost.offersRetry(state: .live))
+        XCTAssertFalse(RemoteTabHost.offersRetry(state: nil))
+        // An un-paired peer has nothing to connect to at all.
+        XCTAssertFalse(RemoteTabHost.offersRetry(problem: "no longer paired",
+                                                 state: .retrying(after: 1)))
     }
 
     /// `Tab.setTree` removes every subview of the tab's container, and the

@@ -128,9 +128,13 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
 
     private(set) var started = false
     private(set) var stopped = false
+    /// How many times the status strip (or a returning network path) asked
+    /// for the reconnect to be brought forward.
+    private(set) var retries = 0
 
     func start() { started = true }
     func stop() { stopped = true }
+    func retryNow() { retries += 1 }
 
     /// `PeerClient` fires its callbacks on its own serial queue; these fire
     /// on the caller's thread, which for these tests is main. What matters to

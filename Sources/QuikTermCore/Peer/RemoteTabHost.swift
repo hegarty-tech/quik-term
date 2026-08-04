@@ -112,13 +112,23 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// pane lands where it left off, which only works if the pane is still
     /// there. So this is a translucent strip, never a takeover.
     ///
-    /// Click-through (`hitTest` → nil), like `PaneDimOverlay` and
-    /// `PaneFocusRing`: it is a report, not a control, and swallowing a click
-    /// meant for the terminal underneath would be worse than not showing it.
+    /// Click-through (`hitTest` → nil) **unless it is offering a retry**, like
+    /// `PaneDimOverlay` and `PaneFocusRing`: while it is only a report,
+    /// swallowing a click meant for the terminal underneath would be worse
+    /// than not showing it. A strip with a retry on it is a control, and takes
+    /// its clicks — but only over the 22pt it occupies, and only in the two
+    /// states where retrying means anything.
     final class PeerStatusLineView: NSView {
         static let height: CGFloat = 22
+        /// Room reserved at the trailing end for the retry affordance.
+        private static let hintWidth: CGFloat = 78
 
         private let label = NSTextField(labelWithString: "")
+        private let hint = NSTextField(labelWithString: "")
+
+        /// Non-nil turns the strip from a report into a control. See
+        /// `hitTest`.
+        private(set) var onRetry: (() -> Void)?
 
         init() {
             super.init(frame: NSRect(x: 0, y: 0, width: 400, height: Self.height))
@@ -126,9 +136,21 @@ final class RemoteTabHost: RemoteTabPaneFactory {
             layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
             label.font = .systemFont(ofSize: 11)
             label.lineBreakMode = .byTruncatingTail
-            label.frame = NSRect(x: 8, y: 3, width: 384, height: 16)
             label.autoresizingMask = [.width]
             addSubview(label)
+            hint.alignment = .right
+            hint.isHidden = true
+            // Sticks to the trailing edge while the label takes the slack.
+            hint.autoresizingMask = [.minXMargin]
+            hint.attributedStringValue = NSAttributedString(
+                string: "Retry now",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                    .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                ])
+            addSubview(hint)
+            layoutContents()
         }
 
         @available(*, unavailable)
@@ -144,8 +166,24 @@ final class RemoteTabHost: RemoteTabPaneFactory {
                 : NSColor.white.withAlphaComponent(0.75)
         }
 
+        /// Offers (or withdraws) "try now".
+        ///
+        /// The affordance is a **separate** label rather than a suffix on the
+        /// status text: `text` is what the status tests read and what a human
+        /// reads as the report, and folding a control into it would make the
+        /// two inseparable.
+        func setRetry(_ action: (() -> Void)?) {
+            onRetry = action
+            hint.isHidden = action == nil
+            layoutContents()
+            window?.invalidateCursorRects(for: self)
+        }
+
         /// Test seam and the thing a human reads.
         var text: String { label.stringValue }
+
+        /// The retry affordance as shown, or nil when none is offered.
+        var retryHint: String? { hint.isHidden ? nil : hint.stringValue }
 
         /// Pinned to the top of the tab, full width. Sized here rather than
         /// with constraints because everything else in a tab's view tree is
@@ -154,9 +192,30 @@ final class RemoteTabHost: RemoteTabPaneFactory {
             frame = NSRect(x: 0, y: bounds.height - Self.height,
                            width: bounds.width, height: Self.height)
             autoresizingMask = [.width, .minYMargin]
+            layoutContents()
         }
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        private func layoutContents() {
+            let reserved = hint.isHidden ? 0 : Self.hintWidth
+            hint.frame = NSRect(x: max(0, bounds.width - reserved - 8), y: 3,
+                                width: reserved, height: 16)
+            label.frame = NSRect(x: 8, y: 3,
+                                 width: max(0, bounds.width - 16 - reserved), height: 16)
+        }
+
+        /// Self, never a subview: the labels would otherwise swallow the
+        /// click and `mouseDown` would never run.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard onRetry != nil, let superview else { return nil }
+            return bounds.contains(convert(point, from: superview)) ? self : nil
+        }
+
+        override func mouseDown(with event: NSEvent) { onRetry?() }
+
+        override func resetCursorRects() {
+            guard onRetry != nil else { return }
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
     }
 
     /// What a mirrored tab shows before its first `sessions` push builds any
@@ -263,6 +322,18 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         refreshStatusLine()
     }
 
+    /// "Try the connection now instead of at the end of the backoff." Wired by
+    /// `PeerConnections` to `PeerClient.retryNow`; nil for a mirror nothing is
+    /// driving (the tests' recording client), which is also what makes its
+    /// status line stay a click-through report.
+    ///
+    /// A property rather than a parameter of `showConnectionState` because the
+    /// action belongs to the *connection*, not to any one state it passes
+    /// through.
+    var onRetryRequested: (() -> Void)? {
+        didSet { refreshStatusLine() }
+    }
+
     /// See `permanentProblem`. Main only, like everything that draws.
     func showPermanentProblem(_ reason: String) {
         permanentProblem = reason
@@ -312,6 +383,30 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         return peerTabGone
     }
 
+    /// Whether the line is something the user can act on right now.
+    ///
+    /// **Never for `.refused`, and this is a rule about safety rather than
+    /// about tidiness.** The peer answered and said no; the peer's
+    /// `RemoteAuth` allows three failures per 300s per host, so a retry
+    /// button on a refusal is a button that locks the user out of their own
+    /// Mac in three clicks. `PeerClient.retryNow` refuses a terminal client
+    /// too — this is the half that means the user is never invited.
+    ///
+    /// A `permanentProblem` (the peer is no longer paired) has nothing to
+    /// connect to at all, and `.live`/nil nothing to retry — including when
+    /// `peerTabGone` is what the line is reporting, since the connection
+    /// carrying that news is up.
+    ///
+    /// Static and pure, like `statusLine`, so the rule is testable without a
+    /// window.
+    static func offersRetry(problem: String? = nil, state: PeerClient.State?) -> Bool {
+        guard problem == nil else { return false }
+        switch state {
+        case .connecting, .retrying: return true
+        case .refused, .live, nil: return false
+        }
+    }
+
     /// The overlay itself. Strong, because `Tab.setTree` removes **every**
     /// subview of the tab's container on each reshape — and the peer reshapes
     /// for something as ordinary as a divider move — so the view has to be
@@ -330,6 +425,12 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         let overlay = statusOverlay ?? PeerStatusLineView()
         statusOverlay = overlay
         overlay.setText(text, terminal: statusIsTerminal)
+        // Handed straight to the overlay: the closure `PeerConnections`
+        // installs holds the *client*, never this host, so passing it down to
+        // a view this host owns closes no cycle.
+        overlay.setRetry(
+            Self.offersRetry(problem: permanentProblem, state: connectionState)
+                ? onRetryRequested : nil)
         // Deliberately NOT clearing anything underneath: the panes keep their
         // scrollback through a reconnect, which is the whole point of holding
         // the tab instead of closing it.
