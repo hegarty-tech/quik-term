@@ -181,15 +181,18 @@
   "179": ".buildMenu",
   "180": "Remote tabs — manual verification checklist",
   "181": "SmokeTests.swift",
+  "182": ".performDragOperation",
+  "183": ".clipboardAction",
   "184": ".handle",
+  "185": ".run",
   "186": "StubPeer",
   "187": ".ghosttyConfigURL",
+  "188": "Phase",
   "189": "TabBarPlacement",
   "190": ".resizeActiveDivider",
   "191": "SmokeTests.swift",
+  "192": "TabCustomNameTests",
   "193": "Key",
   "194": "ForegroundSource",
-  "195": "AppControlFacade.swift",
-  "198": "AIConfigTests",
-  "199": ".testHideOnAttachCanBeTurnedOff"
+  "195": "AppControlFacade.swift"
 }
