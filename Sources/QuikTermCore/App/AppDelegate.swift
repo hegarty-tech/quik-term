@@ -463,15 +463,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             picker, positioned: .above, relativeTo: nil)
         picker.onPickPeer = { [weak self] peer in self?.startPeerBrowse(peer) }
         picker.onAddPeer = { [weak self] name, address, token in
-            guard let self, let peer = self.addPeer(name: name, origin: address,
-                                                    token: token)
-            else { return false }
-            // Straight into that peer's tab list: pairing is a means, not an
-            // end, and making the user pick the row they just created would
-            // be a step with no decision in it.
-            self.startPeerBrowse(peer)
-            return true
+            guard let self else { return false }
+            switch self.addPeer(name: name, origin: address, token: token) {
+            case .unreachableAddress:
+                // The one false: the form stays up with its error, which is
+                // the only sane answer to an address nothing could dial.
+                return false
+            case .added(let peer):
+                // Straight into that peer's tab list: pairing is a means, not
+                // an end, and making the user pick the row they just created
+                // would be a step with no decision in it.
+                self.startPeerBrowse(peer)
+                return true
+            case .alreadyPaired(let peer):
+                // Not an error — the machine the user wants IS reachable and
+                // IS paired — so the form comes down and the existing row is
+                // put under the cursor. See `presentExistingPeer`.
+                self.peerPicker?.presentExistingPeer(peer, peers: self.peerStore.load())
+                return true
+            }
         }
+        picker.onRemovePeer = { [weak self] peer in self?.removePeer(peer) }
         picker.onPickTab = { [weak self] tab in
             guard let self, let peer = self.peerBrowse?.peer else { return }
             self.mirrorPeerTab(id: tab.id, title: tab.title, peer: peer)
@@ -500,11 +512,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// fragment is stripped before the origin is stored, which is the same
     /// scrubbing `presentBookmarkSheet` does for a bookmark.
     ///
-    /// Returns nil for an address `PeerClient` could never connect to, which
-    /// leaves the form up rather than storing a peer that can only fail.
+    /// **A peer is never stored twice.** An origin already in the store comes
+    /// back as `.alreadyPaired`, and the typed token is deliberately *not*
+    /// written over the stored one on that path: the user pressed "Add", not
+    /// "change this machine's credential", and silently replacing a working
+    /// token from a button that says something else is how a peer stops
+    /// connecting for a reason nothing on screen explains. Rotating a token
+    /// is ⌘⌫ on the row and then adding it again — one visible destructive
+    /// step instead of an invisible one.
+    ///
+    /// Returns `.unreachableAddress` for an address `PeerClient` could never
+    /// connect to, which leaves the form up rather than storing a peer that
+    /// can only fail.
     @discardableResult
-    func addPeer(name: String, origin: String, token: String) -> Peer? {
-        guard let address = Self.peerAddress(origin) else { return nil }
+    func addPeer(name: String, origin: String, token: String) -> AddPeerOutcome {
+        guard let address = Self.peerAddress(origin) else { return .unreachableAddress }
+        if let existing = PeerStore.peer(matching: address.origin,
+                                         in: peerStore.load()) {
+            return .alreadyPaired(existing)
+        }
         let typed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         // The typed field wins over a pasted fragment: someone who filled in
         // both means the one they typed.
@@ -518,7 +544,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if !secret.isEmpty {
             peerTokens.setToken(secret, for: address.origin)
         }
-        return peer
+        return .added(peer)
+    }
+
+    /// What `addPeer` did. An enum rather than an optional because "already
+    /// paired" is neither a success the caller should treat as new (it must
+    /// not open a second row) nor the failure that keeps the form up.
+    enum AddPeerOutcome: Equatable {
+        case added(Peer)
+        case alreadyPaired(Peer)
+        case unreachableAddress
+    }
+
+    /// Forgets a peer: the row **and** its token.
+    ///
+    /// Removing the Keychain item is the deliberate part. "Forget this
+    /// machine" that leaves a bearer token behind leaves a credential with no
+    /// reader and no UI that can ever remove it — the app would be hoarding
+    /// secrets for machines the user told it to forget.
+    ///
+    /// The cost, stated plainly: the Keychain item is keyed by origin and is
+    /// shared with a *browser bookmark* of the same peer's web UI (see
+    /// `peerAddress`), so forgetting the peer also de-authenticates that
+    /// bookmark. That is visible and recoverable — the bookmark loads the bare
+    /// origin and asks for a token again — which is the better half of the
+    /// trade against an invisible, unremovable one.
+    ///
+    /// A mirrored tab already open on this peer keeps running: it holds a live
+    /// connection, and closing someone's view of their own work because they
+    /// tidied a list is not what "forget" means.
+    func removePeer(_ peer: Peer) {
+        peerStore.remove(id: peer.id)
+        peerTokens.removeToken(for: peer.origin)
     }
 
     /// What the user typed, split into the origin to store and the token to

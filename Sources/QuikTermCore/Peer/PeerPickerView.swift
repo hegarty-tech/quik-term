@@ -112,6 +112,10 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
     /// are the caller's (`AppDelegate.addPeer`), so that this view never
     /// touches a credential beyond handing the typed string over once.
     var onAddPeer: ((_ name: String, _ address: String, _ token: String) -> Bool)?
+    /// Forget a peer: the row and its stored credential. As with `onAddPeer`,
+    /// the store and the Keychain are the caller's — this view only says
+    /// which row the user asked to be rid of.
+    var onRemovePeer: ((Peer) -> Void)?
     var onPickTab: ((TabInfo) -> Void)?
     var onNewTab: (() -> Void)?
     var onDismiss: (() -> Void)?
@@ -257,6 +261,31 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
         searchField.stringValue = ""
         refilter()
         show()
+    }
+
+    /// The answer to "add this peer" when that peer is already paired.
+    ///
+    /// **Re-present, concretely:** back to the peer list, with the existing
+    /// peer's row *selected* and named in the status line, so the very next
+    /// return key opens the machine the user was asking for. Not a modal
+    /// error, which would make the user find the row themselves; not silence,
+    /// which reads as "the Add button is broken"; and not a second row, which
+    /// is the bug this exists to prevent — two rows for one machine, one of
+    /// which will drift out of date and mirror the wrong thing.
+    ///
+    /// `peers` is passed in rather than reused from `self.peers` because the
+    /// caller has just been to the store and this view's copy may predate the
+    /// visit.
+    func presentExistingPeer(_ peer: Peer, peers: [Peer]) {
+        presentPeers(peers)
+        if let index = entries.firstIndex(where: {
+            if case .peer(let candidate) = $0 { return candidate.id == peer.id }
+            return false
+        }) {
+            moveSelection(by: index - selectedIndex)
+        }
+        // After `presentPeers`, which clears the status it sets up.
+        showStatus("\(peer.name) is already paired — ↩ opens it")
     }
 
     /// Step two, before the peer has answered. No rows yet — deliberately
@@ -428,6 +457,30 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Forgets the selected peer, ⌘⌫ — the same chord and the same
+    /// no-confirmation behaviour `CommandPaletteView.deleteSelected` uses for
+    /// a saved command or a saved tab, because this is the same kind of list
+    /// and a user who has learned one should not have to learn another.
+    ///
+    /// ⌘⌫ rather than plain ⌫: the filter field has the focus while this list
+    /// is on screen, so a bare backspace is someone editing their query.
+    ///
+    /// Only `.peer` rows. "Add peer…" and "New tab" are not things that can
+    /// be deleted, and a peer's *tabs* belong to another machine — deleting
+    /// one from here would mean closing a stranger's shell, which the mirror
+    /// never does either.
+    func deleteSelected() {
+        guard mode == .peers, case .peer(let peer)? = selectedEntry else { return }
+        onRemovePeer?(peer)
+        peers.removeAll { $0.id == peer.id }
+        // Hold the cursor where it was, so deleting several in a row does not
+        // send the selection back to the top between each one.
+        let keep = selectedIndex
+        refilter()
+        selectedIndex = min(max(keep, 0), max(entries.count - 1, 0))
+        for (i, row) in rowViews.enumerated() { row.isSelected = i == selectedIndex }
+    }
+
     private func scrollSelectionToVisible() {
         guard rowViews.indices.contains(selectedIndex) else { return }
         listDocument.scrollToVisible(rowViews[selectedIndex].frame)
@@ -491,6 +544,12 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
         }
         if flags == .command, chars == "n", mode == .peers {
             beginAddPeer()
+            return true
+        }
+        // Matched on the key code, not the character: cmd+delete arrives as
+        // U+007F, which is not something to compare string literals against.
+        if flags == .command, event.keyCode == 51, mode == .peers {
+            deleteSelected()
             return true
         }
         if flags.contains(.command) { return true }
@@ -557,7 +616,7 @@ final class PeerPickerView: NSView, NSTextFieldDelegate {
         switch mode {
         case .peers:
             emptyLabel.stringValue = "No peers yet — press ⌘N to add one"
-            hintLabel.stringValue = "↩ pick   ⌘N add peer   esc close"
+            hintLabel.stringValue = "↩ pick   ⌘N add peer   ⌘⌫ forget   esc close"
         case .tabs:
             emptyLabel.stringValue = status.isEmpty
                 ? "No tabs to mirror" : status

@@ -73,4 +73,51 @@ public final class PeerStore {
         peers.removeAll { $0.id == id }
         save(peers)
     }
+
+    /// The spelling two typed addresses must share to be the same machine.
+    ///
+    /// Deliberately narrow. It folds only the two differences that carry no
+    /// meaning at all: a trailing slash (`https://studio:7677/` is the same
+    /// endpoint as `https://studio:7677`, and a pasted "Copy Remote URL"
+    /// carries one while a hand-typed address usually does not), and the case
+    /// of the scheme and the authority, which DNS and RFC 3986 both say are
+    /// case-insensitive.
+    ///
+    /// It leaves the **path** alone, because a path is case-sensitive: a peer
+    /// behind a reverse proxy at `/QuikTerm/ws` is not the one at
+    /// `/quikterm/ws`, and folding them would refuse a legitimate second peer
+    /// as a duplicate — a worse failure than the duplicate row, because there
+    /// would be no way to add the machine at all. It also leaves default
+    /// ports alone (`:443` is not folded into nothing): that needs a table of
+    /// scheme defaults to get right, and getting it wrong silently merges two
+    /// addresses that are not the same.
+    ///
+    /// Pure and static so the duplicate check is unit-testable without a
+    /// store, a file or AppKit.
+    public static func normalizedOrigin(_ origin: String) -> String {
+        var text = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        guard let separator = text.range(of: "://") else {
+            // Not an address this app would ever store — `peerAddress`
+            // rejects a schemeless string before it reaches here. Folding the
+            // whole thing is the least surprising answer for a caller that
+            // hands one over anyway.
+            return text.lowercased()
+        }
+        let scheme = text[..<separator.lowerBound].lowercased()
+        let rest = text[separator.upperBound...]
+        guard let pathStart = rest.firstIndex(of: "/") else {
+            return scheme + "://" + rest.lowercased()
+        }
+        return scheme + "://" + rest[..<pathStart].lowercased() + rest[pathStart...]
+    }
+
+    /// The already-stored peer for this origin, if there is one. The check
+    /// `add` deliberately does not do itself: a second entry for one machine
+    /// is a UI question (which of the two rows is the live one?), so the
+    /// answer belongs where the user can be told about it.
+    public static func peer(matching origin: String, in peers: [Peer]) -> Peer? {
+        let wanted = normalizedOrigin(origin)
+        return peers.first { normalizedOrigin($0.origin) == wanted }
+    }
 }
