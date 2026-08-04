@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 import QuikTermControl
 @testable import QuikTermCore
+@testable import QuikTermMuxShared
 
 /// The surface-level half of a mirrored pane: what a `GhosttySurfaceView`
 /// with a `remoteSession` answers, and what it does when it goes away.
@@ -12,6 +13,32 @@ import QuikTermControl
 /// `foregroundProcessID == nil` would pass just as happily with the mirror
 /// rule deleted, since a nil surface returns nil anyway.
 final class RemotePaneSurfaceTests: XCTestCase {
+    /// Connects a stand-in for `quikterm-relay` to a session's socket, the
+    /// same way `RemoteTabControllerTests` does.
+    private func connectRelay(_ path: String) -> Int32 {
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard var addr = UnixSocketAddress.make(path: path) else {
+            XCTFail("socket path too long: \(path)")
+            return sock
+        }
+        let rc = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.connect(sock, $0, UnixSocketAddress.size)
+        }
+        XCTAssertEqual(rc, 0, "connect to \(path)")
+        return sock
+    }
+
+    /// Deadline-bounded: the accept happens on the session's own queue, so
+    /// there is nothing to await directly. Fails rather than hangs.
+    private func waitUntilRelayConnected(_ session: RemotePaneSession) throws {
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if session.isRelayConnectedForTesting { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTFail("the session never accepted the relay")
+    }
+
     /// A mirrored pane has no local process. Falling through to
     /// `ghostty_surface_foreground_pid` would report the RELAY helper — a
     /// real pid, so nothing crashes, it is just quietly wrong:
@@ -51,15 +78,31 @@ final class RemotePaneSurfaceTests: XCTestCase {
     /// inverted here: the shell is running on another machine and killing it
     /// would destroy someone else's work.
     ///
-    /// Observed through the session's socket file, which `close()` unlinks.
-    /// The test holds the session strongly, so this fails if `deinit` stops
-    /// closing it — ARC alone would not clean up.
+    /// Two halves, and both are asserted:
+    ///
+    /// * **Closed** — observed through the session's socket file, which
+    ///   `close()` unlinks. The test holds the session strongly, so this
+    ///   fails if `deinit` stops closing it; ARC alone would not clean up.
+    /// * **Not terminated** — `onRelayClosed` is what a teardown that looked
+    ///   like the relay dying would fire, and what `RemoteTabController`
+    ///   turns into a `detach` on the wire. `close()` documents that it must
+    ///   NOT fire it ("re-reporting it would produce a duplicate detach"), so
+    ///   a silent callback here is the observable difference between a
+    ///   deliberate close and something destructive.
     func testDroppingAMirroredPaneClosesItsSessionWithoutTerminatingAnything() throws {
         let session = try RemotePaneSession(streamId: 0)
         defer { session.close() }
         let socketPath = session.socketPath
         XCTAssertTrue(FileManager.default.fileExists(atPath: socketPath),
                       "precondition: the session is listening")
+        // A LIVE relay, so the assertion below is not vacuous: `detachRelay`
+        // only reports anything when there was a relay to lose, so without
+        // one a destructive teardown would look identical to a clean one.
+        let relay = connectRelay(socketPath)
+        defer { Darwin.close(relay) }
+        try waitUntilRelayConnected(session)
+        let reportedGone = CallbackCounter()
+        session.onRelayClosed = { reportedGone.increment() }
 
         var view: GhosttySurfaceView? = GhosttySurfaceView(surfacelessForTesting: ())
         view?.remoteSession = session
@@ -67,6 +110,9 @@ final class RemotePaneSurfaceTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: socketPath),
                        "the view's deinit must close (detach) its remote session")
+        XCTAssertEqual(reportedGone.value, 0,
+                       "closing a mirror must not report the relay gone — that becomes "
+                       + "a second detach on the wire")
     }
 
     /// A local pane is untouched by any of this: its `deinit` still
@@ -81,6 +127,42 @@ final class RemotePaneSurfaceTests: XCTestCase {
         session.onExit = { exited.fulfill() }
         view = nil
         wait(for: [exited], timeout: 5.0)
+    }
+}
+
+/// `RemotePaneSession` fires its callbacks on its own serial queue, so even
+/// a "did this fire?" flag is genuinely touched from more than one thread.
+private final class CallbackCounter {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
+
+/// The mirrored pane's launch, as a pure function — the few lines of
+/// command/environment assembly that decide whether a mirrored pane renders
+/// the peer or, catastrophically, a LOCAL login shell in a tab the user
+/// believes is running on another machine.
+final class MirroredPaneLaunchTests: XCTestCase {
+    func testAMirroredPaneRunsTheRelayAgainstTheGivenSocket() throws {
+        let launch = try XCTUnwrap(AppDelegate.mirroredPaneLaunch(
+            relay: URL(fileURLWithPath: "/opt/My Apps/QuikTermRelay"),
+            socketPath: "/tmp/qtpeer-abc.sock"))
+
+        XCTAssertEqual(launch.environment, ["QUIKTERM_MUX_SOCKET": "/tmp/qtpeer-abc.sock"],
+                       "the relay finds its socket by this env var and no other")
+        // ghostty runs the command through a shell, so a path with a space
+        // must survive it.
+        XCTAssertEqual(launch.command, "'/opt/My Apps/QuikTermRelay'")
+    }
+
+    /// With no relay binary there is nothing to run, and the caller must NOT
+    /// fall back to a ghostty-spawned shell the way the local path does:
+    /// commands typed at what looks like the peer's prompt would execute
+    /// here instead.
+    func testWithoutARelayBinaryThereIsNoMirroredLaunchAtAll() {
+        XCTAssertNil(AppDelegate.mirroredPaneLaunch(
+            relay: nil, socketPath: "/tmp/qtpeer-abc.sock"))
     }
 }
 

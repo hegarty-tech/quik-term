@@ -45,16 +45,20 @@ final class FakePaneFactory: RemoteTabPaneFactory {
     var created: [String] = []
     var createdStyles: [String: PaneStyle] = [:]
     var socketPaths: [String: String] = [:]
+    /// The session each pane was handed, so a test can check the app layer
+    /// receives the object itself and not just a path to its socket.
+    var sessions: [String: RemotePaneSession] = [:]
     var removed: [String] = []
     var layouts: [LayoutNode] = []
     var retitledPanes: [(peerPane: String, title: String?, color: String?)] = []
     var retitledTabs: [(title: String?, color: String?)] = []
 
-    func createPane(peerPane: String, socketPath: String,
+    func createPane(peerPane: String, session: RemotePaneSession,
                     title: String?, color: String?) {
         created.append(peerPane)
         createdStyles[peerPane] = PaneStyle(title: title, color: color)
-        socketPaths[peerPane] = socketPath
+        socketPaths[peerPane] = session.socketPath
+        sessions[peerPane] = session
     }
 
     func removePane(peerPane: String) { removed.append(peerPane) }

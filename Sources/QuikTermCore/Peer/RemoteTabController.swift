@@ -11,10 +11,18 @@ import QuikTermControl
 /// `AnyObject` because the implementation is the tab that owns the
 /// controller, so the controller holds it weakly.
 protocol RemoteTabPaneFactory: AnyObject {
-    /// Build a pane rendering `socketPath`. The style is passed here rather
-    /// than as a follow-up `retitlePane` because `RemoteTabMirror` never
-    /// emits a retitle for a pane it created in the same plan.
-    func createPane(peerPane: String, socketPath: String,
+    /// Build a pane rendering `session.socketPath`. The style is passed here
+    /// rather than as a follow-up `retitlePane` because `RemoteTabMirror`
+    /// never emits a retitle for a pane it created in the same plan.
+    ///
+    /// The **session**, not just its path: the pane's surface has to hold it
+    /// (`GhosttySurfaceView.remoteSession`), which is what makes the pane
+    /// answer "mirrored" to `foregroundSource` and detach on teardown. Passing
+    /// only the path let an implementation build a pane that rendered the
+    /// right bytes while every other question about it answered as if it were
+    /// an ordinary local pane — a bug with no failing unit anywhere, because
+    /// each unit was correct and nothing connected them.
+    func createPane(peerPane: String, session: RemotePaneSession,
                     title: String?, color: String?)
     /// Tear the pane's view down. Tolerate a pane that is not there: a local
     /// relay can die before the peer drops the pane it belonged to.
@@ -306,7 +314,7 @@ final class RemoteTabController {
         lock.unlock()
 
         unbuilt.removeValue(forKey: id)
-        factory?.createPane(peerPane: id, socketPath: session.socketPath,
+        factory?.createPane(peerPane: id, session: session,
                             title: style.title, color: style.color)
         let grid = peerGrids[id] ?? (cols: 80, rows: 24)
         if client == nil {

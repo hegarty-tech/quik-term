@@ -136,10 +136,20 @@ final class RemoteTabHost: RemoteTabPaneFactory {
 
     // MARK: - RemoteTabPaneFactory
 
-    func createPane(peerPane: String, socketPath: String,
+    func createPane(peerPane: String, session: RemotePaneSession,
                     title: String?, color: String?) {
         guard !closed else { return }
-        let pane = makePane(socketPath)
+        let pane = makePane(session.socketPath)
+        // THE line that makes the pane a mirror rather than merely a pane
+        // showing a peer's bytes. Without it the surface answers every
+        // question about itself as an ordinary local pane:
+        // `foregroundSource` falls through to libghostty and names the RELAY
+        // HELPER, and `deinit` never detaches, leaving the stream attached
+        // and the socket live behind a view that is gone.
+        //
+        // `paneSurface` is nil only for the no-relay placeholder, which has
+        // no surface to render into and nothing to detach.
+        pane.paneSurface?.remoteSession = session
         if let container = pane as? PaneContainer {
             container.customTitle = title
             container.color = color.flatMap(TabColor.init(rawValue:))
@@ -171,7 +181,30 @@ final class RemoteTabHost: RemoteTabPaneFactory {
             leaves: &leaves)
         else { return }
         tab.setTree(root: root, panes: leaves)
+        warnAboutUnplacedPanes(placed: leaves)
         onChange?()
+    }
+
+    /// A pane the peer reports in `panes` but leaves OUT of its `layout` is
+    /// built, holds a stream, and renders nowhere.
+    ///
+    /// It is deliberately NOT detached: the peer is the sole writer, it still
+    /// says the pane exists, and the very next push can place it — detaching
+    /// here would fight the writer and throw away the pane's scrollback over
+    /// a condition that may last exactly one push. But it is invisible
+    /// meanwhile, so it is loud, for the same reason
+    /// `RemoteTabController.streamExhaustedPanes` is: the alternative is a
+    /// stream quietly consuming one of sixteen forever with nothing on
+    /// screen to show for it.
+    private func warnAboutUnplacedPanes(placed: [NSView]) {
+        let placedIDs = Set(placed.map(ObjectIdentifier.init))
+        let unplaced = panesByPeerID
+            .filter { !placedIDs.contains(ObjectIdentifier($0.value)) }
+            .keys.sorted()
+        guard !unplaced.isEmpty else { return }
+        NSLog("QuikTerm peer: mirrored pane(s) %@ are absent from the peer's layout "
+              + "and render nowhere; they keep their streams for the next push",
+              unplaced.joined(separator: ", "))
     }
 
     func retitlePane(peerPane: String, title: String?, color: String?) {

@@ -232,6 +232,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// `RemotePaneSession` relaying bytes from a peer. The relay cannot tell,
     /// which is why a mirrored pane needs no ghostty changes at all.
     ///
+    /// What ghostty is told to run for a pane, and the environment it needs
+    /// to do it.
+    struct PaneLaunch: Equatable {
+        var command: String?
+        var environment: [String: String]
+    }
+
+    /// The mirrored pane's launch, as a pure function so the one path that
+    /// must never be got wrong is testable without a ghostty runtime.
+    ///
+    /// Returns **nil** when there is no relay binary, and the caller must not
+    /// fall back to a ghostty-spawned shell. The local path can afford that
+    /// fallback ("the pane still works, it just isn't remotely attachable");
+    /// for a mirror it would put a LOCAL login shell in a tab the user
+    /// believes is running on another machine — commands typed at what looks
+    /// like the peer's prompt would execute here instead.
+    static func mirroredPaneLaunch(relay: URL?, socketPath: String) -> PaneLaunch? {
+        guard let relay else { return nil }
+        // ghostty runs `command` through a shell (observed:
+        // `bash -c "exec -l <command>"`), so an unquoted path containing a
+        // space or shell metacharacter would silently fail to launch.
+        return PaneLaunch(command: ForegroundCommand.quoted(relay.path),
+                          environment: ["QUIKTERM_MUX_SOCKET": socketPath])
+    }
+
     /// `remoteSocketPath` non-nil selects the mirrored path.
     func makeTerminalPane(cwd: String?, remoteSocketPath: String? = nil) -> NSView {
         // `ptySession`, not `session`: the caller's scope may already have a
@@ -239,39 +264,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         var ptySession: PtySession?
         var command: String?
         var extraEnv: [String: String] = [:]
-        if let relay = Self.relayBinaryURL() {
-            // ghostty runs `command` through a shell (observed:
-            // `bash -c "exec -l <command>"`), so an unquoted path containing
-            // a space or shell metacharacter would silently fail to launch
-            // every pane.
-            if let remoteSocketPath {
-                command = ForegroundCommand.quoted(relay.path)
-                extraEnv["QUIKTERM_MUX_SOCKET"] = remoteSocketPath
-            } else {
-                let terminfo = Self.ghosttyShareURL("terminfo")
-                let env = ShellEnvironment.build(
-                    base: ProcessInfo.processInfo.environment,
-                    shellPath: ShellEnvironment.loginShell(),
-                    ghosttyResources: Self.ghosttyShareURL("ghostty"),
-                    terminfo: terminfo,
-                    terminfoExists: { terminfo != nil })
-                // Mux spawn failure falls back to ghostty's own shell: the pane
-                // still works, it just isn't remotely attachable.
-                if let s = try? PtySession(cwd: cwd, environment: env) {
-                    ptySession = s
-                    command = ForegroundCommand.quoted(relay.path)
-                    extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
-                }
+        if let remoteSocketPath {
+            guard let launch = Self.mirroredPaneLaunch(
+                relay: Self.relayBinaryURL(), socketPath: remoteSocketPath)
+            else {
+                NSLog("QuikTerm peer: no quikterm-relay binary; a mirrored pane cannot render")
+                return RemoteTabHost.PlaceholderPaneView()
             }
-        }
-        if remoteSocketPath != nil, command == nil {
-            // No relay binary: the local path degrades to a ghostty-spawned
-            // login shell, which for a MIRRORED pane would be actively wrong
-            // — a local shell wearing a mirrored pane's clothes, in a tab the
-            // user believes is running on another machine. Show nothing
-            // instead.
-            NSLog("QuikTerm peer: no quikterm-relay binary; a mirrored pane cannot render")
-            return RemoteTabHost.PlaceholderPaneView()
+            command = launch.command
+            extraEnv = launch.environment
+        } else if let relay = Self.relayBinaryURL() {
+            let terminfo = Self.ghosttyShareURL("terminfo")
+            let env = ShellEnvironment.build(
+                base: ProcessInfo.processInfo.environment,
+                shellPath: ShellEnvironment.loginShell(),
+                ghosttyResources: Self.ghosttyShareURL("ghostty"),
+                terminfo: terminfo,
+                terminfoExists: { terminfo != nil })
+            // Mux spawn failure falls back to ghostty's own shell: the pane
+            // still works, it just isn't remotely attachable. That fallback
+            // is the local path's alone — see `mirroredPaneLaunch`.
+            if let s = try? PtySession(cwd: cwd, environment: env) {
+                ptySession = s
+                // ghostty runs `command` through a shell, so the path is
+                // quoted; same reasoning as `mirroredPaneLaunch`.
+                command = ForegroundCommand.quoted(relay.path)
+                extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
+            }
         }
         let surfaceView = GhosttySurfaceView(
             runtime: self.ghostty, workingDirectory: cwd,

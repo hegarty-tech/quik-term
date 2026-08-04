@@ -207,6 +207,17 @@ final class AppControlFacade: AppFacade {
             guard target.paneBrowser == nil else {
                 return .failure(.init(code: .notFound, message: "cannot split a browser tab"))
             }
+            // A mirrored pane, for a second reason on top of `isMirroredPane`'s:
+            // splicing a LOCAL shell into a mirrored tab would put a pane the
+            // peer does not know about into a tree the peer alone writes, and
+            // the peer's next `sessions` push would blow it away. The peer is
+            // the sole writer — Task 14 routes ⌘D on a mirrored tab to it as a
+            // `split` message instead.
+            guard !isMirroredPane(target) else {
+                return .failure(.init(
+                    code: .notFound,
+                    message: "cannot split a tab mirroring a peer QuikTerm"))
+            }
             guard let newPane = tabManager.split(
                 pane: target, cwd: target.paneSurface?.currentPwd, sideBySide: sideBySide)
             else { return .failure(.init(code: .notFound, message: "pane vanished")) }
@@ -339,10 +350,43 @@ final class AppControlFacade: AppFacade {
         resolvePane(pane).map { $0.paneSurface.map(isBusy) ?? false }
     }
 
+    /// A pane rendering a peer QuikTerm's shell.
+    ///
+    /// The guard sites below exist for the same reason as the `paneBrowser`
+    /// ones beside them, and they close the same *shape* of hole: `pane` is
+    /// optional, and `resolvePane(nil)` resolves **live** to whatever is
+    /// focused right now — which can be a mirrored pane. `RemoteBroker`'s
+    /// `isRemotelyAddressable` cannot catch that: it judges a target *string*,
+    /// and here there is no string. So a remote client holding THIS Mac's
+    /// token could type into the PEER's shell — the same credential
+    /// laundering the `remoteKind` filter blocks, arriving through a
+    /// different door.
+    ///
+    /// **Why the facade and not the broker.** The broker is where "who is
+    /// asking" is known, but this is where every caller funnels — the local
+    /// CLI, the remote, and the palette — and the browser precedent is
+    /// literally the adjacent line at each site (`changeDirectory`'s comment
+    /// already records that a nil target resolving live is the hazard). One
+    /// choke point cannot drift from three. The cost is real and accepted:
+    /// `quikterm run --pane <mirror>` is refused locally too, even though the
+    /// desktop user may type into that pane by hand. Scripting a peer's shell
+    /// belongs on the peer, which has its own `quikterm`; and if a later task
+    /// routes these to the peer as wire messages (as Task 14 does for
+    /// split/close/rename), the refusal becomes a routing decision rather
+    /// than a denial.
+    private func isMirroredPane(_ pane: NSView) -> Bool {
+        pane.paneSurface?.remoteSession != nil
+    }
+
     func run(pane: String?, command: String) -> ControlFailure? {
         switch resolvePane(pane) {
         case .failure(let failure): return failure
         case .success(let target):
+            guard !isMirroredPane(target) else {
+                return ControlFailure(
+                    code: .notFound,
+                    message: "cannot run a command in a pane mirroring a peer QuikTerm")
+            }
             guard let surface = target.paneSurface else {
                 return ControlFailure(code: .notFound, message: "pane has no surface")
             }
@@ -585,6 +629,15 @@ final class AppControlFacade: AppFacade {
         case .success(let target):
             guard target.paneBrowser == nil else {
                 return ControlFailure(code: .notFound, message: "cannot cd in a browser tab")
+            }
+            // Checked here as well as in `run` below, deliberately: the
+            // comment above says why this file does not let one guard depend
+            // on a sibling's staying exactly as it is today. See
+            // `isMirroredPane`.
+            guard !isMirroredPane(target) else {
+                return ControlFailure(
+                    code: .notFound,
+                    message: "cannot cd in a pane mirroring a peer QuikTerm")
             }
         }
         return run(pane: pane, command: Self.cdCommand(forPath: resolved.path))

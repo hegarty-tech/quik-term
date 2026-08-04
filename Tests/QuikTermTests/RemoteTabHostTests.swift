@@ -117,6 +117,32 @@ final class RemoteTabHostTests: XCTestCase {
         XCTAssertTrue(liveTab.view.subviews.first === liveTab.panes[0])
     }
 
+    /// The pane the factory actually built must *be* a mirror — not merely a
+    /// surface rendering the peer's bytes.
+    ///
+    /// This is deliberately asserted on the BUILT surface, reached through
+    /// the real path (`controller.apply` → `host.createPane` → the pane
+    /// factory), rather than on a hand-constructed view. The bug this pins
+    /// had every unit correct and nothing connecting them: `foregroundSource`
+    /// knew the mirror rule, `deinit` knew to detach, and `remoteSession` was
+    /// assigned nowhere in `Sources/`, so a real mirrored pane reported the
+    /// RELAY HELPER as its foreground process and never detached. A test
+    /// against a view whose `remoteSession` the test itself set could not
+    /// have caught it.
+    func testTheBuiltPaneIsActuallyAMirror() throws {
+        host.apply([tab(["%1"])])
+
+        let surface = try XCTUnwrap(liveTab.panes[0].paneSurface)
+        let session = try XCTUnwrap(host.controller.sessionForTesting(streamId: 0))
+        XCTAssertTrue(surface.remoteSession === session,
+                      "the pane's surface must hold the session, not just its path")
+        XCTAssertEqual(surface.foregroundSource, .mirror,
+                       "otherwise it falls through to libghostty and names the relay helper")
+        XCTAssertNil(surface.foregroundProcessID)
+        XCTAssertNil(surface.foregroundCommand)
+        XCTAssertNil(surface.muxSession, "a mirror has no local pty")
+    }
+
     func testASplitPushBuildsBothPanesUnderASplitView() {
         host.apply([tab(["%1", "%2"],
                         layout: .split(sideBySide: true, ratio: 0.5,
@@ -186,6 +212,32 @@ final class RemoteTabHostTests: XCTestCase {
 
         XCTAssertTrue(liveTab.panes.isEmpty)
         XCTAssertNil(pane.superview, "the detached pane must leave the view tree")
+    }
+
+    /// A pane the peer reports but omits from its layout is built, holds a
+    /// stream and renders nowhere. It must NOT be detached for that: the peer
+    /// is the sole writer, it still says the pane exists, and the next push
+    /// can place it — detaching would fight the writer and throw away the
+    /// pane's scrollback over a condition that may last one push.
+    func testAPaneMissingFromThePeersLayoutKeepsItsStreamForALaterPush() {
+        host.apply([tab(["%1", "%2"], layout: .leaf(pane: "%1"))])
+
+        XCTAssertEqual(liveTab.panes.count, 1, "only the laid-out pane is on screen")
+        XCTAssertEqual(host.controller.streamID(forPeerPane: "%2"), 1,
+                       "the unplaced pane keeps its stream")
+        XCTAssertTrue(client.sent.allSatisfy {
+            if case .detach = $0 { return false }
+            return true
+        }, "an unplaced pane must not be detached")
+
+        // The next push places it, with no rebuild — same stream, same view.
+        host.apply([tab(["%1", "%2"],
+                        layout: .split(sideBySide: true, ratio: 0.5,
+                                       first: .leaf(pane: "%1"),
+                                       second: .leaf(pane: "%2")))])
+        XCTAssertEqual(liveTab.panes.count, 2)
+        XCTAssertEqual(host.controller.streamID(forPeerPane: "%2"), 1)
+        XCTAssertEqual(socketPaths.count, 2, "the pane was not rebuilt")
     }
 
     /// A reshape must not steal focus back to the first pane: the peer
