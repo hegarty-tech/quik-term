@@ -14,7 +14,9 @@ import QuikTermControl
 /// A class, not a struct: `PeerSending` is `AnyObject`-constrained so the
 /// controller can hold the connection weakly (a shared `PeerClient` outlives
 /// no mirrored tab, and a strong reference either way round is a cycle).
-final class RecordingPeerClient: PeerSending {
+/// Not `final`: `FakePeerConnection` below is this plus the callbacks, and
+/// one copy of "what went out" is the point.
+class RecordingPeerClient: PeerSending {
     private let lock = NSLock()
     private var _sent: [RemoteClientMessage] = []
     private var _binary: [(streamId: UInt8, data: Data)] = []
@@ -110,6 +112,33 @@ final class RecordingPeerClient: PeerSending {
             return nil
         }
     }
+}
+
+/// A whole peer connection with no socket: everything `PeerConnections`
+/// asks of a `PeerClient`, plus the ability to *fire* the three callbacks so
+/// a test can hand the registry a `sessions` push, a binary frame or a state
+/// change directly.
+///
+/// Subclassing the recorder keeps one copy of "what went out" — the routing
+/// assertions and the restore assertions read the same accessors.
+final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
+    var onMessage: ((RemoteServerMessage) -> Void)?
+    var onBinary: ((UInt8, Data) -> Void)?
+    var onStateChange: ((PeerClient.State) -> Void)?
+
+    private(set) var started = false
+    private(set) var stopped = false
+
+    func start() { started = true }
+    func stop() { stopped = true }
+
+    /// `PeerClient` fires its callbacks on its own serial queue; these fire
+    /// on the caller's thread, which for these tests is main. What matters to
+    /// the code under test is that `PeerConnections` does its own hop, which
+    /// it does either way.
+    func fire(_ message: RemoteServerMessage) { onMessage?(message) }
+    func fire(streamId: UInt8, _ data: Data) { onBinary?(streamId, data) }
+    func fire(_ state: PeerClient.State) { onStateChange?(state) }
 }
 
 /// Records what the controller asked the app layer to build, so the

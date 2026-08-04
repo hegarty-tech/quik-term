@@ -22,6 +22,21 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// The peer's display name, used to title the tab: "<peer> · <tab>".
     let peerName: String
 
+    /// Which peer this mirrors — a `Peer.id.uuidString`, the id
+    /// `AppDelegate.snapshotSession` writes to the session file and
+    /// `restoreMirroredTab` looks back up in `PeerStore`.
+    ///
+    /// The **id**, not the origin and emphatically not the token: the origin
+    /// can be re-pointed (a Tailscale name changes) without the peer becoming
+    /// a different machine, and a token in a session file is the leak
+    /// `KeychainPeerTokenStore`'s `ThisDeviceOnly` accessibility exists to
+    /// prevent.
+    let peerID: String
+
+    /// Which of the peer's tabs this mirrors. The value that survives a
+    /// relaunch in the session file.
+    var peerTabID: String { controller.peerTabID }
+
     /// Weak: `Tab.mirror` is the strong reference back, and the tab is what
     /// owns this. See the type's ownership note.
     private weak var tab: Tab?
@@ -61,15 +76,88 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// file cares about (shape, title, colour). Set by `open`.
     var onChange: (() -> Void)?
 
-    /// Forwarded from the controller: the peer no longer has this tab.
-    /// Rendering the "no longer on <peer>" state is Task 15's; the mirror
-    /// deliberately keeps its panes and their scrollback until then.
+    /// The mirror is over. Set by `PeerConnections` so a peer's socket is
+    /// dropped when its last mirrored tab closes — **on the close**, not
+    /// whenever ARC gets round to releasing the host. `TabManager.closeTab`
+    /// calls `close()` explicitly for exactly that reason, and a registry
+    /// that waited for a weak reference to go nil would keep the socket open
+    /// until some unrelated tab change happened to look again.
+    ///
+    /// Must not capture this host, or the host retains itself through it.
+    var onClose: (() -> Void)?
+
+    /// Forwarded from the controller: the peer no longer has this tab. Set by
+    /// `init` to raise the "no longer on <peer>" line; a caller that assigns
+    /// it replaces that, which the tests do.
+    ///
+    /// The mirror deliberately keeps its panes and their scrollback — an
+    /// explicable dead tab beats a vanished one.
     var onPeerTabGone: (() -> Void)? {
         get { controller.onPeerTabGone }
         set { controller.onPeerTabGone = newValue }
     }
 
+    var onPeerTabReturned: (() -> Void)? {
+        get { controller.onPeerTabReturned }
+        set { controller.onPeerTabReturned = newValue }
+    }
+
     private var closed = false
+
+    /// One dim line across the top of a mirrored tab, over whatever the panes
+    /// are already showing.
+    ///
+    /// **Over, not instead of.** A reconnect must not cost the user their
+    /// scrollback — the peer replays its ring buffer on re-attach and the
+    /// pane lands where it left off, which only works if the pane is still
+    /// there. So this is a translucent strip, never a takeover.
+    ///
+    /// Click-through (`hitTest` → nil), like `PaneDimOverlay` and
+    /// `PaneFocusRing`: it is a report, not a control, and swallowing a click
+    /// meant for the terminal underneath would be worse than not showing it.
+    final class PeerStatusLineView: NSView {
+        static let height: CGFloat = 22
+
+        private let label = NSTextField(labelWithString: "")
+
+        init() {
+            super.init(frame: NSRect(x: 0, y: 0, width: 400, height: Self.height))
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+            label.font = .systemFont(ofSize: 11)
+            label.lineBreakMode = .byTruncatingTail
+            label.frame = NSRect(x: 8, y: 3, width: 384, height: 16)
+            label.autoresizingMask = [.width]
+            addSubview(label)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        /// `terminal` is the spinner-less rendering: a refusal and a tab that
+        /// is gone are dead ends, so they are coloured as a problem rather
+        /// than as something in progress.
+        func setText(_ text: String, terminal: Bool) {
+            label.stringValue = text
+            label.textColor = terminal
+                ? NSColor.systemRed.withAlphaComponent(0.95)
+                : NSColor.white.withAlphaComponent(0.75)
+        }
+
+        /// Test seam and the thing a human reads.
+        var text: String { label.stringValue }
+
+        /// Pinned to the top of the tab, full width. Sized here rather than
+        /// with constraints because everything else in a tab's view tree is
+        /// frame-based (`PaneSplitView`, `PaneDimOverlay`).
+        func layoutIn(_ bounds: NSRect) {
+            frame = NSRect(x: 0, y: bounds.height - Self.height,
+                           width: bounds.width, height: Self.height)
+            autoresizingMask = [.width, .minYMargin]
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     /// What a mirrored tab shows before its first `sessions` push builds any
     /// pane. A `Tab` must have at least one pane, and a mirrored tab exists
@@ -83,10 +171,27 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// `listTabs()` — and therefore as far as the remote filter — is
     /// concerned, and a host whose tab was never registered drives nothing.
     static func open(in tabManager: TabManager, client: PeerSending,
-                     peerName: String, peerTabID: String, peerTabTitle: String?,
+                     peerID: String = "", peerName: String,
+                     peerTabID: String, peerTabTitle: String?,
+                     streams: PeerStreamPool = PeerStreamPool(),
                      makePane: @escaping (String) -> NSView) -> RemoteTabHost {
-        let host = RemoteTabHost(client: client, peerName: peerName,
-                                 peerTabID: peerTabID, makePane: makePane)
+        openTab(in: tabManager, client: client, peerID: peerID, peerName: peerName,
+                peerTabID: peerTabID, peerTabTitle: peerTabTitle, streams: streams,
+                makePane: makePane).host
+    }
+
+    /// `open`, also handing back the tab it made — the restore path has to
+    /// return one, and `tabs.last` would be a guess about `TabManager`'s
+    /// insertion order rather than a fact.
+    static func openTab(in tabManager: TabManager, client: PeerSending,
+                        peerID: String = "", peerName: String,
+                        peerTabID: String, peerTabTitle: String?,
+                        streams: PeerStreamPool = PeerStreamPool(),
+                        makePane: @escaping (String) -> NSView)
+    -> (host: RemoteTabHost, tab: Tab) {
+        let host = RemoteTabHost(client: client, peerID: peerID, peerName: peerName,
+                                 peerTabID: peerTabID, streams: streams,
+                                 makePane: makePane)
         let tab = tabManager.newTab(pane: PlaceholderPaneView(), cwd: nil)
         // Before anything else can read the tab: `mirror` is what makes
         // `listTabs()` report `remoteKind`, and an unmarked mirrored tab is
@@ -96,17 +201,132 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         host.onChange = { [weak tabManager] in tabManager?.notifyChanged() }
         host.applyTabTitle(peerTabTitle)
         tabManager.notifyChanged()
-        return host
+        return (host, tab)
     }
 
-    init(client: PeerSending, peerName: String, peerTabID: String,
+    init(client: PeerSending, peerID: String = "", peerName: String, peerTabID: String,
+         streams: PeerStreamPool = PeerStreamPool(),
          makePane: @escaping (String) -> NSView) {
         self.client = client
+        self.peerID = peerID
         self.peerName = peerName
         self.makePane = makePane
         // Every stored property above is set, so `self` may now be passed on.
         self.controller = RemoteTabController(client: client, peerTabID: peerTabID,
-                                              paneFactory: self)
+                                              paneFactory: self, streams: streams)
+        // The default rendering of the two conditions the user has to be able
+        // to see. Assigning `onPeerTabGone` from outside replaces it, which is
+        // what the controller-level tests do.
+        controller.onPeerTabGone = { [weak self] in self?.setPeerTabGone(true) }
+        controller.onPeerTabReturned = { [weak self] in self?.setPeerTabGone(false) }
+    }
+
+    // MARK: - Connection state on screen
+
+    /// The peer said this tab is gone (or has it again). Held next to the
+    /// connection state rather than replacing it: the two are independent —
+    /// a mirror can be reconnecting to a peer that still has the tab, and a
+    /// live connection can be the thing that tells you the tab is gone.
+    private var peerTabGone = false
+
+    /// The last `PeerClient.State` the connection layer reported. Nil for a
+    /// mirror nothing is driving (the tests' recording client), which shows
+    /// no connection line at all.
+    private var connectionState: PeerClient.State?
+
+    /// A dead end that is not a connection state at all: the peer this tab
+    /// mirrored is no longer in `PeerStore`, so there is nothing to connect
+    /// to and no reason to say "reconnecting". Outranks everything.
+    private var permanentProblem: String?
+
+    /// Called by the connection layer on every state change, on **main**.
+    func showConnectionState(_ state: PeerClient.State) {
+        connectionState = state
+        refreshStatusLine()
+    }
+
+    /// See `permanentProblem`. Main only, like everything that draws.
+    func showPermanentProblem(_ reason: String) {
+        permanentProblem = reason
+        refreshStatusLine()
+    }
+
+    private func setPeerTabGone(_ gone: Bool) {
+        peerTabGone = gone
+        refreshStatusLine()
+    }
+
+    /// What the pane shows over its scrollback, or nil for "nothing".
+    ///
+    /// Static and pure so the precedence is testable without a window.
+    ///
+    /// **Precedence.** A refusal outranks everything: it is terminal (the
+    /// peer answered and said no, and `PeerClient` deliberately never retries
+    /// — its `RemoteAuth` allows three failures per 300s, so a blind retry
+    /// locks the user out of their own Mac), so it is the only line that
+    /// tells the user why nothing will ever happen. A connection that is
+    /// down outranks a missing tab, because while it is down "that tab is no
+    /// longer on studio" is a claim from a push that may already be stale.
+    /// `.live` on its own shows nothing.
+    static func statusLine(problem: String? = nil, state: PeerClient.State?,
+                           peerTabGone: Bool, peerName: String) -> String? {
+        if let problem { return problem }
+        switch state {
+        case .refused(let reason):
+            return "\(peerName) refused the connection — \(reason)"
+        case .connecting:
+            return "connecting to \(peerName)…"
+        case .retrying(let after):
+            return "reconnecting to \(peerName)… (retrying in \(Int(after.rounded()))s)"
+        case .live, nil:
+            // "…with a way to pick another" is Task 16's picker; naming the
+            // peer is what makes the dead tab explicable in the meantime.
+            return peerTabGone ? "that tab is no longer on \(peerName)" : nil
+        }
+    }
+
+    /// Whether the line is a dead end rather than something in progress. The
+    /// spinner-less rendering of `.refused`: nothing is being waited for, so
+    /// nothing animates.
+    private var statusIsTerminal: Bool {
+        if permanentProblem != nil { return true }
+        if case .refused = connectionState { return true }
+        return peerTabGone
+    }
+
+    /// The overlay itself. Strong, because `Tab.setTree` removes **every**
+    /// subview of the tab's container on each reshape — and the peer reshapes
+    /// for something as ordinary as a divider move — so the view has to be
+    /// re-added rather than found.
+    private var statusOverlay: PeerStatusLineView?
+
+    private func refreshStatusLine() {
+        guard !closed else { return }
+        let text = Self.statusLine(problem: permanentProblem, state: connectionState,
+                                   peerTabGone: peerTabGone, peerName: peerName)
+        guard let text, let tab else {
+            statusOverlay?.removeFromSuperview()
+            statusOverlay = nil
+            return
+        }
+        let overlay = statusOverlay ?? PeerStatusLineView()
+        statusOverlay = overlay
+        overlay.setText(text, terminal: statusIsTerminal)
+        // Deliberately NOT clearing anything underneath: the panes keep their
+        // scrollback through a reconnect, which is the whole point of holding
+        // the tab instead of closing it.
+        if overlay.superview !== tab.view {
+            overlay.removeFromSuperview()
+            tab.view.addSubview(overlay)
+        }
+        overlay.layoutIn(tab.view.bounds)
+    }
+
+    /// The status line for `Tab.setTree`, which has just removed it. Called
+    /// from `reshape`, the one place the tree is replaced.
+    private func reinstallStatusLine() {
+        guard statusOverlay != nil else { return }
+        refreshStatusLine()
     }
 
     // MARK: - Driving the mirror
@@ -132,7 +352,15 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         closed = true
         controller.close()
         panesByPeerID.removeAll()
+        statusOverlay?.removeFromSuperview()
+        statusOverlay = nil
+        onClose?()
+        onClose = nil
     }
+
+    /// The connection came back: re-`attach` this mirror's streams. See
+    /// `RemoteTabController.reattachAll` for why a reconnect needs it.
+    func reattach() { controller.reattachAll() }
 
     // MARK: - Local edits driving the peer
 
@@ -327,6 +555,9 @@ final class RemoteTabHost: RemoteTabPaneFactory {
             onDividerDragEnd: { [weak self] split in self?.dividerDragEnded(split) })
         else { return }
         tab.setTree(root: root, panes: leaves)
+        // `setTree` removed every subview of the tab's container, the status
+        // line among them. Put it back before anything can see the gap.
+        reinstallStatusLine()
         warnAboutUnplacedPanes(placed: leaves)
         onChange?()
     }

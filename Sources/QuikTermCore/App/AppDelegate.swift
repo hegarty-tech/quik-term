@@ -21,6 +21,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// browser tab.
     var bookmarkStore = BookmarkStore(url: BookmarkStore.defaultURL)
     var peerTokens: PeerTokenStoring = KeychainPeerTokenStore()
+    /// `var` like every sibling store so tests can redirect it off the
+    /// developer's real `~/.config/quik-term`.
+    var peerStore = PeerStore(url: PeerStore.defaultURL)
+    /// Retains one `PeerClient` per peer and routes its pushes into the
+    /// mirrored tabs. **Built lazily from the two stores above** so a test
+    /// that redirects them is redirecting this too.
+    lazy var peerConnections = PeerConnections(peers: peerStore, tokens: peerTokens)
     var commandPalette: CommandPaletteView?
     var fileBrowser: FileBrowserView?
     var helpView: HelpView?
@@ -351,24 +358,67 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         return container
     }
 
-    /// Opens a tab mirroring `peerTabID` on `client`'s peer, and returns the
-    /// host driving it (which the tab now owns).
+    /// Opens a tab mirroring `peerTabID` on `peer`, and returns the host
+    /// driving it (which the tab now owns).
     ///
-    /// The caller is responsible for routing that client's `sessions` pushes
-    /// into `host.apply` and its binary frames into `host.deliver` — that
-    /// routing is the connection layer's, since one client is shared by every
-    /// mirrored tab from a peer and only the layer that owns the fan-out can
-    /// dispatch by tab id. Task 16's picker is what calls this.
+    /// Registering with `peerConnections` is not optional bookkeeping: it is
+    /// what **retains** the `PeerClient` (the controller holds it weakly) and
+    /// what routes the peer's pushes back in. It is also where the tab gets
+    /// the connection's shared `PeerStreamPool`, so a second mirrored tab
+    /// from the same peer cannot claim a stream id the first one holds.
+    ///
+    /// Task 16's picker calls this for a tab the user chose; `restoreTab`
+    /// calls it for one the session file remembered.
     @discardableResult
-    func openMirroredTab(client: PeerClient, peerName: String,
-                         peerTabID: String, peerTabTitle: String?) -> RemoteTabHost {
-        RemoteTabHost.open(
-            in: tabManager, client: client, peerName: peerName,
-            peerTabID: peerTabID, peerTabTitle: peerTabTitle,
-            makePane: { [weak self] socketPath in
-                self?.makeTerminalPane(cwd: nil, remoteSocketPath: socketPath)
-                    ?? RemoteTabHost.PlaceholderPaneView()
-            })
+    func openMirroredTab(peer: Peer, peerTabID: String,
+                         peerTabTitle: String?) -> (host: RemoteTabHost, tab: Tab) {
+        let made = peerConnections.openMirror(peer: peer) { client, streams in
+            let opened = RemoteTabHost.openTab(
+                in: tabManager, client: client,
+                peerID: peer.id.uuidString, peerName: peer.name,
+                peerTabID: peerTabID, peerTabTitle: peerTabTitle,
+                streams: streams,
+                makePane: { [weak self] socketPath in
+                    self?.makeTerminalPane(cwd: nil, remoteSocketPath: socketPath)
+                        ?? RemoteTabHost.PlaceholderPaneView()
+                })
+            return (opened.host, opened.tab)
+        }
+        return (made.host, made.extra)
+    }
+
+    /// Rebuilds a mirrored tab from the session file.
+    ///
+    /// **Matched by id, never by title.** Peer pane and tab ids are not
+    /// stable across the peer's own relaunch, so `peerTabID` either names a
+    /// tab the peer still has or it does not — and when it does not, the tab
+    /// lands in a visible "that tab is no longer on <peer>" state (see
+    /// `RemoteTabController.apply` → `onPeerTabGone`). Falling back to a
+    /// title match would silently attach the user to a *different* shell that
+    /// happens to share a name, which is a worse failure than being asked;
+    /// silently closing the tab is worse still, because the work it was
+    /// showing would vanish with no explanation.
+    ///
+    /// A peer the user has since un-paired has no origin and no token, so
+    /// there is nothing to connect to. The tab is still restored, still
+    /// marked as a mirror (which is what keeps it off this Mac's own remote
+    /// wire) and says why it is dead — for the same reason.
+    @discardableResult
+    func restoreMirroredTab(peerID: String, peerTabID: String) -> Tab {
+        if let peer = peerConnections.peer(id: peerID) {
+            return openMirroredTab(peer: peer, peerTabID: peerTabID,
+                                   peerTabTitle: nil).tab
+        }
+        NSLog("QuikTerm peer: the session file has a tab mirroring peer %@, "
+              + "which is no longer paired; restoring it as a dead mirror", peerID)
+        let opened = RemoteTabHost.openTab(
+            in: tabManager, client: UnpairedPeerSender(),
+            peerID: peerID, peerName: "unknown peer",
+            peerTabID: peerTabID, peerTabTitle: nil,
+            makePane: { _ in RemoteTabHost.PlaceholderPaneView() })
+        opened.host.showPermanentProblem(
+            "this tab mirrored a peer that is no longer paired — pair it again to reconnect")
+        return opened.tab
     }
 
     /// Watches panes for AI CLIs going quiet (finished / waiting for
@@ -437,6 +487,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             refreshTabBar()
             persistSession()
             remoteServer?.tabsChanged()
+            // Also here, not only on the path below: closing the LAST tab
+            // takes this early return, and that is exactly the case where a
+            // peer socket is left with no mirrored tab on it.
+            peerConnections.prune()
             return
         }
         for tab in tabManager.tabs {
@@ -452,6 +506,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         refreshTabBar()
         persistSession()
         remoteServer?.tabsChanged()
+        // The one place a tab closing is observable, and therefore the only
+        // place a peer socket with no mirrored tab left on it can be noticed.
+        peerConnections.prune()
     }
 
     /// Rebuilds one tab from its persisted `TabSession`. Extracted from the
@@ -460,6 +517,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @discardableResult
     func restoreTab(from tabSession: TabSession) -> Tab {
         let tab: Tab
+        // First, and returning early: a mirrored tab's colour and title are
+        // the peer's to write (`RemoteTabHost.retitleTab`), and a `customName`
+        // would mask the peer's own title for good — see `promptSaveTabAs`.
+        // So none of the local styling below applies to one.
+        if let peerID = tabSession.peerID, let peerTabID = tabSession.peerTabID {
+            return restoreMirroredTab(peerID: peerID, peerTabID: peerTabID)
+        }
         if let string = tabSession.browserURL {
             // The *presence* of the key means "this was a browser tab"; an
             // empty value means one that was never navigated. Checked
@@ -486,6 +550,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     func snapshotSession(captureCommands: Bool = false) -> SessionState {
         var state = SessionState.default
         state.tabs = tabManager.tabs.map { tab in
+            if let mirror = tab.mirror {
+                // A mirrored tab records **which peer tab it was**, and
+                // nothing else. Never its layout: the panes are ghostty
+                // surfaces running `quikterm-relay`, so a layout snapshot
+                // would restore local shells at the peer's working
+                // directories — a tab that looks like the peer's and executes
+                // here. Never a token either; `peerID` names the peer and the
+                // token is re-read from the Keychain on load.
+                //
+                // The colour is kept only as a hint until the peer's first
+                // push overwrites it: it is what stops the tab bar flickering
+                // through the default colour on every relaunch.
+                return TabSession(
+                    cwd: NSHomeDirectory(),
+                    color: tab.color?.rawValue,
+                    layout: nil,
+                    name: nil,
+                    peerID: mirror.peerID,
+                    peerTabID: mirror.peerTabID)
+            }
             if tab.isBrowser, let browser = tab.panes.first?.paneBrowser {
                 // cwd stays required in the file format, so browser tabs
                 // record home and are recognised by browserURL instead.

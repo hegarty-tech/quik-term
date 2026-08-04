@@ -17,6 +17,22 @@ protocol PeerSending: AnyObject {
     func sendBinary(streamId: UInt8, _ data: Data)
 }
 
+/// The whole of a peer connection, as `PeerConnections` uses it: the write
+/// half above, plus the three callbacks and the two lifecycle calls.
+///
+/// Exists so the registry — retention, fan-out, the reconnect re-attach — is
+/// testable without a socket. `PeerClient`'s own tests drive a real one
+/// against a fake server; a test of the *routing* wants to hand a `sessions`
+/// push straight to the layer under test, and standing up a WebSocket to do
+/// that would be slower, flakier and would test the wrong thing.
+protocol PeerConnecting: PeerSending {
+    var onMessage: ((RemoteServerMessage) -> Void)? { get set }
+    var onBinary: ((UInt8, Data) -> Void)? { get set }
+    var onStateChange: ((PeerClient.State) -> Void)? { get set }
+    func start()
+    func stop()
+}
+
 /// One WebSocket to one peer QuikTerm. Shared by every mirrored tab from
 /// that peer — streams, not connections, are per-pane, so a peer with two
 /// mirrored tabs still holds one socket.
@@ -37,7 +53,7 @@ protocol PeerSending: AnyObject {
 /// lock-guarded so `deinit` can release the socket from whatever thread drops
 /// the last reference. Everything a caller can read from another thread
 /// (`isLive`) or write (`stop()`) goes through `lock`.
-final class PeerClient: PeerSending {
+final class PeerClient: PeerConnecting {
     enum State: Equatable {
         case connecting
         case live

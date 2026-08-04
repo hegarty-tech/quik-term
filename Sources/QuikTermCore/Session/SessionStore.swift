@@ -144,14 +144,33 @@ public struct TabSession: Codable, Equatable {
     /// terminal tab, and absent in files written before browser tabs, so old
     /// sessions decode unchanged.
     public var browserURL: String?
+    /// Set for a tab mirroring a peer QuikTerm: which peer (a `Peer.id`), and
+    /// which of that peer's tabs.
+    ///
+    /// **Never a token.** The peer's token is re-fetched from the Keychain on
+    /// load, keyed by the peer's origin — the same rule `browserURL` records
+    /// above, and the reason `KeychainPeerTokenStore` uses `ThisDeviceOnly`
+    /// accessibility: a token written here would leave the Keychain's
+    /// protection for a plain file in `~/.config`.
+    ///
+    /// **`peerTabID` is matched by id alone on restore**, never by title —
+    /// see `AppDelegate.restoreMirroredTab`.
+    ///
+    /// Nil for terminal and browser tabs, and absent in files written before
+    /// mirrored tabs, so old sessions decode unchanged.
+    public var peerID: String?
+    public var peerTabID: String?
     public init(cwd: String, color: String? = nil,
                 layout: PaneLayoutSession? = nil, name: String? = nil,
-                browserURL: String? = nil) {
+                browserURL: String? = nil,
+                peerID: String? = nil, peerTabID: String? = nil) {
         self.cwd = cwd
         self.color = color
         self.layout = layout
         self.name = name
         self.browserURL = browserURL
+        self.peerID = peerID
+        self.peerTabID = peerTabID
     }
 }
 

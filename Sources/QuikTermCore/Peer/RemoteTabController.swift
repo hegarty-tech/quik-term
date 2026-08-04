@@ -74,6 +74,13 @@ final class RemoteTabController {
     /// the owner decides when to `close()`.
     var onPeerTabGone: (() -> Void)?
 
+    /// The peer has the tab again — a push naming it arrived after one that
+    /// did not. Fired once per return, on main, and paired with
+    /// `onPeerTabGone` so the "no longer on <peer>" state has something to
+    /// clear it. Without it a peer that relaunches and gets the same tab id
+    /// back would keep the dead-tab banner over a mirror that is working.
+    var onPeerTabReturned: (() -> Void)?
+
     /// Panes the peer has that this mirror could not build, because all 16
     /// streams of the connection are in use. Loud on purpose: the
     /// alternative is a pane that silently renders nothing forever. Panes
@@ -129,10 +136,18 @@ final class RemoteTabController {
     private var sessionsByStream: [UInt8: RemotePaneSession] = [:]
     private var isClosed = false
 
-    init(client: PeerSending, peerTabID: String, paneFactory: RemoteTabPaneFactory) {
+    /// The stream ids of the connection this mirror speaks over. Shared with
+    /// every other mirrored tab on the same `PeerClient` — see
+    /// `PeerStreamPool` for why a per-controller free list is a bug the
+    /// moment a peer has two mirrored tabs.
+    private let streams: PeerStreamPool
+
+    init(client: PeerSending, peerTabID: String, paneFactory: RemoteTabPaneFactory,
+         streams: PeerStreamPool = PeerStreamPool()) {
         self.client = client
         self.peerTabID = peerTabID
         self.factory = paneFactory
+        self.streams = streams
     }
 
     deinit { close() }
@@ -151,7 +166,10 @@ final class RemoteTabController {
             onPeerTabGone?()
             return
         }
-        reportedGone = false
+        if reportedGone {
+            reportedGone = false
+            onPeerTabReturned?()
+        }
 
         let desired = MirrorState(tab: tab)
         peerGrids = Dictionary(uniqueKeysWithValues: tab.panes.map {
@@ -251,6 +269,43 @@ final class RemoteTabController {
         for streamId in sessions.keys.sorted() {
             client?.send(.detach(streamId: streamId))
             sessions[streamId]?.close()
+            // The connection outlives this tab when the peer has another
+            // mirrored tab open, so the ids have to go back to the pool or
+            // that tab loses them for the life of the socket.
+            streams.release(streamId)
+        }
+    }
+
+    /// The connection came back. Re-`attach` every stream this mirror still
+    /// holds, at the grid the peer last reported.
+    ///
+    /// **Why this is needed at all.** A reconnect replays the whole handshake
+    /// and the peer's broker starts with no streams (they belong to the
+    /// connection that died), but the peer's `sessions` push right after
+    /// `authed` can be byte-identical to what this mirror already shows — in
+    /// which case `RemoteTabMirror.plan` emits nothing and the panes sit
+    /// there, attached to nothing, forever. The re-attach is what makes a
+    /// dropped connection recoverable rather than merely survivable.
+    ///
+    /// The peer replays its ring buffer into the existing pane views, so
+    /// scrollback is preserved — that is the whole reason this re-attaches
+    /// instead of tearing the panes down and rebuilding them.
+    ///
+    /// Ids the peer no longer knows (it relaunched, and its pane ids did not
+    /// survive) are answered with a `not_found` error and no stream; the
+    /// `sessions` push that follows names different panes, so the ordinary
+    /// reconciliation removes them — releasing the ids — and builds the new
+    /// ones. Main only.
+    func reattachAll() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow else { return }
+        lock.lock()
+        let held = streamsByPane
+        lock.unlock()
+        for (pane, streamId) in held.sorted(by: { $0.value < $1.value }) {
+            let grid = peerGrids[pane] ?? (cols: 80, rows: 24)
+            client?.send(.attach(target: pane, streamId: streamId,
+                                 cols: grid.cols, rows: grid.rows, gridPriority: true))
         }
     }
 
@@ -363,6 +418,10 @@ final class RemoteTabController {
             session = try RemotePaneSession(streamId: streamId)
         } catch {
             unbuilt[id] = .sessionFailure
+            // Give the id straight back: nothing on the wire ever named it,
+            // and leaking one id per socket failure would walk the mirror
+            // into a phantom stream cap.
+            streams.release(streamId)
             NSLog("QuikTerm peer: could not open a mux socket for mirrored pane %@: %@",
                   id, String(describing: error))
             return false
@@ -397,6 +456,7 @@ final class RemoteTabController {
         guard !isClosed else {
             lock.unlock()
             session.close()
+            streams.release(streamId)
             return false
         }
         streamsByPane[id] = streamId
@@ -460,21 +520,21 @@ final class RemoteTabController {
         let session = sessionsByStream.removeValue(forKey: streamId)
         lock.unlock()
         session?.close()
+        // After the `detach` is on the wire, never before: the peer refuses
+        // an `attach` on an id it still has, so handing the id to another
+        // pane first would be a protocol error that closes the connection.
+        streams.release(streamId)
     }
 
     // MARK: - Streams
 
-    /// Lowest free id in `0..<maxStreams`. Lowest rather than next: ids are
-    /// per-connection and the peer rejects anything past the cap, so a
-    /// freed id has to come back into use.
+    /// A free id from the **connection's** pool, which this mirror may be
+    /// sharing with the peer's other mirrored tabs. Nil at the cap, and nil
+    /// for a closed mirror — with nothing taken from the pool, so a closing
+    /// tab cannot strand an id its sibling tab needs.
     private func allocateStream() -> UInt8? {
-        lock.lock(); defer { lock.unlock() }
-        guard !isClosed else { return nil }
-        for candidate in 0..<RemoteBroker.maxStreams
-        where sessionsByStream[UInt8(candidate)] == nil {
-            return UInt8(candidate)
-        }
-        return nil
+        guard !closedNow else { return nil }
+        return streams.allocate()
     }
 
     private var closedNow: Bool {

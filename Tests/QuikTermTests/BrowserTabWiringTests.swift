@@ -60,6 +60,10 @@ final class BrowserTabWiringTests: XCTestCase {
         let base = base ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
         delegate.peerTokens = InMemoryPeerTokenStore()
+        // Before anything touches `peerConnections`, which is lazy and reads
+        // both of these: without the redirect a test would connect to the
+        // developer's real peers and read the real login Keychain.
+        delegate.peerStore = PeerStore(url: base.appendingPathComponent("peers.json"))
         delegate.bookmarkStore = BookmarkStore(
             url: base.appendingPathComponent("bookmarks.json"))
         // `adoptServeBase` writes this one; without the redirect a test would
