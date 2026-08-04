@@ -57,6 +57,21 @@ final class RemoteVisibilityTests: XCTestCase {
         XCTAssertEqual(RemoteBroker.remoteVisibleTabs(tabs).map(\.id), ["@1", "@2"])
     }
 
+    /// A mirrored tab's pty lives on a different machine, reachable from
+    /// here only because this Mac holds that peer's credential -- relaying
+    /// it to this Mac's own remotes would launder that credential through a
+    /// machine its owner never authorised. Same filter, same shape as a
+    /// browser tab, checked alongside one to prove neither hides the other.
+    func testMirroredAndBrowserTabsAreBothDroppedFromThePayload() {
+        let visible = RemoteBroker.remoteVisibleTabs([
+            tab("@1"),
+            tab("@2", kind: TabInfo.browserKind),
+            tab("@3", kind: TabInfo.remoteKind),
+            tab("@4"),
+        ])
+        XCTAssertEqual(visible.map(\.id), ["@1", "@4"])
+    }
+
     /// The client never reads `position`, so filtering deliberately leaves
     /// the desktop's numbering alone rather than renumbering. Pinned so a
     /// future "tidy the gaps" change has to argue with a test.
@@ -324,5 +339,69 @@ final class RemoteAddressabilityTests: XCTestCase {
         ]
         XCTAssertTrue(RemoteBroker.isRemotelyAddressable("dup", tabs: tabs),
                       "the ambiguity is between two terminal panes; the unrelated browser tab must not matter")
+    }
+}
+
+/// The mirrored-tab twin of `RemoteAddressabilityTests`: proves the
+/// addressability guard treats `TabInfo.remoteKind` exactly like
+/// `TabInfo.browserKind`, not just the payload filter in
+/// `RemoteVisibilityTests`. Filtering the `sessions` list alone would leave
+/// a client that guesses or remembers a mirrored tab's id still able to
+/// drive its pane -- the wire would relay a peer's shell to anything holding
+/// this machine's token.
+final class RemoteMirroredAddressabilityTests: XCTestCase {
+    /// Terminal tab "Terminal" (pane "%1", unnamed) and mirrored tab "Peer"
+    /// (pane "%2", named "Peer") -- shared shape with `RemoteAddressabilityTests`.
+    private var tabs: [TabInfo] {
+        [
+            TabInfo(id: "@1", position: 1, title: "Terminal", active: true,
+                    panes: [PaneInfo(id: "%1", name: nil, pwd: "/tmp", busy: false,
+                                     focused: true, width: 80, height: 24)]),
+            TabInfo(id: "@2", position: 2, title: "Peer", active: false,
+                    panes: [PaneInfo(id: "%2", name: "Peer", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.remoteKind),
+        ]
+    }
+
+    /// A target that resolves to a mirrored tab or its pane is refused with
+    /// the existing not_found, exactly like a browser tab.
+    func testMirroredTargetsAreNotAddressable() {
+        XCTAssertTrue(RemoteBroker.isRemotelyAddressable("@1", tabs: tabs))
+        XCTAssertTrue(RemoteBroker.isRemotelyAddressable("%1", tabs: tabs))
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("@2", tabs: tabs))
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("%2", tabs: tabs))
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("Peer", tabs: tabs),
+                       "a name must not reach a tab the remote cannot see")
+    }
+
+    /// Same bypass `testBrowserNameBypassIsRefusedRegardlessOfCase` closes,
+    /// for the mirrored kind: a hand-rolled exact-case comparison would let
+    /// "peer"/"PEER" straight through even though `ControlNameResolver`
+    /// itself matches names case-insensitively.
+    func testMirroredNameBypassIsRefusedRegardlessOfCase() {
+        for candidate in ["Peer", "peer", "PEER", "PeEr"] {
+            XCTAssertFalse(RemoteBroker.isRemotelyAddressable(candidate, tabs: tabs),
+                           "\"\(candidate)\" resolves to the mirrored tab's pane")
+        }
+    }
+
+    /// The ambiguous-candidate branch (`isRemotelyAddressable`'s `.failure`
+    /// case) is a separate code path from the direct `.success` match above;
+    /// this exercises it specifically for a mirrored pane, the way
+    /// `testAmbiguousPaneMatchIsRefusedWhenABrowserPaneIsACandidate` does
+    /// for a browser one.
+    func testAmbiguousPaneMatchIsRefusedWhenAMirroredPaneIsACandidate() {
+        let tabs = [
+            TabInfo(id: "@1", position: 1, title: "Term1", active: true,
+                    panes: [PaneInfo(id: "%1", name: "dup", pwd: nil, busy: false,
+                                     focused: true, width: 80, height: 24)]),
+            TabInfo(id: "@2", position: 2, title: "Peer", active: false,
+                    panes: [PaneInfo(id: "%2", name: "dup", pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.remoteKind),
+        ]
+        XCTAssertFalse(RemoteBroker.isRemotelyAddressable("dup", tabs: tabs),
+                       "one of the ambiguous candidates is the mirrored tab's pane")
     }
 }

@@ -83,13 +83,20 @@ public struct TabInfo: Codable, Equatable {
     /// The tab's live split-pane tree; nil (or a single `.leaf`) for an
     /// unsplit tab. Additive/optional.
     public var layout: LayoutNode?
-    /// `"browser"` for a local browser tab, nil for a terminal tab.
-    /// Additive/optional. `RemoteBroker` filters browser tabs out of the
-    /// payload entirely, so a remote client never sees this set; it exists
-    /// for the local CLI (`quikterm list`) and for that filter to key on.
+    /// `"browser"` for a local browser tab, `"remote"` for a tab mirroring a
+    /// peer QuikTerm, nil for an ordinary terminal tab. Additive/optional.
+    /// `RemoteBroker` filters both kinds out of the payload entirely, so a
+    /// remote client never sees this set; it exists for the local CLI
+    /// (`quikterm list`) and for those filters to key on.
     public var kind: String?
 
     public static let browserKind = "browser"
+
+    /// `"remote"` for a tab mirroring a peer QuikTerm. Filtered out of the
+    /// remote payload for the same reason as `browserKind`, plus one of its
+    /// own: relaying it would hand another machine's shells to anything
+    /// holding this machine's token.
+    public static let remoteKind = "remote"
 
     public init(id: String, position: Int, title: String, active: Bool, panes: [PaneInfo],
                 color: String? = nil, layout: LayoutNode? = nil, kind: String? = nil) {

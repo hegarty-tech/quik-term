@@ -115,11 +115,28 @@ final class RemoteBroker {
     /// `listTabs()` and the wire, and `ControlRouter` does not use it, so
     /// `quikterm list` still shows browser tabs locally.
     ///
+    /// Mirrored (remote) tabs are hidden for a sharper reason: their pty
+    /// lives on a *different* machine, reachable from here only because this
+    /// Mac holds that peer's credential. Relaying it to this Mac's own
+    /// remote clients would launder the peer owner's credential through a
+    /// machine they never authorised -- so it is filtered exactly like a
+    /// browser tab, plus this extra motive of its own.
+    ///
     /// Positions are deliberately left as the desktop numbered them. The
     /// client never reads `position` (see `parseSessions` in state.js), so
     /// renumbering would be churn with no observable effect.
     static func remoteVisibleTabs(_ tabs: [TabInfo]) -> [TabInfo] {
-        tabs.filter { $0.kind != TabInfo.browserKind }
+        tabs.filter { !isHiddenFromRemotes($0.kind) }
+    }
+
+    /// The one place that decides whether a `TabInfo.kind` is hidden from
+    /// this Mac's own remote clients -- browser tabs (no pty to stream) and
+    /// mirrored tabs (a peer's pty, reachable only via a credential this
+    /// Mac holds but was never authorised to relay onward). Every gate below
+    /// -- the payload filter above and the addressability guards further
+    /// down -- funnels through this so the two kinds can never drift apart.
+    private static func isHiddenFromRemotes(_ kind: String?) -> Bool {
+        kind == TabInfo.browserKind || kind == TabInfo.remoteKind
     }
 
     /// The same rule for the palette: a saved browser tab is dropped from what
@@ -151,7 +168,8 @@ final class RemoteBroker {
     /// next time that resolver changes. So this resolves `target` through
     /// the *same* resolver, against the full (unfiltered) tab list, and
     /// refuses only if what it resolves to -- by id, by pane id, or by
-    /// name/path -- belongs to a browser tab.
+    /// name/path -- belongs to a hidden tab (browser or mirrored, see
+    /// `isHiddenFromRemotes`).
     ///
     /// An *unknown* target -- including one that fails to resolve at all,
     /// e.g. ambiguous or not found -- stays addressable on purpose: the
@@ -183,12 +201,12 @@ final class RemoteBroker {
     }
 
     private static func belongsToHiddenTab(id: String, tabs: [TabInfo]) -> Bool {
-        tabs.contains { $0.kind == TabInfo.browserKind && $0.id == id }
+        tabs.contains { isHiddenFromRemotes($0.kind) && $0.id == id }
     }
 
     private static func belongsToHiddenPane(id: String, tabs: [TabInfo]) -> Bool {
         tabs.contains { tab in
-            tab.kind == TabInfo.browserKind && tab.panes.contains { $0.id == id }
+            isHiddenFromRemotes(tab.kind) && tab.panes.contains { $0.id == id }
         }
     }
 

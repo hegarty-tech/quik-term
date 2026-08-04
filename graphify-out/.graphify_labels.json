@@ -182,5 +182,8 @@
   "180": "UnbuiltReason",
   "181": "SmokeTests.swift",
   "182": "NotificationPoster.swift",
-  "183": "BrowserPaneView.swift"
+  "183": "BrowserPaneView.swift",
+  "184": "AIActivityTests.swift",
+  "185": "NSBitmapImageRep",
+  "186": ".closeTab"
 }

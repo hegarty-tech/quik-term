@@ -12,6 +12,11 @@ private final class RenameFakeFacade: AppFacade {
     var coloredPanes: [(pane: String?, color: String?)] = []
     var coloredTabs: [(tab: String, color: String?)] = []
     var ratioCalls: [(pane: String, ratio: Double)] = []
+    /// Extra tabs a test can seed on top of the fixed two below -- used to
+    /// put a real mirrored-kind `TabInfo` in front of `isRemotelyAddressable`
+    /// without disturbing every other test in this file that relies on the
+    /// fixed shape.
+    var extraTabs: [TabInfo] = []
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
@@ -28,7 +33,7 @@ private final class RenameFakeFacade: AppFacade {
          TabInfo(id: "@browser", position: 2, title: "b", active: false,
                  panes: [PaneInfo(id: "%browser", name: nil, pwd: nil, busy: false,
                                   focused: false, width: 80, height: 24)],
-                 kind: TabInfo.browserKind)]
+                 kind: TabInfo.browserKind)] + extraTabs
     }
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) { ("@2", "%2") }
     func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure> {
@@ -273,6 +278,43 @@ final class RemoteMutationTests: XCTestCase {
         XCTAssertEqual(AppControlFacade.clampRatio(-1), 0.05, accuracy: 0.0001)
         XCTAssertEqual(AppControlFacade.clampRatio(0.5), 0.5, accuracy: 0.0001)
         XCTAssertEqual(AppControlFacade.clampRatio(9), 0.95, accuracy: 0.0001)
+    }
+
+    // MARK: - Mirrored (remote) tab visibility
+
+    /// A mirrored tab must never reach this Mac's own remote clients. Without
+    /// the filter, this machine would relay another machine's shells to
+    /// anything holding THIS machine's token -- laundering the peer's
+    /// credentials through a Mac its owner never authorised.
+    func testMirroredTabsAreFilteredFromSessions() {
+        let tabs = [
+            TabInfo(id: "@1", position: 1, title: "local", active: true, panes: []),
+            TabInfo(id: "@2", position: 2, title: "mirror", active: false,
+                    panes: [], kind: TabInfo.remoteKind),
+        ]
+        XCTAssertEqual(RemoteBroker.remoteVisibleTabs(tabs).map(\.id), ["@1"])
+    }
+
+    /// The dispatch-level twin of `testRenameOfAnUnaddressableTargetIsRefused`,
+    /// for a mirrored tab instead of a browser one -- proves the addressability
+    /// guard treats `remoteKind` the same as `browserKind`, not just the
+    /// payload filter above. Seeds a real mirrored-kind `TabInfo` into the fake
+    /// facade's `listTabs()`: `isRemotelyAddressable` treats a merely
+    /// nonexistent target as addressable by design, so a made-up id would pass
+    /// this test even with the guard deleted.
+    func testRenameOfAMirroredTargetIsRefused() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        facade.extraTabs = [
+            TabInfo(id: "@mirror", position: 3, title: "m", active: false,
+                    panes: [PaneInfo(id: "%mirror", name: nil, pwd: nil, busy: false,
+                                     focused: false, width: 80, height: 24)],
+                    kind: TabInfo.remoteKind),
+        ]
+        client.sendText(RemoteClientMessage.rename(target: "@mirror", name: "x").encoded())
+        XCTAssertTrue(facade.namedPanes.isEmpty)
+        XCTAssertTrue(facade.titledTabs.isEmpty)
+        XCTAssertTrue(client.isOpen, "a bad target is recoverable, not a close")
+        _ = broker
     }
 }
 

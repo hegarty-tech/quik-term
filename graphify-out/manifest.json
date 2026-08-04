@@ -405,8 +405,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermControl/ControlProtocol.swift": {
-    "mtime": 1785436672.2661674,
-    "ast_hash": "eafb99c719cfc5982a14135d662cc72b",
+    "mtime": 1785815089.164314,
+    "ast_hash": "5856deea1bc94e77fbbe426dc19fcee8",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/AppControlFacade.swift": {
@@ -465,8 +465,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteBroker.swift": {
-    "mtime": 1785808620.3123128,
-    "ast_hash": "caae8b72e324080c5cc0f0a744f7d711",
+    "mtime": 1785815226.3745728,
+    "ast_hash": "a6721b93d987a535e22ab199c95394f6",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteMessages.swift": {
@@ -895,8 +895,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/BrowserTabPayloadTests.swift": {
-    "mtime": 1785436672.2679434,
-    "ast_hash": "6d6ff96a1c50178415468b1be5fc73ad",
+    "mtime": 1785815149.1220152,
+    "ast_hash": "fd0a09d12439fcca67526db6d4a1d4cc",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/BrowserTabWiringTests.swift": {
@@ -1030,8 +1030,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteMutationTests.swift": {
-    "mtime": 1785807513.3980958,
-    "ast_hash": "0b715986c444735bc8d88707a843d713",
+    "mtime": 1785815075.8955765,
+    "ast_hash": "14cbdefbcb5a4f86d4a82c1b9c0b03a4",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteGridPriorityTests.swift": {
