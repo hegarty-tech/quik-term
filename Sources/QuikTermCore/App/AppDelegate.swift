@@ -124,22 +124,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             self?.panelController.endResize()
         }
 
-        tabBar.onSelect = { [weak self] i in self?.tabManager.select(index: i) }
-        tabBar.onClose = { [weak self] i in self?.tabManager.closeTab(at: i) }
-        tabBar.onNewTab = { [weak self] in
-            guard let self else { return }
-            _ = self.tabManager.newTab(
-                cwd: self.tabManager.activeTab?.lastCwd)
-        }
-        tabBar.onReorder = { [weak self] from, to in
-            self?.tabManager.moveTab(from: from, to: to)
-        }
-        tabBar.onSetColor = { [weak self] i, color in
-            guard let self, self.tabManager.tabs.indices.contains(i) else { return }
-            self.tabManager.tabs[i].color = color
-            self.refreshTabBar()
-            self.persistSession()
-        }
+        wireTabBar(tabBar)
 
         tabManager.onChange = { [weak self] in self?.tabsDidChange() }
         ghostty.delegate = self
@@ -218,6 +203,63 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         startControlServer()
         startRemoteServerIfEnabled()
+    }
+
+    /// The tab bar's callbacks. Split out of `applicationDidFinishLaunching`
+    /// so the colour route — the one that has to fork for a mirrored tab —
+    /// is reachable from a test; launching the app is not.
+    func wireTabBar(_ tabBar: TabBarView) {
+        tabBar.onSelect = { [weak self] i in self?.tabManager.select(index: i) }
+        tabBar.onClose = { [weak self] i in self?.tabManager.closeTab(at: i) }
+        tabBar.onNewTab = { [weak self] in
+            guard let self else { return }
+            _ = self.tabManager.newTab(
+                cwd: self.tabManager.activeTab?.lastCwd)
+        }
+        tabBar.onReorder = { [weak self] from, to in
+            self?.tabManager.moveTab(from: from, to: to)
+        }
+        tabBar.onSetColor = { [weak self] i, color in
+            guard let self, self.tabManager.tabs.indices.contains(i) else { return }
+            let tab = self.tabManager.tabs[i]
+            // A mirrored tab's colour is the peer's, like its title and its
+            // shape: send it and wait for the push. Writing it here as well
+            // would make this a second writer of state that has one — see
+            // `RemoteTabController`'s note on the request methods.
+            if let host = tab.mirror {
+                host.requestTabColor(color)
+                return
+            }
+            tab.color = color
+            self.refreshTabBar()
+            self.persistSession()
+        }
+    }
+
+    /// The callbacks every `PaneContainer` gets, wherever it was built.
+    ///
+    /// Split out of `makeTerminalPane` for the same reason `wireTabBar` is
+    /// split out of launch: building a real pane needs a live libghostty
+    /// runtime, and this is where a mirrored pane's rename and colour become
+    /// peer messages rather than local writes. One call, so the thing a test
+    /// cannot reach stays trivially checkable by eye.
+    func wirePaneCallbacks(_ container: PaneContainer) {
+        container.onFocusRequested = { [weak self] c in self?.paneDidFocus(c.surface) }
+        container.onColorChanged = { [weak self] _ in
+            self?.refreshTabBar(); self?.persistSession()
+        }
+        container.onRenameRequested = { [weak self] c in self?.renamePane(c) }
+        // Asked BEFORE the pane takes the colour, so a mirrored pane never
+        // shows a colour the peer has not confirmed. See
+        // `PaneContainer.onColorRequested`.
+        container.onColorRequested = { [weak self] c, color in
+            guard let self, let host = self.tabManager.tab(for: c)?.mirror else { return false }
+            host.requestColor(pane: c, color: color)
+            // Claimed either way. A pane the host does not recognise (the
+            // placeholder before the first push) still sits in a tree the
+            // peer alone writes, so a local write would be wrong there too.
+            return true
+        }
     }
 
     /// Builds one terminal pane. The single factory behind every pane in the
@@ -305,11 +347,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             self?.openExternally(url)
         }
         surfaceView.onPwdChanged = { [weak container] in container?.refreshTitle() }
-        container.onFocusRequested = { [weak self] c in self?.paneDidFocus(c.surface) }
-        container.onColorChanged = { [weak self] _ in
-            self?.refreshTabBar(); self?.persistSession()
-        }
-        container.onRenameRequested = { [weak self] c in self?.renamePane(c) }
+        wirePaneCallbacks(container)
         return container
     }
 
@@ -877,7 +915,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if flags == .command {
             switch chars {
             case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
-            case "w": tabManager.closeActivePaneOrTab(); return true
+            case "w": closeActivePaneOrTab(); return true
             case "q": NSApp.terminate(nil); return true
             case "l":
                 // Unclaimed outside a browser tab: nothing else binds cmd+l.
@@ -1331,6 +1369,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         return SavedTab(name: name, layout: layout, color: tab.color?.rawValue)
     }
 
+    /// cmd+w. Two different acts wear the same chord on a mirrored tab, and
+    /// they must not be confused:
+    ///
+    /// * one pane of several — the user pointed at that pane and asked for it
+    ///   to go, so the peer is asked to close it (`close-tab` with a pane id)
+    ///   and the pane leaves when the peer's push says it has;
+    /// * the last pane — that is not a pane close at all, it is the user
+    ///   closing their VIEW of the peer's tab. `TabManager.closeTab` runs
+    ///   `mirror.close()`, which detaches every stream and sends no
+    ///   `close-tab`, because the shell behind it is running on someone
+    ///   else's machine and is not this Mac's to end.
+    func closeActivePaneOrTab() {
+        guard let tab = tabManager.activeTab, let host = tab.mirror else {
+            tabManager.closeActivePaneOrTab()
+            return
+        }
+        guard tab.panes.count > 1, let pane = tab.activePane else {
+            tabManager.closeActiveTab()
+            return
+        }
+        // No fall-through if the host does not know the pane: collapsing a
+        // split the peer alone writes would diverge until the next push.
+        host.requestClose(pane: pane)
+    }
+
     /// Prompts for a pane's custom title; blank clears it back to the
     /// working-directory default.
     func renamePane(_ container: PaneContainer) {
@@ -1345,7 +1408,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let name = field.stringValue.trimmingCharacters(in: .whitespaces)
-        container.customTitle = name.isEmpty ? nil : name
+        applyPaneRename(container, name: name.isEmpty ? nil : name)
+    }
+
+    /// The rename itself, once a name is in hand. Separate from the prompt
+    /// because the prompt is a modal `NSAlert` that no test can drive, and
+    /// this is where the mirrored fork lives: a mirrored pane's title is the
+    /// peer's, so it is sent and waited for rather than written here.
+    func applyPaneRename(_ container: PaneContainer, name: String?) {
+        if let host = tabManager.tab(for: container)?.mirror {
+            // Claimed either way, for the same reason as the colour route.
+            host.requestRename(pane: container, name: name)
+            return
+        }
+        container.customTitle = name
         persistSession()
     }
 
@@ -1464,6 +1540,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         // the wrong thing.
         guard let active = tabManager.activeTab?.activePane,
               active.paneBrowser == nil else { return }
+        // A mirrored tab's shape is the peer's to write. Ask, and stop —
+        // `AppControlFacade.split` REFUSES a mirrored pane on purpose (Task
+        // 13), so this is a second route TO the peer, not a way around that
+        // guard. Unconditionally: even a pane the host does not recognise
+        // (the placeholder before the first push) must not be split locally,
+        // because the peer's next push would wipe whatever was spliced in.
+        if let host = tabManager.activeTab?.mirror {
+            host.requestSplit(pane: active, sideBySide: sideBySide)
+            return
+        }
         let pane = tabManager.splitActivePane(
             cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
         // Defer one runloop tick so the new surface is attached to the

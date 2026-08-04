@@ -467,4 +467,185 @@ final class RemoteTabControllerTests: XCTestCase {
         XCTAssertEqual(resize.cols, 100)
         XCTAssertEqual(resize.rows, 30)
     }
+
+    // MARK: - Local edits driving the peer (Task 14)
+
+    /// The rule the whole task rests on: a local edit sends a message and
+    /// **stops**. The pane appears when the peer's `sessions` push says so.
+    ///
+    /// The second assertion is the one that matters — "a split was sent" is
+    /// true of an optimistic implementation too, and an optimistic one has a
+    /// second, divergent version of the tree to reconcile the peer's push
+    /// into, which is where the flicker and the edge cases live.
+    func testLocalSplitSendsSplitAndDoesNotBuildOptimistically() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: "%1"))
+        let workBefore = harness.factoryWork()
+
+        harness.controller.requestSplit(peerPane: "%1", sideBySide: true)
+
+        XCTAssertEqual(harness.sentSplits().map(\.streamId), [stream])
+        XCTAssertEqual(harness.sentSplits().map(\.sideBySide), [true])
+        XCTAssertEqual(harness.factoryWork(), workBefore,
+                       "the pane appears when the peer says so, not before")
+    }
+
+    func testLocalSplitCarriesTheAxis() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestSplit(peerPane: "%1", sideBySide: false)
+        XCTAssertEqual(harness.sentSplits().map(\.sideBySide), [false])
+    }
+
+    /// A pane with no stream — never built, or its relay already gone — has
+    /// nothing for the peer to resolve a `split` against, and `split` names a
+    /// stream. Sending one anyway would earn an `error{not_found}` at best
+    /// and split some *other* pane if the id had been recycled.
+    func testLocalSplitOnAPaneWithNoStreamSendsNothing() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestSplit(peerPane: "%nope", sideBySide: true)
+        XCTAssertTrue(harness.sentSplits().isEmpty)
+    }
+
+    /// `close-tab` with a PANE id closes a pane: `AppControlFacade.close`
+    /// branches on the `@` prefix. That is the protocol's shape, not a bug.
+    func testLocalPaneCloseSendsCloseTabWithThePaneID() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let workBefore = harness.factoryWork()
+
+        harness.controller.requestClose(peerPane: "%1")
+
+        XCTAssertEqual(harness.sentCloseTabTargets(), ["%1"])
+        XCTAssertEqual(harness.factoryWork(), workBefore,
+                       "the pane goes when the peer says so, not before")
+    }
+
+    func testLocalCloseOfAPaneThePeerNeverSentIsIgnored() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestClose(peerPane: "%nope")
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+    }
+
+    func testLocalRenameSendsRename() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let workBefore = harness.factoryWork()
+
+        harness.controller.requestRename(target: "%1", name: "build")
+
+        XCTAssertEqual(harness.sentRenames().last?.target, "%1")
+        XCTAssertEqual(harness.sentRenames().last?.name, "build")
+        XCTAssertEqual(harness.factoryWork(), workBefore,
+                       "the title changes when the peer says so, not before")
+    }
+
+    /// `@`-prefixed targets are tabs on this wire, and the tab this mirror
+    /// shows is a legal target for a rename even though it is not a pane.
+    func testLocalTabRenameSendsRenameForTheTab() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestRename(target: "@1", name: "deploy")
+        XCTAssertEqual(harness.sentRenames().last?.target, "@1")
+    }
+
+    /// The mirror speaks for exactly one of the peer's tabs. Naming another
+    /// would reach across into a tab the user is not even looking at.
+    func testLocalRenameOfSomeOtherTabIsIgnored() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestRename(target: "@9", name: "nope")
+        harness.controller.requestColor(target: "@9", color: "teal")
+        XCTAssertTrue(harness.sentRenames().isEmpty)
+        XCTAssertTrue(harness.sentColors().isEmpty)
+    }
+
+    func testLocalColourSendsSetColor() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let workBefore = harness.factoryWork()
+
+        harness.controller.requestColor(target: "%1", color: "teal")
+
+        XCTAssertEqual(harness.sentColors().last?.target, "%1")
+        XCTAssertEqual(harness.sentColors().last?.color, "teal")
+        XCTAssertEqual(harness.factoryWork(), workBefore,
+                       "the colour changes when the peer says so, not before")
+    }
+
+    /// "No Color" is a nil colour on the wire, not an omitted message —
+    /// clearing has to reach the peer like any other change.
+    func testClearingTheColourSendsSetColorWithNoColour() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestColor(target: "%1", color: nil)
+        // The whole message, not `sentColors().last?.color`: optional
+        // chaining flattens `String??`, so "no colour" and "no message"
+        // would be the same value and the test would pass either way.
+        XCTAssertEqual(harness.sentColors().count, 1)
+        XCTAssertTrue(harness.client.sent.contains(.setColor(target: "%1", color: nil)))
+    }
+
+    func testLocalRatioDragSendsSetRatio() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let workBefore = harness.factoryWork()
+
+        harness.controller.requestRatio(peerPane: "%1", ratio: 0.3)
+
+        XCTAssertEqual(harness.sentRatios().last?.target, "%1")
+        XCTAssertEqual(harness.sentRatios().last?.ratio ?? 0, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(harness.factoryWork(), workBefore,
+                       "the divider moves where the peer puts it")
+    }
+
+    func testLocalRatioForAPaneThePeerNeverSentIsIgnored() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.requestRatio(peerPane: "%nope", ratio: 0.3)
+        XCTAssertTrue(harness.sentRatios().isEmpty)
+    }
+
+    /// A closed mirror has already detached every stream. A late edit —
+    /// a queued rename, a divider drag that ended after the tab closed —
+    /// must not reach the peer at all.
+    func testEveryRequestIsSilentOnceTheMirrorIsClosed() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.close()
+        let sentAfterClose = harness.client.sent.count
+
+        harness.controller.requestSplit(peerPane: "%1", sideBySide: true)
+        harness.controller.requestClose(peerPane: "%1")
+        harness.controller.requestRename(target: "%1", name: "x")
+        harness.controller.requestColor(target: "%1", color: "teal")
+        harness.controller.requestRatio(peerPane: "%1", ratio: 0.3)
+
+        XCTAssertEqual(harness.client.sent.count, sentAfterClose,
+                       "a closed mirror says nothing")
+    }
+
+    /// The detach-vs-close distinction, pinned from the other side.
+    /// `requestClose` is the ONE place a `close-tab` is correct — the user
+    /// explicitly asked for that pane on the peer to go. Every other edit,
+    /// and every teardown, must leave the peer's shells running.
+    func testOnlyAnExplicitCloseEverSendsCloseTab() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1", "%2"], layout: sideBySide("%1", "%2"))])
+        harness.controller.requestSplit(peerPane: "%1", sideBySide: true)
+        harness.controller.requestRename(target: "%1", name: "x")
+        harness.controller.requestRename(target: "@1", name: "y")
+        harness.controller.requestColor(target: "%1", color: "teal")
+        harness.controller.requestRatio(peerPane: "%1", ratio: 0.3)
+        harness.controller.apply([tab(["%1"], layout: .leaf(pane: "%1"))])
+        harness.controller.close()
+
+        XCTAssertEqual(harness.sentCloseTabCount(), 0,
+                       "nothing but an explicit close may end a peer's shell")
+        XCTAssertFalse(harness.sentDetachStreams().isEmpty,
+                       "teardown still detaches")
+    }
 }

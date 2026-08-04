@@ -134,6 +134,86 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         panesByPeerID.removeAll()
     }
 
+    // MARK: - Local edits driving the peer
+
+    /// The peer's id for a local pane view, or nil when the view is not one
+    /// of this mirror's panes — a `PlaceholderPaneView` before the first
+    /// push, or a pane the peer has already dropped.
+    ///
+    /// Identity, not equality: `NSView` is `Equatable` by identity anyway,
+    /// but saying so here is the point — two mirrored panes can carry the
+    /// same title and the same colour, and only the object tells them apart.
+    func peerPaneID(for view: NSView) -> String? {
+        panesByPeerID.first { $0.value === view }?.key
+    }
+
+    /// Each of these answers **true** when it took the edit over, which is
+    /// what tells `AppDelegate` not to also do it locally. False means "not
+    /// one of my panes" — and for a mirrored tab that still must not fall
+    /// through to a local edit, because a pane spliced into a tree the peer
+    /// alone writes is a divergence the next push silently destroys.
+    @discardableResult
+    func requestSplit(pane: NSView, sideBySide: Bool) -> Bool {
+        guard !closed, let id = peerPaneID(for: pane) else { return false }
+        controller.requestSplit(peerPane: id, sideBySide: sideBySide)
+        return true
+    }
+
+    @discardableResult
+    func requestClose(pane: NSView) -> Bool {
+        guard !closed, let id = peerPaneID(for: pane) else { return false }
+        controller.requestClose(peerPane: id)
+        return true
+    }
+
+    /// `name` is nil for "back to the working directory", which the wire
+    /// spells as the empty string — `paneDisplayTitle` falls back to the cwd
+    /// for a blank custom title, so the peer renders it the same way the
+    /// local pane would.
+    @discardableResult
+    func requestRename(pane: NSView, name: String?) -> Bool {
+        guard !closed, let id = peerPaneID(for: pane) else { return false }
+        controller.requestRename(target: id, name: name ?? "")
+        return true
+    }
+
+    @discardableResult
+    func requestColor(pane: NSView, color: TabColor?) -> Bool {
+        guard !closed, let id = peerPaneID(for: pane) else { return false }
+        controller.requestColor(target: id, color: color?.rawValue)
+        return true
+    }
+
+    /// The tab's own colour. Always handled: the tab this host owns is the
+    /// peer's tab by definition, so there is no "not mine" case.
+    func requestTabColor(_ color: TabColor?) {
+        guard !closed else { return }
+        controller.requestColor(target: controller.peerTabID, color: color?.rawValue)
+    }
+
+    /// A finished divider drag on one of this mirror's splits — wired by
+    /// `buildTree` onto every split it makes, and fired on **drag end only**
+    /// (see `PaneSplitView.onDividerDragEnd`).
+    ///
+    /// `set-ratio` names a pane and the peer reads the value as that pane's
+    /// own share (`AppControlFacade.setSplitRatio` takes the complement
+    /// itself for a trailing pane). So the leading child is named when it is
+    /// a pane, and otherwise the trailing one, from the other side. A divider
+    /// whose children are BOTH nested splits cannot be named at all in this
+    /// protocol; it is left alone, and the next push puts it back where the
+    /// peer thinks it belongs.
+    private func dividerDragEnded(_ split: PaneSplitView) {
+        guard !closed, split.arrangedSubviews.count == 2 else { return }
+        let extent = split.totalExtent
+        guard extent > 0 else { return }
+        let ratio = Double(split.dividerPosition / extent)
+        if let leading = peerPaneID(for: split.arrangedSubviews[0]) {
+            controller.requestRatio(peerPane: leading, ratio: ratio)
+        } else if let trailing = peerPaneID(for: split.arrangedSubviews[1]) {
+            controller.requestRatio(peerPane: trailing, ratio: 1 - ratio)
+        }
+    }
+
     // MARK: - RemoteTabPaneFactory
 
     func createPane(peerPane: String, session: RemotePaneSession,
@@ -178,7 +258,10 @@ final class RemoteTabHost: RemoteTabPaneFactory {
             layout, panes: panesByPeerID,
             size: size.width > 0 && size.height > 0
                 ? size : NSSize(width: 800, height: 600),
-            leaves: &leaves)
+            leaves: &leaves,
+            // Weak: the split lives in the tab, the tab owns this host, so a
+            // strong capture here is a cycle that outlives the mirror.
+            onDividerDragEnd: { [weak self] split in self?.dividerDragEnded(split) })
         else { return }
         tab.setTree(root: root, panes: leaves)
         warnAboutUnplacedPanes(placed: leaves)
@@ -246,7 +329,9 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// so the rest of the tab still renders instead of the whole push being
     /// dropped or — worse — a force-unwrap trapping.
     private static func buildTree(_ node: LayoutNode, panes: [String: NSView],
-                                  size: NSSize, leaves: inout [NSView]) -> NSView? {
+                                  size: NSSize, leaves: inout [NSView],
+                                  onDividerDragEnd: @escaping (PaneSplitView) -> Void)
+    -> NSView? {
         switch node {
         case .leaf(let peerPane):
             guard let pane = panes[peerPane] else { return nil }
@@ -270,11 +355,18 @@ final class RemoteTabHost: RemoteTabPaneFactory {
                 firstSize.height = size.height * r
                 secondSize.height = size.height - firstSize.height
             }
-            let a = buildTree(first, panes: panes, size: firstSize, leaves: &leaves)
-            let b = buildTree(second, panes: panes, size: secondSize, leaves: &leaves)
+            let a = buildTree(first, panes: panes, size: firstSize, leaves: &leaves,
+                              onDividerDragEnd: onDividerDragEnd)
+            let b = buildTree(second, panes: panes, size: secondSize, leaves: &leaves,
+                              onDividerDragEnd: onDividerDragEnd)
             guard let a else { return b }
             guard let b else { return a }
             let split = PaneSplitView(sideBySide: sideBySide)
+            // Every split this mirror builds reports its drag ends; an
+            // ordinary tab's splits (built by `TabManager`) set nothing, so
+            // the callback is also the marker for "this divider is the
+            // peer's to place".
+            split.onDividerDragEnd = onDividerDragEnd
             split.frame = NSRect(origin: .zero, size: size)
             a.autoresizingMask = []
             b.autoresizingMask = []

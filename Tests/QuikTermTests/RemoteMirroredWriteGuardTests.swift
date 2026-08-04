@@ -26,6 +26,9 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
     private var broker: RemoteBroker!
     private var client: GuardTestClient!
     private var host: RemoteTabHost!
+    /// A second mirrored tab that has had NO `sessions` push, so its only
+    /// pane is still a `PlaceholderPaneView`. See the placeholder tests.
+    private var pendingHost: RemoteTabHost!
     private var peerClient: RecordingPeerClient!
     /// Every pty the local view factory forked, terminated in tearDown so a
     /// failing test cannot leave `/bin/cat` processes behind.
@@ -64,6 +67,15 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
                                              width: 80, height: 24)],
                             layout: .leaf(pane: "%p1"))])
 
+        // tab 2: mirrored, but no push has landed — the pre-first-push
+        // window, and the permanent state when there is no relay binary.
+        // Deliberately built through the real `makeTerminalPane` fallback
+        // shape: a `PlaceholderPaneView`, which has no `paneSurface` at all.
+        pendingHost = RemoteTabHost.open(
+            in: manager, client: peerClient, peerName: "studio",
+            peerTabID: "@2", peerTabTitle: "pending",
+            makePane: { _ in RemoteTabHost.PlaceholderPaneView() })
+
         let commandStore = CommandStore(url: FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/commands.json"))
         commandStore.save([command])
@@ -87,6 +99,7 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
     }
 
     override func tearDown() {
+        pendingHost?.close()
         host?.close()
         ptys.forEach { $0.terminate() }
         ptys = []
@@ -152,6 +165,59 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
                       "expected a refusal, got: \(client.textLog)")
         XCTAssertEqual(mirroredTab.panes.count, 1,
                        "no local pane may be spliced into a mirrored tab")
+    }
+
+    // MARK: - The placeholder window
+
+    /// The gap the pane-level guard leaves open.
+    ///
+    /// `isMirroredPane` originally keyed on the pane's `remoteSession`, so a
+    /// mirrored tab whose panes are still `PlaceholderPaneView` — before the
+    /// first push, or FOREVER when there is no relay binary and no pane can
+    /// ever be built — answered "not mirrored": a placeholder has no
+    /// `paneSurface` at all. A `split` on a nil-target stream in that window
+    /// therefore spliced a LOCAL shell into a tree the peer alone writes.
+    ///
+    /// Nothing leaked (`run`/`changeDirectory` fail there on "pane has no
+    /// surface") and the next push wipes the stray pane, but a tab is
+    /// mirrored from the instant it exists, and the guard has to say so from
+    /// that instant too.
+    func testSplitCannotSpliceALocalPaneIntoAMirrorThatHasNotPushedYet() {
+        manager.select(index: 0)
+        client.send(.attach(target: nil, streamId: 0, cols: 80, rows: 24,
+                            gridPriority: false))
+        manager.select(index: 2)
+        XCTAssertTrue(manager.activeTab?.isMirrored == true)
+        XCTAssertTrue(manager.tabs[2].panes[0] is RemoteTabHost.PlaceholderPaneView,
+                      "precondition: no push has built a real pane")
+        XCTAssertNil(manager.tabs[2].panes[0].paneSurface,
+                     "precondition: and so the pane-level check cannot see it")
+        client.textLog.removeAll()
+
+        client.send(.split(streamId: 0, sideBySide: true))
+
+        XCTAssertTrue(refused("split"), "expected a refusal, got: \(client.textLog)")
+        XCTAssertEqual(manager.tabs[2].panes.count, 1,
+                       "no local pane may be spliced into a mirrored tab")
+    }
+
+    /// The same window, for the two verbs that already failed there — but
+    /// for the wrong reason ("pane has no surface"), which would have
+    /// started working the moment a placeholder ever gained one.
+    func testRunAndCdAreRefusedAsMirroredInThatWindowToo() {
+        manager.select(index: 0)
+        client.send(.attach(target: nil, streamId: 0, cols: 80, rows: 24,
+                            gridPriority: false))
+        manager.select(index: 2)
+        client.textLog.removeAll()
+
+        client.send(.fsCd(streamId: 0, path: "/tmp"))
+        client.send(.paletteRun(kind: "command", id: command.id.uuidString,
+                                streamId: nil, name: nil))
+
+        XCTAssertTrue(refused("cd"), "expected a refusal, got: \(client.textLog)")
+        XCTAssertTrue(refused("run a command"), "expected a refusal, got: \(client.textLog)")
+        XCTAssertTrue(client.isOpen)
     }
 
     /// The guards must not break the ordinary case they sit in front of: the

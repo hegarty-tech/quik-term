@@ -374,8 +374,27 @@ final class AppControlFacade: AppFacade {
     /// routes these to the peer as wire messages (as Task 14 does for
     /// split/close/rename), the refusal becomes a routing decision rather
     /// than a denial.
+    ///
+    /// **Two checks, and both are needed.**
+    ///
+    /// The surface check is the precise one: it marks a pane that is
+    /// genuinely relaying a peer's shell, wherever it sits.
+    ///
+    /// The tab check covers the window the surface check cannot see. A
+    /// mirrored tab holds a `RemoteTabHost.PlaceholderPaneView` from the
+    /// moment the user picks a peer tab until the first `sessions` push
+    /// builds real panes — and permanently when there is no relay binary, so
+    /// no pane can ever be built. A placeholder has no `paneSurface` at all,
+    /// so the surface check answers false, and a `split` arriving on a
+    /// nil-target stream in that window would splice a LOCAL shell into a
+    /// tree the peer alone writes. Nothing leaks there (`run` and
+    /// `changeDirectory` fail on "pane has no surface" anyway) and the next
+    /// push wipes the stray pane, but wrong-and-self-repairing is still
+    /// wrong: a tab is mirrored from the instant it exists, and this says so
+    /// from that instant too.
     private func isMirroredPane(_ pane: NSView) -> Bool {
-        pane.paneSurface?.remoteSession != nil
+        if pane.paneSurface?.remoteSession != nil { return true }
+        return tabManager.tab(for: pane)?.isMirrored == true
     }
 
     func run(pane: String?, command: String) -> ControlFailure? {

@@ -1,0 +1,418 @@
+import AppKit
+import XCTest
+import QuikTermControl
+@testable import QuikTermCore
+
+/// Task 14: the local UI driving the peer.
+///
+/// **Why these tests travel the real route.** Task 13 shipped a set of
+/// perfectly correct guards that nothing in production ever called, and every
+/// test passed because each one poked the unit directly. So each test here
+/// starts where the user does — a key event handed to `AppDelegate`'s
+/// shortcut handler, the pane strip's own context menu, the tab bar's colour
+/// callback, the divider callback the host itself installed — and ends at the
+/// bytes the peer would receive.
+///
+/// **And why they assert a negative.** "A split message was sent" is true of
+/// an optimistic implementation too. The rule is that the peer's `sessions`
+/// push is the ONLY writer of the local tree, so every test below also pins
+/// that the local tab did not change: no pane appeared, none vanished, no
+/// title or colour moved. That is the assertion an optimistic implementation
+/// fails.
+final class RemoteLocalEditRoutingTests: XCTestCase {
+    private var delegate: AppDelegate!
+    private var client: RecordingPeerClient!
+    private var host: RemoteTabHost!
+
+    override func setUp() {
+        super.setUp()
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
+        delegate = AppDelegate()
+        delegate.tabManager = TabManager(viewFactory: { _ in
+            PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+        })
+        delegate.contentView = PanelContentView(tabBar: TabBarView())
+        // `persistSession` reads panel thickness, so the LOCAL control cases
+        // (an ordinary pane's rename, an ordinary tab's colour) need one.
+        delegate.panelController = PanelController(config: .default, thickness: (450, 650))
+        delegate.sessionStore = SessionStore(url: base.appendingPathComponent("session.json"))
+        delegate.savedTabStore = SavedTabStore(
+            url: base.appendingPathComponent("saved-tabs.json"))
+        BrowserTabWiringTests.redirectStores(delegate, base: base)
+        delegate.wireTabBar(delegate.contentView.tabBar)
+
+        _ = delegate.tabManager.newTab(cwd: "/tmp")     // tab 0: ordinary, local
+
+        client = RecordingPeerClient()
+        // The mirrored tab is built exactly as `AppDelegate.openMirroredTab`
+        // builds it — same `RemoteTabHost.open`, and a pane factory that runs
+        // the same `wirePaneCallbacks` that `makeTerminalPane` runs. Building
+        // a real pane needs a live libghostty runtime, which no unit test
+        // has; the wiring it would apply is this one call.
+        host = RemoteTabHost.open(
+            in: delegate.tabManager, client: client, peerName: "studio",
+            peerTabID: "@1", peerTabTitle: "build",
+            makePane: { [weak delegate] _ in
+                let pane = PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+                delegate?.wirePaneCallbacks(pane)
+                return pane
+            })                                          // tab 1: mirrored
+    }
+
+    override func tearDown() {
+        host?.close()
+        host = nil
+        client = nil
+        delegate = nil
+        super.tearDown()
+    }
+
+    // MARK: - Fixtures
+
+    private func peerTab(_ panes: [String], layout: LayoutNode? = nil,
+                         title: String = "build", color: String? = nil,
+                         styles: [String: PaneStyle] = [:]) -> TabInfo {
+        TabInfo(id: "@1", position: 1, title: title, active: true,
+                panes: panes.map {
+                    PaneInfo(id: $0, name: nil, pwd: "/peer", busy: false,
+                             focused: $0 == panes.first, width: 80, height: 24,
+                             title: styles[$0]?.title, color: styles[$0]?.color)
+                },
+                color: color,
+                layout: layout ?? .leaf(pane: panes[0]))
+    }
+
+    private func splitLayout(_ first: String, _ second: String) -> LayoutNode {
+        .split(sideBySide: true, ratio: 0.5,
+               first: .leaf(pane: first), second: .leaf(pane: second))
+    }
+
+    private var mirroredTab: Tab { delegate.tabManager.tabs[1] }
+    private var ordinaryTab: Tab { delegate.tabManager.tabs[0] }
+
+    /// Focuses the mirrored tab after giving it `panes` from the peer.
+    private func showMirror(_ panes: [String], layout: LayoutNode? = nil,
+                            styles: [String: PaneStyle] = [:]) {
+        host.apply([peerTab(panes, layout: layout, styles: styles)])
+        delegate.tabManager.select(index: 1)
+        XCTAssertTrue(delegate.tabManager.activeTab?.isMirrored == true,
+                      "precondition: the mirrored tab is focused")
+        client.sent.forEach { _ in }
+    }
+
+    private func key(_ chars: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: 0)!
+    }
+
+    private func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] {
+        client.sent.compactMap {
+            if case .split(let s, let side) = $0 { return (s, side) }
+            return nil
+        }
+    }
+
+    private func sentCloseTabs() -> [String] {
+        client.sent.compactMap {
+            if case .closeTab(let target) = $0 { return target }
+            return nil
+        }
+    }
+
+    private func sentRenames() -> [(target: String, name: String)] {
+        client.sent.compactMap {
+            if case .rename(let t, let n) = $0 { return (t, n) }
+            return nil
+        }
+    }
+
+    private func sentColors() -> [(target: String, color: String?)] {
+        client.sent.compactMap {
+            if case .setColor(let t, let c) = $0 { return (t, c) }
+            return nil
+        }
+    }
+
+    private func sentRatios() -> [(target: String, ratio: Double)] {
+        client.sent.compactMap {
+            if case .setRatio(let t, let r) = $0 { return (t, r) }
+            return nil
+        }
+    }
+
+    // MARK: - cmd+d / cmd+shift+d
+
+    /// The real chord, on a real mirrored tab, all the way to the wire — and
+    /// NOT one pane more on screen when it returns.
+    func testCmdDOnAMirroredTabAsksThePeerAndBuildsNothingLocally() throws {
+        showMirror(["%p1"])
+        let stream = try XCTUnwrap(host.controller.streamID(forPeerPane: "%p1"))
+
+        XCTAssertTrue(delegate.handleShortcut(key("d", .command)), "cmd+d is claimed")
+
+        XCTAssertEqual(sentSplits().map(\.streamId), [stream])
+        XCTAssertEqual(sentSplits().map(\.sideBySide), [true])
+        XCTAssertEqual(mirroredTab.panes.count, 1,
+                       "the pane appears when the peer pushes it, not on the keystroke")
+    }
+
+    func testCmdShiftDOnAMirroredTabAsksThePeerForAStackedSplit() {
+        showMirror(["%p1"])
+
+        XCTAssertTrue(delegate.handleShortcut(key("d", [.command, .shift])))
+
+        XCTAssertEqual(sentSplits().map(\.sideBySide), [false])
+        XCTAssertEqual(mirroredTab.panes.count, 1)
+    }
+
+    /// The peer's push is what builds the pane — proof that the local tab is
+    /// not merely frozen, but genuinely driven from the other end.
+    func testTheSplitAppearsWhenThePeerPushesIt() {
+        showMirror(["%p1"])
+        _ = delegate.handleShortcut(key("d", .command))
+        XCTAssertEqual(mirroredTab.panes.count, 1)
+
+        host.apply([peerTab(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))])
+
+        XCTAssertEqual(mirroredTab.panes.count, 2)
+    }
+
+    /// The new route must be a route, not a weakening: an ordinary tab still
+    /// splits locally and sends nothing to anyone.
+    func testCmdDStillSplitsAnOrdinaryTabLocally() {
+        delegate.tabManager.select(index: 0)
+
+        XCTAssertTrue(delegate.handleShortcut(key("d", .command)))
+
+        XCTAssertEqual(ordinaryTab.panes.count, 2, "an ordinary tab still splits here")
+        XCTAssertTrue(sentSplits().isEmpty, "and tells no peer about it")
+    }
+
+    /// The pre-first-push window: a mirrored tab whose only pane is the
+    /// placeholder. There is no peer pane to name, so nothing goes out — and
+    /// emphatically nothing is spliced in locally either.
+    func testCmdDBeforeTheFirstPushSplitsNothingAnywhere() {
+        delegate.tabManager.select(index: 1)
+        XCTAssertTrue(mirroredTab.panes[0] is RemoteTabHost.PlaceholderPaneView,
+                      "precondition: no push has arrived yet")
+
+        XCTAssertTrue(delegate.handleShortcut(key("d", .command)))
+
+        XCTAssertTrue(sentSplits().isEmpty)
+        XCTAssertEqual(mirroredTab.panes.count, 1,
+                       "no local pane may be spliced into a mirrored tab")
+    }
+
+    // MARK: - cmd+w
+
+    func testCmdWOnASplitMirroredTabAsksThePeerToCloseThatPane() {
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        mirroredTab.activePane = mirroredTab.panes[1]
+
+        XCTAssertTrue(delegate.handleShortcut(key("w", .command)))
+
+        XCTAssertEqual(sentCloseTabs(), ["%p2"],
+                       "close-tab with a PANE id closes a pane")
+        XCTAssertEqual(mirroredTab.panes.count, 2,
+                       "the pane goes when the peer pushes it gone, not on the keystroke")
+        XCTAssertEqual(delegate.tabManager.tabs.count, 2, "and the tab stays")
+    }
+
+    /// The detach-vs-close line. Closing the LAST pane of a mirror is not a
+    /// pane close at all: it is the user closing their view of the peer's
+    /// tab, and the peer's shell must keep running.
+    func testCmdWOnTheLastMirroredPaneDetachesAndNeverCloses() {
+        showMirror(["%p1"])
+
+        XCTAssertTrue(delegate.handleShortcut(key("w", .command)))
+
+        XCTAssertTrue(sentCloseTabs().isEmpty,
+                      "a mirror must never close the peer's tab")
+        XCTAssertTrue(client.sent.contains { if case .detach = $0 { return true }; return false },
+                      "it detaches instead")
+        XCTAssertEqual(delegate.tabManager.tabs.count, 1, "the local tab is gone")
+    }
+
+    func testCmdWStillClosesAnOrdinaryPaneLocally() {
+        delegate.tabManager.select(index: 0)
+        _ = delegate.handleShortcut(key("d", .command))
+        XCTAssertEqual(ordinaryTab.panes.count, 2)
+
+        XCTAssertTrue(delegate.handleShortcut(key("w", .command)))
+
+        XCTAssertEqual(ordinaryTab.panes.count, 1)
+        XCTAssertTrue(sentCloseTabs().isEmpty)
+    }
+
+    // MARK: - Rename
+
+    /// The pane strip's own "Rename…" item is wired for a mirrored pane
+    /// (`wirePaneCallbacks` is what `makeTerminalPane` applies), and the
+    /// rename it produces goes to the peer instead of to the pane.
+    ///
+    /// The prompt itself is a modal `NSAlert`, which no unit test can drive,
+    /// so the route is travelled to `applyPaneRename` — the first line after
+    /// the modal returns — and the wiring above it is asserted separately.
+    func testAMirroredPaneRenameGoesToThePeerAndNotToThePane() throws {
+        showMirror(["%p1"])
+        let pane = try XCTUnwrap(mirroredTab.panes[0] as? PaneContainer)
+        XCTAssertNotNil(pane.onRenameRequested, "the strip's Rename… reaches the app")
+
+        delegate.applyPaneRename(pane, name: "build")
+
+        XCTAssertEqual(sentRenames().map(\.target), ["%p1"])
+        XCTAssertEqual(sentRenames().map(\.name), ["build"])
+        XCTAssertNil(pane.customTitle,
+                     "the title changes when the peer pushes it, not before")
+    }
+
+    /// Blank means "back to the working directory". It still has to reach the
+    /// peer — silently doing nothing would leave the old title in place.
+    func testClearingAMirroredPaneTitleStillReachesThePeer() throws {
+        showMirror(["%p1"], styles: ["%p1": PaneStyle(title: "old", color: nil)])
+        let pane = try XCTUnwrap(mirroredTab.panes[0] as? PaneContainer)
+
+        delegate.applyPaneRename(pane, name: nil)
+
+        XCTAssertEqual(sentRenames().map(\.name), [""])
+        XCTAssertEqual(pane.customTitle, "old", "still the peer's title until it says otherwise")
+    }
+
+    func testAnOrdinaryPaneRenameStaysLocal() throws {
+        delegate.tabManager.select(index: 0)
+        let pane = try XCTUnwrap(ordinaryTab.panes[0] as? PaneContainer)
+
+        delegate.applyPaneRename(pane, name: "local")
+
+        XCTAssertEqual(pane.customTitle, "local")
+        XCTAssertTrue(sentRenames().isEmpty)
+    }
+
+    // MARK: - Colour
+
+    /// Driven through the pane strip's real context menu, because that is the
+    /// only way a pane colour is ever picked — and because the strip used to
+    /// set `container.color` itself before telling anyone, which is exactly
+    /// the optimistic write this task forbids.
+    func testAMirroredPaneColourGoesToThePeerAndNotToThePane() throws {
+        showMirror(["%p1"])
+        let pane = try XCTUnwrap(mirroredTab.panes[0] as? PaneContainer)
+
+        pick("Green", in: pane.titleBarContextMenu())
+
+        XCTAssertEqual(sentColors().map(\.target), ["%p1"])
+        XCTAssertEqual(sentColors().map(\.color), ["green"])
+        XCTAssertNil(pane.color, "the colour changes when the peer pushes it, not before")
+    }
+
+    func testClearingAMirroredPaneColourReachesThePeer() throws {
+        showMirror(["%p1"], styles: ["%p1": PaneStyle(title: nil, color: "red")])
+        let pane = try XCTUnwrap(mirroredTab.panes[0] as? PaneContainer)
+        XCTAssertEqual(pane.color, .red, "precondition: the peer coloured it")
+
+        pick("No Color", in: pane.titleBarContextMenu())
+
+        XCTAssertTrue(client.sent.contains(.setColor(target: "%p1", color: nil)))
+        XCTAssertEqual(pane.color, .red, "still the peer's colour until it says otherwise")
+    }
+
+    func testAnOrdinaryPaneColourStaysLocal() throws {
+        delegate.tabManager.select(index: 0)
+        let pane = try XCTUnwrap(ordinaryTab.panes[0] as? PaneContainer)
+
+        pick("Blue", in: pane.titleBarContextMenu())
+
+        XCTAssertEqual(pane.color, .blue)
+        XCTAssertTrue(sentColors().isEmpty)
+    }
+
+    /// The tab bar's colour picker, on a mirrored tab: the tab's colour is
+    /// the peer's too.
+    func testAMirroredTabColourGoesToThePeerAndNotToTheTab() {
+        showMirror(["%p1"])
+
+        delegate.contentView.tabBar.onSetColor?(1, .purple)
+
+        XCTAssertEqual(sentColors().map(\.target), ["@1"])
+        XCTAssertEqual(sentColors().map(\.color), ["purple"])
+        XCTAssertNil(mirroredTab.color)
+    }
+
+    func testAnOrdinaryTabColourStaysLocal() {
+        delegate.contentView.tabBar.onSetColor?(0, .orange)
+
+        XCTAssertEqual(ordinaryTab.color, .orange)
+        XCTAssertTrue(sentColors().isEmpty)
+    }
+
+    // MARK: - Divider drags
+
+    /// The divider callback is installed by the host on the tree the host
+    /// itself built, so this fires the same closure a finished drag fires.
+    func testADividerDragEndAsksThePeerForTheRatio() throws {
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        let split = try XCTUnwrap(mirroredTab.panes[0].superview as? PaneSplitView)
+        split.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        split.adjustSubviews()
+        split.setPosition(100, ofDividerAt: 0)
+        let expected = Double(split.dividerPosition / split.totalExtent)
+        XCTAssertNotEqual(expected, 0.5, accuracy: 0.001,
+                          "precondition: the divider actually moved")
+        XCTAssertTrue(sentRatios().isEmpty, "nothing goes out during the drag")
+
+        let onDragEnd = try XCTUnwrap(split.onDividerDragEnd,
+                                      "the host wires every split it builds")
+        onDragEnd(split)
+
+        XCTAssertEqual(sentRatios().map(\.target), ["%p1"])
+        XCTAssertEqual(sentRatios().first?.ratio ?? -1, expected, accuracy: 0.001)
+        XCTAssertEqual(split.dividerPosition, 100, accuracy: 0.5,
+                       "the divider is not moved again locally")
+    }
+
+    /// `set-ratio` names a pane and the peer reads it as that pane's own
+    /// share, so a divider whose LEADING child is a nested split has to be
+    /// expressed from the trailing side — as the complement.
+    func testADividerWhoseLeadingChildIsASplitIsSentFromTheTrailingSide() throws {
+        let nested = LayoutNode.split(
+            sideBySide: false, ratio: 0.5,
+            first: .split(sideBySide: true, ratio: 0.5,
+                          first: .leaf(pane: "%p1"), second: .leaf(pane: "%p2")),
+            second: .leaf(pane: "%p3"))
+        showMirror(["%p1", "%p2", "%p3"], layout: nested)
+        let outer = try XCTUnwrap(mirroredTab.panes[2].superview as? PaneSplitView)
+        outer.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        outer.adjustSubviews()
+        outer.setPosition(300, ofDividerAt: 0)
+
+        try XCTUnwrap(outer.onDividerDragEnd)(outer)
+
+        XCTAssertEqual(sentRatios().map(\.target), ["%p3"],
+                       "named from the side that is a pane")
+        XCTAssertEqual(sentRatios().first?.ratio ?? -1, 0.25, accuracy: 0.01,
+                       "the trailing pane's own share")
+    }
+
+    /// An ordinary tab's splits have no peer to tell, and wiring them anyway
+    /// would be a retain cycle waiting to happen.
+    func testAnOrdinaryTabsDividerTellsNobody() {
+        delegate.tabManager.select(index: 0)
+        _ = delegate.handleShortcut(key("d", .command))
+        let split = ordinaryTab.panes[0].superview as? PaneSplitView
+        XCTAssertNil(split?.onDividerDragEnd)
+    }
+
+    // MARK: - Helpers
+
+    /// Picks a colour from a real `TabColorMenu`, the way a click does.
+    private func pick(_ title: String, in menu: NSMenu) {
+        guard let item = menu.items.first(where: { $0.title == title }) else {
+            return XCTFail("no \(title) item in \(menu.items.map(\.title))")
+        }
+        _ = item.target?.perform(item.action, with: item)
+    }
+}

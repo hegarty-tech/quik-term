@@ -254,6 +254,96 @@ final class RemoteTabController {
         }
     }
 
+    // MARK: - Writing to the peer
+
+    /// Every method below is the same three lines: check the target is one
+    /// this mirror actually speaks for, send one message, stop. **Stopping
+    /// is the design.** The peer answers every one of these with a
+    /// `sessions` push, and that push is the only thing that changes the
+    /// local tree — so there is exactly one writer, no second version to
+    /// reconcile, and no window in which the two disagree.
+    ///
+    /// Building the pane here as well (and letting the push "confirm" it)
+    /// looks faster and is the bug: the push is a full replacement, so the
+    /// optimistic pane is either duplicated or destroyed, and every
+    /// divergent-tree edge case — a split the peer refused, two pushes
+    /// crossing, a stream that was never free — becomes reachable. It also
+    /// flickers, which is how you notice.
+    ///
+    /// Main-thread only: they read `current`, which `apply` owns.
+
+    /// Local ⌘D / ⌘⇧D on a mirrored pane.
+    ///
+    /// `split` names a **stream**, not a pane — the peer resolves it through
+    /// that stream's attach target (`RemoteBroker.handleSplit`) so the new
+    /// pane lands next to what this mirror is actually showing rather than
+    /// next to whatever the peer's own window happens to focus. A pane with
+    /// no stream therefore cannot be split from here at all.
+    func requestSplit(peerPane: String, sideBySide: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow, let streamId = streamID(forPeerPane: peerPane) else { return }
+        client?.send(.split(streamId: streamId, sideBySide: sideBySide))
+    }
+
+    /// Local ⌘W on one pane of a mirrored tab.
+    ///
+    /// **The one place a `close-tab` is correct.** Everywhere else in this
+    /// file — teardown, relay drop, the mirror closing — sends `detach`,
+    /// because the shell is the peer's and closing a view of it must not end
+    /// it. Here the user pointed at that pane and asked for it to go, which
+    /// is a different act entirely.
+    ///
+    /// `.closeTab` with a **pane** id closes a pane: `AppControlFacade.close`
+    /// branches on the `@` prefix. That is the protocol's shape (the browser
+    /// client and the CLI use the same call), not a mistake here.
+    func requestClose(peerPane: String) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow, knowsPane(peerPane) else { return }
+        client?.send(.closeTab(target: peerPane))
+    }
+
+    /// A pane's or the tab's title. `@`-prefixed targets are tabs on this
+    /// wire; the only legal tab target is the one this mirror shows.
+    func requestRename(target: String, name: String) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow, isOwnTarget(target) else { return }
+        client?.send(.rename(target: target, name: name))
+    }
+
+    /// A pane's or the tab's colour. A nil colour is "No Color" and is sent,
+    /// not omitted: clearing has to reach the peer like any other change.
+    func requestColor(target: String, color: String?) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow, isOwnTarget(target) else { return }
+        client?.send(.setColor(target: target, color: color))
+    }
+
+    /// A divider drag, on **drag end only** — see
+    /// `RemoteTabHost.dividerDragEnded`, which is the sole caller.
+    ///
+    /// `ratio` is the named pane's own share, which is what
+    /// `AppControlFacade.setSplitRatio` expects (it takes the complement
+    /// itself when the pane is the trailing child).
+    func requestRatio(peerPane: String, ratio: Double) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !closedNow, knowsPane(peerPane) else { return }
+        client?.send(.setRatio(target: peerPane, ratio: ratio))
+    }
+
+    /// A pane the peer has told us about and this mirror has built. The
+    /// check is not ceremony: `target` reaches these methods from a view
+    /// that may already be stale (a push can land between the click and the
+    /// send), and pane ids are the peer's to recycle — naming one it has
+    /// dropped could reach a different pane than the user pointed at.
+    private func knowsPane(_ pane: String) -> Bool { current.paneIDs.contains(pane) }
+
+    /// A target this mirror speaks for: its own tab, or one of its panes.
+    /// A mirror shows exactly one of the peer's tabs, so naming another
+    /// would reach across into a tab the user is not even looking at.
+    private func isOwnTarget(_ target: String) -> Bool {
+        target == peerTabID || knowsPane(target)
+    }
+
     // MARK: - Applying one operation
 
     /// Returns true if the pane was built, which the caller needs in order

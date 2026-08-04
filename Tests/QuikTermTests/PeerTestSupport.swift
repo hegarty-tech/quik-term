@@ -128,4 +128,52 @@ final class Harness {
             return nil
         }
     }
+
+    // MARK: - Local edits driving the peer (Task 14)
+
+    /// A `split` names a STREAM, not a pane: the peer resolves it through
+    /// that stream's attach target, so the mirror has to have built the pane
+    /// before it can ask for it to be split.
+    func sentSplits() -> [(streamId: UInt8, sideBySide: Bool)] {
+        client.sent.compactMap {
+            if case .split(let streamId, let sideBySide) = $0 {
+                return (streamId, sideBySide)
+            }
+            return nil
+        }
+    }
+
+    func sentRenames() -> [(target: String, name: String)] {
+        client.sent.compactMap {
+            if case .rename(let target, let name) = $0 { return (target, name) }
+            return nil
+        }
+    }
+
+    func sentColors() -> [(target: String, color: String?)] {
+        client.sent.compactMap {
+            if case .setColor(let target, let color) = $0 { return (target, color) }
+            return nil
+        }
+    }
+
+    func sentRatios() -> [(target: String, ratio: Double)] {
+        client.sent.compactMap {
+            if case .setRatio(let target, let ratio) = $0 { return (target, ratio) }
+            return nil
+        }
+    }
+
+    /// Everything the factory was told to do, as one comparable value. The
+    /// "one writer" rule is a statement about this: a local edit must leave
+    /// it completely untouched until the peer's `sessions` push arrives.
+    func factoryWork() -> [String] {
+        factory.created.map { "create \($0)" }
+            + factory.removed.map { "remove \($0)" }
+            + factory.layouts.map { "reshape \($0)" }
+            + factory.retitledPanes.map {
+                "retitle \($0.peerPane) \($0.title ?? "-") \($0.color ?? "-")"
+            }
+            + factory.retitledTabs.map { "retitleTab \($0.title ?? "-") \($0.color ?? "-")" }
+    }
 }
