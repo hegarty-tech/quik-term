@@ -1,0 +1,255 @@
+import AppKit
+import QuikTermControl
+
+/// The app-side half of one mirrored tab: the object `RemoteTabController`
+/// calls when its plan says "build a pane here, shape the tree like this".
+///
+/// This is where the mirror stops being a protocol and becomes AppKit. The
+/// controller deliberately knows nothing about views (that is what makes
+/// stream allocation and plan application testable against a recorder), and
+/// `AppDelegate` deliberately knows nothing about mirror plans — so the
+/// translation lives here, in one type, testable with a fake pane maker.
+///
+/// **Ownership.** `Tab.mirror` holds this strongly and this holds the `Tab`
+/// weakly; the controller holds *this* weakly (see `RemoteTabPaneFactory`).
+/// So the chain is tab → host → controller, and closing the tab is what ends
+/// the mirror. The peer connection is held strongly here for the reason
+/// spelled out at `client`.
+///
+/// **Threading.** Every method here is main-thread only except `deliver`,
+/// which is a pass-through to the controller's own thread-safe entry point.
+final class RemoteTabHost: RemoteTabPaneFactory {
+    /// The peer's display name, used to title the tab: "<peer> · <tab>".
+    let peerName: String
+
+    /// Weak: `Tab.mirror` is the strong reference back, and the tab is what
+    /// owns this. See the type's ownership note.
+    private weak var tab: Tab?
+
+    /// Implicitly unwrapped because it is built with `paneFactory: self`,
+    /// which is only legal once every other stored property is set. Assigned
+    /// on the last line of `init` and never nil afterwards.
+    private(set) var controller: RemoteTabController!
+
+    /// **Strong, and load-bearing.** `RemoteTabController` holds the peer
+    /// connection weakly (it would otherwise be a cycle, since the connection
+    /// layer routes that client's pushes back into the controller), so
+    /// something in the app layer has to keep it alive or every `attach`,
+    /// every keystroke and every `detach` silently no-ops and the mirror is a
+    /// dead rectangle with no error anywhere. Holding it per-host means ARC
+    /// answers "when is a peer's socket no longer needed?" correctly for
+    /// free: the client outlives exactly as long as some mirrored tab from
+    /// that peer is open, and `PeerClient.deinit` cancels the connection when
+    /// the last one closes. Tasks 15/16 (the connection layer) may add a
+    /// shared per-peer registry above this; that does not change what has to
+    /// be true here.
+    private let client: PeerSending
+
+    /// Builds a pane rendering the mux socket at the given path — in
+    /// production `AppDelegate.makeTerminalPane(cwd:remoteSocketPath:)`,
+    /// which is the *same* factory a local pane comes from. That is the
+    /// whole trick: `quikterm-relay` cannot tell a `RemotePaneSession`'s
+    /// socket from a `PtySession`'s, so a mirrored pane is an ordinary
+    /// ghostty surface.
+    private let makePane: (String) -> NSView
+
+    /// The pane view standing for each of the peer's pane ids. The only
+    /// mapping between the peer's world and this window's.
+    private var panesByPeerID: [String: NSView] = [:]
+
+    /// Fires whenever the peer changed something the tab bar or the session
+    /// file cares about (shape, title, colour). Set by `open`.
+    var onChange: (() -> Void)?
+
+    /// Forwarded from the controller: the peer no longer has this tab.
+    /// Rendering the "no longer on <peer>" state is Task 15's; the mirror
+    /// deliberately keeps its panes and their scrollback until then.
+    var onPeerTabGone: (() -> Void)? {
+        get { controller.onPeerTabGone }
+        set { controller.onPeerTabGone = newValue }
+    }
+
+    private var closed = false
+
+    /// What a mirrored tab shows before its first `sessions` push builds any
+    /// pane. A `Tab` must have at least one pane, and a mirrored tab exists
+    /// from the moment the user picks a peer tab — which is strictly before
+    /// the peer has answered. Named rather than a bare `NSView` so Task 15
+    /// has something to render connection state into.
+    final class PlaceholderPaneView: NSView {}
+
+    /// Creates the mirrored tab and its host together. They are meaningless
+    /// apart: a tab whose `mirror` is nil is an ordinary tab as far as
+    /// `listTabs()` — and therefore as far as the remote filter — is
+    /// concerned, and a host whose tab was never registered drives nothing.
+    static func open(in tabManager: TabManager, client: PeerSending,
+                     peerName: String, peerTabID: String, peerTabTitle: String?,
+                     makePane: @escaping (String) -> NSView) -> RemoteTabHost {
+        let host = RemoteTabHost(client: client, peerName: peerName,
+                                 peerTabID: peerTabID, makePane: makePane)
+        let tab = tabManager.newTab(pane: PlaceholderPaneView(), cwd: nil)
+        // Before anything else can read the tab: `mirror` is what makes
+        // `listTabs()` report `remoteKind`, and an unmarked mirrored tab is
+        // relayable to this Mac's own remote clients.
+        tab.mirror = host
+        host.tab = tab
+        host.onChange = { [weak tabManager] in tabManager?.notifyChanged() }
+        host.applyTabTitle(peerTabTitle)
+        tabManager.notifyChanged()
+        return host
+    }
+
+    init(client: PeerSending, peerName: String, peerTabID: String,
+         makePane: @escaping (String) -> NSView) {
+        self.client = client
+        self.peerName = peerName
+        self.makePane = makePane
+        // Every stored property above is set, so `self` may now be passed on.
+        self.controller = RemoteTabController(client: client, peerTabID: peerTabID,
+                                              paneFactory: self)
+    }
+
+    // MARK: - Driving the mirror
+
+    /// A `sessions` push from the peer. Main only, like everything the
+    /// controller does with the app layer.
+    func apply(_ tabs: [TabInfo]) { controller.apply(tabs) }
+
+    /// Peer output for one stream. Safe from the client's queue.
+    func deliver(streamId: UInt8, _ data: Data) {
+        controller.deliver(streamId: streamId, data)
+    }
+
+    /// The tab is closing. Detaches every stream — and sends no `close-tab`,
+    /// because the shells are the peer's. Idempotent.
+    ///
+    /// Does **not** stop the peer connection: one client is shared by every
+    /// mirrored tab from that peer, and stopping it here would silence the
+    /// others. Releasing this host's strong reference is what eventually
+    /// closes the socket, once no mirrored tab holds one.
+    func close() {
+        guard !closed else { return }
+        closed = true
+        controller.close()
+        panesByPeerID.removeAll()
+    }
+
+    // MARK: - RemoteTabPaneFactory
+
+    func createPane(peerPane: String, socketPath: String,
+                    title: String?, color: String?) {
+        guard !closed else { return }
+        let pane = makePane(socketPath)
+        if let container = pane as? PaneContainer {
+            container.customTitle = title
+            container.color = color.flatMap(TabColor.init(rawValue:))
+        }
+        // The pane is registered but NOT placed: the tree is `reshape`'s to
+        // write, and `RemoteTabController.apply` guarantees a reshape follows
+        // any push that built a pane — even when the peer's own layout did
+        // not change — precisely so a created pane cannot end up unplaced.
+        panesByPeerID[peerPane] = pane
+    }
+
+    func removePane(peerPane: String) {
+        guard let pane = panesByPeerID.removeValue(forKey: peerPane) else { return }
+        // Dropped from the tab here rather than waiting for the reshape that
+        // follows: a tab that just lost its LAST pane gets no reshape at all
+        // (there is no tree left to describe), and the view would otherwise
+        // stay on screen rendering a stream that is already detached.
+        tab?.forgetPane(pane)
+    }
+
+    func reshape(layout: LayoutNode) {
+        guard !closed, let tab else { return }
+        var leaves: [NSView] = []
+        let size = tab.view.bounds.size
+        guard let root = Self.buildTree(
+            layout, panes: panesByPeerID,
+            size: size.width > 0 && size.height > 0
+                ? size : NSSize(width: 800, height: 600),
+            leaves: &leaves)
+        else { return }
+        tab.setTree(root: root, panes: leaves)
+        onChange?()
+    }
+
+    func retitlePane(peerPane: String, title: String?, color: String?) {
+        guard let container = panesByPeerID[peerPane] as? PaneContainer else { return }
+        container.customTitle = title
+        container.color = color.flatMap(TabColor.init(rawValue:))
+        onChange?()
+    }
+
+    func retitleTab(title: String?, color: String?) {
+        applyTabTitle(title)
+        tab?.color = color.flatMap(TabColor.init(rawValue:))
+        onChange?()
+    }
+
+    /// "<peer> · <the peer's title>". The peer prefix is always present:
+    /// with a dozen tabs open, "build" is not enough to tell you the shell
+    /// you are about to type into is on another machine.
+    private func applyTabTitle(_ peerTitle: String?) {
+        let trimmed = peerTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            tab?.title = "\(peerName) · \(trimmed)"
+        } else {
+            tab?.title = peerName
+        }
+    }
+
+    // MARK: - Tree building
+
+    /// Turns the peer's `LayoutNode` into a live split tree over the pane
+    /// views already built for it.
+    ///
+    /// Returns nil for a leaf naming a pane this mirror does not have, which
+    /// is a NORMAL case, not a defect: `reshape` can name a pane the
+    /// 16-stream cap turned away (`RemoteTabController.streamExhaustedPanes`),
+    /// and a push can describe a tree that includes it. A split with one
+    /// unknown side collapses to its known side, exactly as the read path
+    /// (`AppControlFacade.layoutNode`) collapses a split that lost one side,
+    /// so the rest of the tab still renders instead of the whole push being
+    /// dropped or — worse — a force-unwrap trapping.
+    private static func buildTree(_ node: LayoutNode, panes: [String: NSView],
+                                  size: NSSize, leaves: inout [NSView]) -> NSView? {
+        switch node {
+        case .leaf(let peerPane):
+            guard let pane = panes[peerPane] else { return nil }
+            // Reparenting: the same view is a leaf of every tree until the
+            // peer drops the pane, and it is still sitting in the previous
+            // one.
+            pane.removeFromSuperview()
+            pane.frame = NSRect(origin: .zero, size: size)
+            leaves.append(pane)
+            return pane
+        case .split(let sideBySide, let ratio, let first, let second):
+            // The same clamp the local read/write paths use: a divider
+            // outside this range hides a pane entirely, and this ratio came
+            // off the wire.
+            let r = CGFloat(AppControlFacade.clampRatio(ratio))
+            var firstSize = size, secondSize = size
+            if sideBySide {
+                firstSize.width = size.width * r
+                secondSize.width = size.width - firstSize.width
+            } else {
+                firstSize.height = size.height * r
+                secondSize.height = size.height - firstSize.height
+            }
+            let a = buildTree(first, panes: panes, size: firstSize, leaves: &leaves)
+            let b = buildTree(second, panes: panes, size: secondSize, leaves: &leaves)
+            guard let a else { return b }
+            guard let b else { return a }
+            let split = PaneSplitView(sideBySide: sideBySide)
+            split.frame = NSRect(origin: .zero, size: size)
+            a.autoresizingMask = []
+            b.autoresizingMask = []
+            split.addArrangedSubview(a)
+            split.addArrangedSubview(b)
+            split.adjustSubviews()
+            split.setPosition(split.totalExtent * r, ofDividerAt: 0)
+            return split
+        }
+    }
+}

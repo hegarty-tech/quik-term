@@ -21,6 +21,22 @@ public final class Tab {
     public var appearsFocused: Bool = true {
         didSet { updateFocusDimming() }
     }
+    /// Non-nil when this tab mirrors a peer QuikTerm's tab: the object that
+    /// owns the mirror (its controller, its peer connection, its pane map).
+    /// Strong — `RemoteTabController` holds its factory weakly, so the tab is
+    /// what keeps a mirror alive, and closing the tab is what ends it.
+    ///
+    /// **Stored, not derived.** `isBrowser` can afford to be computed from
+    /// the panes; this cannot. `kind: TabInfo.remoteKind` is a security
+    /// boundary (it is what keeps another machine's shells off this Mac's
+    /// remote wire), and a pane-derived answer would read *false* for every
+    /// moment a mirrored tab has no peer-backed pane yet — before the first
+    /// `sessions` push lands, or while the peer's panes are all beyond the
+    /// 16-stream cap. Set once at construction, it fails closed instead.
+    var mirror: RemoteTabHost?
+
+    /// Whether this tab mirrors a peer QuikTerm. See `mirror`.
+    public var isMirrored: Bool { mirror != nil }
 
     convenience init(pane: NSView, cwd: String?) {
         self.init(root: pane, panes: [pane], cwd: cwd)
@@ -98,6 +114,43 @@ public final class Tab {
         split.setPosition(split.totalExtent / 2, ofDividerAt: 0)
         panes.insert(newPane, at: index + 1)
         activePane = newPane
+    }
+
+    /// Replaces the whole pane tree at once. The mirrored path only: the
+    /// peer is the sole writer of a mirrored tab's shape, and every push
+    /// replaces the local tree wholesale rather than being diffed into it,
+    /// so there is never a second, divergent version to reconcile.
+    ///
+    /// `split`/`closePane` above stay the local path — locally there is no
+    /// peer to say what the tree should now be, so each edit has to splice
+    /// or collapse in place.
+    func setTree(root: NSView, panes: [NSView]) {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        root.frame = view.bounds
+        root.autoresizingMask = [.width, .height]
+        view.addSubview(root)
+        self.panes = panes
+        // Keep the focused pane across a reshape when it survived it: the
+        // peer re-sends the whole tree for something as ordinary as a
+        // divider move, and stealing focus back to the first pane each time
+        // would make the mirror unusable.
+        if !panes.contains(where: { $0 === activePane }) {
+            activePane = panes.first
+        }
+        updateFocusDimming()
+    }
+
+    /// Drops `pane` from the tab without collapsing anything. The mirrored
+    /// path's counterpart to `closePane`: a removal is normally followed by
+    /// the peer's `reshape` saying what the tree looks like afterwards, so
+    /// collapsing the split here would only be undone a line later — and when
+    /// no reshape follows (the tab lost its last pane, leaving no tree to
+    /// describe) this is what still gets the view off the screen.
+    func forgetPane(_ pane: NSView) {
+        pane.removeFromSuperview()
+        panes.removeAll { $0 === pane }
+        if activePane === pane { activePane = panes.first }
+        updateFocusDimming()
     }
 
     /// Removes `pane`, collapsing its split so the sibling takes the whole
@@ -261,7 +314,11 @@ public final class Tab {
         // tracks the page (or "Browser" before one loads), so use it as-is
         // rather than falling through to the shell-title salvage below,
         // which would misread it and show "Terminal".
-        if isBrowser {
+        //
+        // A mirrored tab is the same shape of exception: `lastCwd` is nil
+        // (the directories are the peer's) and `title` already carries
+        // "<peer> · <the peer's tab title>", which is the whole point.
+        if isBrowser || isMirrored {
             return title
         }
         if let cwd = lastCwd, !cwd.isEmpty {
@@ -419,6 +476,12 @@ public final class TabManager {
         // terminal pane needs nothing here -- closing its surface tears the
         // pty down through ghostty.
         for pane in closed.panes { pane.paneBrowser?.close() }
+        // Same reasoning for a mirrored tab, with the opposite ending:
+        // `close()` DETACHES every stream and sends no `close-tab`, because
+        // the shells behind it are running on someone else's machine.
+        // Explicit rather than left to ARC so the detach is on the wire
+        // before this method returns, not whenever the last reference drops.
+        closed.mirror?.close()
         if tabs.isEmpty {
             activeIndex = 0
         } else if activeIndex >= tabs.count {
@@ -466,6 +529,12 @@ public final class TabManager {
         guard tabs.count > 1 else { return }
         select(index: (activeIndex + tabs.count - 1) % tabs.count)
     }
+
+    /// Fires `onChange` without mutating anything. For a mirrored tab, whose
+    /// shape and title are written by its peer through `RemoteTabHost`
+    /// rather than by any method here — the tab bar and the session file
+    /// still have to hear about it.
+    public func notifyChanged() { onChange?() }
 
     public func tab(for pane: NSView) -> Tab? {
         tabs.first { $0.panes.contains { $0 === pane || $0.paneSurface === pane } }

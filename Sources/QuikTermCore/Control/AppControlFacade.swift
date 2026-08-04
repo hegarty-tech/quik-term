@@ -128,8 +128,26 @@ final class AppControlFacade: AppFacade {
                 layout: tab.view.subviews.first.flatMap {
                     layoutNode($0, panes: Set(tab.panes.map(ObjectIdentifier.init)))
                 },
-                kind: tab.isBrowser ? TabInfo.browserKind : nil)
+                kind: Self.wireKind(of: tab))
         }
+    }
+
+    /// The `TabInfo.kind` a live tab reports — the ONE producer of the field
+    /// `RemoteBroker.isHiddenFromRemotes` keys on, so this is where both
+    /// hidden kinds are actually marked. Nil (an ordinary terminal tab) is
+    /// the only value that reaches a remote client.
+    ///
+    /// The mirrored case is a security boundary, not a cosmetic label:
+    /// unmarked, a tab mirroring a peer would be relayed onward to anything
+    /// holding *this* Mac's token, laundering the peer owner's credential
+    /// through a machine they never authorised. The two kinds are mutually
+    /// exclusive (a browser tab has one browser pane, a mirrored tab has
+    /// peer-backed terminal panes), and both are hidden, so the order is
+    /// documentation rather than behaviour.
+    private static func wireKind(of tab: Tab) -> String? {
+        if tab.isMirrored { return TabInfo.remoteKind }
+        if tab.isBrowser { return TabInfo.browserKind }
+        return nil
     }
 
     /// Walks the live pane/split view tree into the wire `LayoutNode`
@@ -344,6 +362,18 @@ final class AppControlFacade: AppFacade {
 
     func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
         resolvePane(target).flatMap { pane in
+            // A mirrored pane WOULD hit the generic failure below anyway (a
+            // mirror leaves `muxSession` nil), but "pane has no mux session"
+            // reads as a spawn failure the user could retry. Name the real
+            // reason: there is no pty here to attach to, because the shell is
+            // on another machine. `RemoteBroker` never gets this far — the
+            // `remoteKind` filter refuses a mirrored target before dispatch —
+            // so in practice this answers the local CLI.
+            if pane.paneSurface?.remoteSession != nil {
+                return .failure(.init(
+                    code: .notFound,
+                    message: "pane mirrors a peer QuikTerm; its pty lives on that peer"))
+            }
             guard let session = pane.paneSurface?.muxSession else {
                 return .failure(.init(code: .notFound,
                                       message: "pane has no mux session"))

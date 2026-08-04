@@ -59,6 +59,17 @@ public final class GhosttySurfaceView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
 
+    /// Test seam: a view with no libghostty runtime, and therefore no
+    /// `surface`. Nothing in production builds one — every real pane comes
+    /// from `init(runtime:…)`, whose `runtime` stays non-optional precisely
+    /// so a production caller cannot reach this state by accident. It exists
+    /// because `swift test` cannot stand up a ghostty app headlessly, and
+    /// the rules that involve no libghostty call at all (`foregroundSource`,
+    /// `remoteSession`'s teardown) still need pinning.
+    init(surfacelessForTesting: Void) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    }
+
     deinit {
         // Terminate the shell EXPLICITLY rather than relying on ARC to do
         // it: the remote broker holds a strong `PtySession` for every
@@ -73,7 +84,16 @@ public final class GhosttySurfaceView: NSView {
         // teardown all just drop the view out of the hierarchy.
         // `terminate()` is idempotent and the broker's `onExit` fan-out
         // notifies any attached client.
+        //
+        // A MIRRORED pane inverts that rule, and both lines have to coexist:
+        // `close()` DETACHES. The shell behind a mirrored pane is running on
+        // another machine and belongs to that machine's owner, so closing
+        // this view of it must no more kill it than closing a browser tab
+        // kills the web server. The two are mutually exclusive in practice
+        // (a pane is local or a mirror), so at most one of these does
+        // anything.
         muxSession?.terminate()
+        remoteSession?.close()
         if let surface { ghostty_surface_free(surface) }
     }
 
@@ -151,6 +171,17 @@ public final class GhosttySurfaceView: NSView {
     /// failed and the pane fell back to a ghostty-spawned shell).
     public var muxSession: PtySession?
 
+    /// The peer-backed session behind a *mirrored* pane. Mutually exclusive
+    /// with `muxSession`: a pane is either local or a mirror, and a mirror
+    /// leaves `muxSession` nil — already a supported state, see above.
+    ///
+    /// Deliberately a second property rather than a protocol over
+    /// `PtySession`: the only thing the pane factory wants from either is
+    /// `socketPath`, and every *other* question (kill the shell? what pid is
+    /// in the foreground?) has an opposite answer for the two, which a shared
+    /// protocol would invite callers to paper over.
+    var remoteSession: RemotePaneSession?
+
     /// Shell-quoted command line of whatever is running in the foreground,
     /// or nil when the shell is idle.
     public var foregroundCommand: String? {
@@ -158,12 +189,46 @@ public final class GhosttySurfaceView: NSView {
         return ForegroundCommand.capture(pid: UInt64(pid))
     }
 
+    /// Where `foregroundProcessID` gets its answer. Split out from the
+    /// property so the *rule* is testable: the property's last branch calls
+    /// libghostty, which a headless `swift test` has no surface for, and a
+    /// test that could only observe "nil" would pass just as happily with
+    /// the mirror case deleted.
+    enum ForegroundSource: Equatable {
+        /// A local pane whose shell this app forked (`PtySession`).
+        case mux
+        /// A mirrored pane. There is NO local process to name: the shell
+        /// runs on the peer, and the only local process is `quikterm-relay`.
+        case mirror
+        /// A pane ghostty spawned itself — ask libghostty.
+        case surface
+    }
+
+    /// `mirror` is checked before `surface` on purpose. Falling through to
+    /// `ghostty_surface_foreground_pid` for a mirrored pane returns a real,
+    /// live pid — the RELAY HELPER — so nothing crashes and everything
+    /// downstream is quietly wrong: `foregroundCommand` reads
+    /// "quikterm-relay", the AI-activity monitor watches a process that is
+    /// never busy, and the ssh-paste heuristic asks whether the foreground
+    /// process is `ssh` of something that never is.
+    var foregroundSource: ForegroundSource {
+        if muxSession != nil { return .mux }
+        if remoteSession != nil { return .mirror }
+        return .surface
+    }
+
     public var foregroundProcessID: pid_t? {
-        if let muxSession { return muxSession.foregroundPID }
-        guard let surface else { return nil }
-        let pid = ghostty_surface_foreground_pid(surface)
-        guard pid > 0, pid <= UInt64(Int32.max) else { return nil }
-        return pid_t(pid)
+        switch foregroundSource {
+        case .mux:
+            return muxSession?.foregroundPID
+        case .mirror:
+            return nil
+        case .surface:
+            guard let surface else { return nil }
+            let pid = ghostty_surface_foreground_pid(surface)
+            guard pid > 0, pid <= UInt64(Int32.max) else { return nil }
+            return pid_t(pid)
+        }
     }
 
     private var pendingCommand: String?

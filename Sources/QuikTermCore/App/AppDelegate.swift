@@ -109,51 +109,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                         CGFloat(session.verticalThickness)))
 
         tabManager = TabManager(viewFactory: { [weak self] cwd in
-            guard let self else { return NSView() }
-            // `ptySession`, not `session`: the outer scope already has a
-            // `session` (a SessionState) and shadowing it here reads as a bug.
-            var ptySession: PtySession?
-            var command: String?
-            var extraEnv: [String: String] = [:]
-            if let relay = Self.relayBinaryURL() {
-                let terminfo = Self.ghosttyShareURL("terminfo")
-                let env = ShellEnvironment.build(
-                    base: ProcessInfo.processInfo.environment,
-                    shellPath: ShellEnvironment.loginShell(),
-                    ghosttyResources: Self.ghosttyShareURL("ghostty"),
-                    terminfo: terminfo,
-                    terminfoExists: { terminfo != nil })
-                // Mux spawn failure falls back to ghostty's own shell: the pane
-                // still works, it just isn't remotely attachable.
-                if let s = try? PtySession(cwd: cwd, environment: env) {
-                    ptySession = s
-                    // ghostty runs `command` through a shell (observed:
-                    // `bash -c "exec -l <command>"`), so an unquoted path
-                    // containing a space or shell metacharacter would
-                    // silently fail to launch every pane.
-                    command = ForegroundCommand.quoted(relay.path)
-                    extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
-                }
-            }
-            let surfaceView = GhosttySurfaceView(
-                runtime: self.ghostty, workingDirectory: cwd,
-                command: command, environment: extraEnv)
-            surfaceView.muxSession = ptySession
-            let container = PaneContainer(surface: surfaceView)
-            surfaceView.onFocus = { [weak self, weak surfaceView] in
-                guard let self, let surfaceView else { return }
-                self.paneDidFocus(surfaceView)
-            }
-            surfaceView.onOpenFile = { [weak self] url in
-                self?.openExternally(url)
-            }
-            surfaceView.onPwdChanged = { [weak container] in container?.refreshTitle() }
-            container.onFocusRequested = { [weak self] c in self?.paneDidFocus(c.surface) }
-            container.onColorChanged = { [weak self] _ in
-                self?.refreshTabBar(); self?.persistSession()
-            }
-            container.onRenameRequested = { [weak self] c in self?.renamePane(c) }
-            return container
+            self?.makeTerminalPane(cwd: cwd) ?? NSView()
         })
 
         let tabBar = TabBarView()
@@ -262,6 +218,100 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         startControlServer()
         startRemoteServerIfEnabled()
+    }
+
+    /// Builds one terminal pane. The single factory behind every pane in the
+    /// app: `TabManager`'s view factory, restores, splits — and mirrored
+    /// panes.
+    ///
+    /// A ghostty surface is never attached to the shell it displays. It runs
+    /// `quikterm-relay`, whose stdin/stdout is ghostty's own pty, shuttled
+    /// over the unix socket named by `QUIKTERM_MUX_SOCKET`. So the ONLY
+    /// difference between a local pane and a mirrored one is who answers that
+    /// socket: a `PtySession` forkpty'ing a shell here, or a
+    /// `RemotePaneSession` relaying bytes from a peer. The relay cannot tell,
+    /// which is why a mirrored pane needs no ghostty changes at all.
+    ///
+    /// `remoteSocketPath` non-nil selects the mirrored path.
+    func makeTerminalPane(cwd: String?, remoteSocketPath: String? = nil) -> NSView {
+        // `ptySession`, not `session`: the caller's scope may already have a
+        // `session` (a SessionState) and shadowing it reads as a bug.
+        var ptySession: PtySession?
+        var command: String?
+        var extraEnv: [String: String] = [:]
+        if let relay = Self.relayBinaryURL() {
+            // ghostty runs `command` through a shell (observed:
+            // `bash -c "exec -l <command>"`), so an unquoted path containing
+            // a space or shell metacharacter would silently fail to launch
+            // every pane.
+            if let remoteSocketPath {
+                command = ForegroundCommand.quoted(relay.path)
+                extraEnv["QUIKTERM_MUX_SOCKET"] = remoteSocketPath
+            } else {
+                let terminfo = Self.ghosttyShareURL("terminfo")
+                let env = ShellEnvironment.build(
+                    base: ProcessInfo.processInfo.environment,
+                    shellPath: ShellEnvironment.loginShell(),
+                    ghosttyResources: Self.ghosttyShareURL("ghostty"),
+                    terminfo: terminfo,
+                    terminfoExists: { terminfo != nil })
+                // Mux spawn failure falls back to ghostty's own shell: the pane
+                // still works, it just isn't remotely attachable.
+                if let s = try? PtySession(cwd: cwd, environment: env) {
+                    ptySession = s
+                    command = ForegroundCommand.quoted(relay.path)
+                    extraEnv["QUIKTERM_MUX_SOCKET"] = s.socketPath
+                }
+            }
+        }
+        if remoteSocketPath != nil, command == nil {
+            // No relay binary: the local path degrades to a ghostty-spawned
+            // login shell, which for a MIRRORED pane would be actively wrong
+            // — a local shell wearing a mirrored pane's clothes, in a tab the
+            // user believes is running on another machine. Show nothing
+            // instead.
+            NSLog("QuikTerm peer: no quikterm-relay binary; a mirrored pane cannot render")
+            return RemoteTabHost.PlaceholderPaneView()
+        }
+        let surfaceView = GhosttySurfaceView(
+            runtime: self.ghostty, workingDirectory: cwd,
+            command: command, environment: extraEnv)
+        surfaceView.muxSession = ptySession
+        let container = PaneContainer(surface: surfaceView)
+        surfaceView.onFocus = { [weak self, weak surfaceView] in
+            guard let self, let surfaceView else { return }
+            self.paneDidFocus(surfaceView)
+        }
+        surfaceView.onOpenFile = { [weak self] url in
+            self?.openExternally(url)
+        }
+        surfaceView.onPwdChanged = { [weak container] in container?.refreshTitle() }
+        container.onFocusRequested = { [weak self] c in self?.paneDidFocus(c.surface) }
+        container.onColorChanged = { [weak self] _ in
+            self?.refreshTabBar(); self?.persistSession()
+        }
+        container.onRenameRequested = { [weak self] c in self?.renamePane(c) }
+        return container
+    }
+
+    /// Opens a tab mirroring `peerTabID` on `client`'s peer, and returns the
+    /// host driving it (which the tab now owns).
+    ///
+    /// The caller is responsible for routing that client's `sessions` pushes
+    /// into `host.apply` and its binary frames into `host.deliver` — that
+    /// routing is the connection layer's, since one client is shared by every
+    /// mirrored tab from a peer and only the layer that owns the fan-out can
+    /// dispatch by tab id. Task 16's picker is what calls this.
+    @discardableResult
+    func openMirroredTab(client: PeerClient, peerName: String,
+                         peerTabID: String, peerTabTitle: String?) -> RemoteTabHost {
+        RemoteTabHost.open(
+            in: tabManager, client: client, peerName: peerName,
+            peerTabID: peerTabID, peerTabTitle: peerTabTitle,
+            makePane: { [weak self] socketPath in
+                self?.makeTerminalPane(cwd: nil, remoteSocketPath: socketPath)
+                    ?? RemoteTabHost.PlaceholderPaneView()
+            })
     }
 
     /// Watches panes for AI CLIs going quiet (finished / waiting for
