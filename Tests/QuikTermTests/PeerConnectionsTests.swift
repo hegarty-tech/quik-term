@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import QuikTermControl
 @testable import QuikTermCore
@@ -141,5 +142,55 @@ final class PeerConnectionsTests: XCTestCase {
         drainMain()
         XCTAssertEqual(states.value, [.retrying(after: 8)])
         XCTAssertEqual(clients.count, 1, "the second browse must share the socket")
+    }
+
+    private func peerTab(_ id: String, panes: [String]) -> TabInfo {
+        TabInfo(id: id, position: 1, title: "build", active: true,
+                panes: panes.map {
+                    PaneInfo(id: $0, name: nil, pwd: "/peer", busy: false,
+                             focused: $0 == panes.first, width: 80, height: 24)
+                },
+                color: nil, layout: .leaf(pane: panes[0]))
+    }
+
+    /// The snapshot half of the straggler rule above, and the sharper half of
+    /// it.
+    ///
+    /// A mirror joining a live connection is handed that connection's last
+    /// `sessions` inline, because the peer's one unbidden push is long spent
+    /// by then. That replay is only ever safe while the snapshot describes
+    /// the socket in front of it — and a push is in flight the whole time it
+    /// is hopping to main, so one can land after `prune` stopped and dropped
+    /// the connection it came from. Recording it then is worse than recording
+    /// a stale *state*: the peer's next mirror gets a brand-new socket, and
+    /// the user would watch it build panes and `attach` streams for shells
+    /// that closed before that tab existed.
+    func testASessionsPushArrivingAfterPruneIsNotReplayedIntoTheNextMirror() throws {
+        let first = connections.browse(peer: peer, onTabs: { _ in }, onState: { _ in })
+        let client = try self.client(0)
+        first.end()
+        connections.prune()
+        XCTAssertTrue(client.stopped)
+
+        // The straggler, already on its way to main when `prune` ran.
+        client.fire(.sessions([peerTab("@7", panes: ["%1", "%2"])], edge: nil))
+        drainMain()
+
+        // Held strongly: the registry keeps hosts weakly, and a host collected
+        // mid-test would make this pass for the wrong reason.
+        var host: RemoteTabHost?
+        _ = connections.openMirror(peer: peer) { sending, streams in
+            let made = RemoteTabHost(client: sending, peerName: "studio",
+                                     peerTabID: "@7", streams: streams,
+                                     makePane: { _ in NSView() })
+            host = made
+            return (host: made, extra: 0)
+        }
+        drainMain()
+
+        XCTAssertEqual(clients.count, 2, "the second mirror must build a new client")
+        XCTAssertEqual(try self.client(1).sentAttachTargets(), [],
+                       "a pruned key must have no snapshot left to replay")
+        XCTAssertNotNil(host)
     }
 }
