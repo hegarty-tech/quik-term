@@ -88,7 +88,7 @@ final class RemoteTabRestoreTests: XCTestCase {
     /// Lets everything `PeerConnections` hopped to main actually run. The
     /// main queue is FIFO, so a block queued after theirs runs after them.
     /// Deadline-bounded: no test here may hang.
-    private func drainMain(file: StaticString = #filePath, line: UInt = #line) {
+    private func drainMain() {
         let done = expectation(description: "main queue drained")
         DispatchQueue.main.async { done.fulfill() }
         wait(for: [done], timeout: 2)

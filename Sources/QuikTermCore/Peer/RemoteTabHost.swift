@@ -170,6 +170,12 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// apart: a tab whose `mirror` is nil is an ordinary tab as far as
     /// `listTabs()` — and therefore as far as the remote filter — is
     /// concerned, and a host whose tab was never registered drives nothing.
+    ///
+    /// `peerID` defaults to empty for the tests that build a mirror with no
+    /// peer behind it. Production always names one (`openMirroredTab`), and
+    /// an empty one fails *visibly* rather than dangerously: it persists, and
+    /// restores as the "no longer paired" dead mirror — never as a local
+    /// terminal wearing the peer's name.
     static func open(in tabManager: TabManager, client: PeerSending,
                      peerID: String = "", peerName: String,
                      peerTabID: String, peerTabTitle: String?,
