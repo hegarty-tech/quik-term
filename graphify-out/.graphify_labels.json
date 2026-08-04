@@ -175,11 +175,9 @@
   "173": ".tab",
   "174": "Int",
   "175": ".draw",
-  "176": "Phase",
   "177": "TabCustomNameTests",
   "178": ".makeFacade",
   "179": ".buildMenu",
-  "180": "Raw",
   "181": "SmokeTests.swift",
   "182": "RemotePaneSurfaceTests",
   "183": "SystemDefaultsTests",
@@ -187,14 +185,11 @@
   "185": "HotkeyManager",
   "186": "StubPeer",
   "187": "RemotePaletteTests",
-  "188": "BrowserToolbarTests",
   "189": "UnpairedPeerSender",
   "190": ".resizeActiveDivider",
   "191": "SmokeTests.swift",
   "192": "Mode",
-  "193": ".parse",
   "194": "ForegroundSource",
   "195": "AppControlFacade.swift",
-  "196": ".deliver",
-  "197": ".facade"
+  "196": ".deliver"
 }
