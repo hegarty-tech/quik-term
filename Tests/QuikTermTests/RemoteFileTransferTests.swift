@@ -49,9 +49,14 @@ final class RemoteFileTransferWireTests: XCTestCase {
 
     // MARK: - The messages
 
+    private static let sampleIdentity = PeerFileIdentity(
+        size: 1234, digest: RemoteFileTransfer.digest(of: Data("hello".utf8)))
+
     func testClientTransferVerbsRoundTrip() {
         for message: RemoteClientMessage in [
             .fsRead(transfer: 1, path: "/peer/notes.md"),
+            .fsWrite(transfer: 2, path: "/peer/notes.md", size: 1234,
+                     expect: Self.sampleIdentity),
             .fsAck(transfer: 4_294_967_295, bytes: 32768),
             .fsCancel(transfer: 12),
         ] {
@@ -63,12 +68,76 @@ final class RemoteFileTransferWireTests: XCTestCase {
     func testServerTransferAnswersRoundTrip() {
         for message: RemoteServerMessage in [
             .fsBegin(transfer: 9, path: "/peer/notes.md", size: 1234),
-            .fsEnd(transfer: 9),
+            .fsAck(transfer: 9, bytes: 4096),
+            .fsEnd(transfer: 9, identity: Self.sampleIdentity),
+            .fsEnd(transfer: 9, identity: nil),
             .fsError(transfer: 9, message: "no such file: /peer/nope"),
         ] {
             XCTAssertEqual(RemoteServerMessage.decode(message.encoded()), message,
                            "\(message) must survive the wire")
         }
+    }
+
+    /// A write with no expectation must decode as a *message with no
+    /// expectation*, never as a malformed one — the receiver refuses it with a
+    /// sentence, and a nil decode would close the socket instead.
+    func testAWriteWithNoOrUnusableExpectationStillDecodes() {
+        for text in [
+            #"{"type":"fs-write","transfer":3,"path":"/a","size":4}"#,
+            #"{"type":"fs-write","transfer":3,"path":"/a","size":4,"expectSize":9}"#,
+            #"{"type":"fs-write","transfer":3,"path":"/a","size":4,"expectSize":9,"#
+                + #""expectDigest":"nope"}"#,
+        ] {
+            guard case .fsWrite(_, _, _, let expect) = RemoteClientMessage.decode(text) else {
+                return XCTFail("\(text) must decode, so it can be refused with a reason")
+            }
+            XCTAssertNil(expect, text)
+        }
+    }
+
+    /// The digest is peer-supplied and only ever compared, but a length limit
+    /// means a client cannot make us hold a megabyte of "digest" per transfer.
+    func testOnlyARealLookingDigestIsKept() {
+        XCTAssertTrue(PeerFileIdentity.isWellFormedDigest(
+            RemoteFileTransfer.digest(of: Data("hello".utf8))))
+        XCTAssertFalse(PeerFileIdentity.isWellFormedDigest(""))
+        XCTAssertFalse(PeerFileIdentity.isWellFormedDigest(String(repeating: "a", count: 63)))
+        XCTAssertFalse(PeerFileIdentity.isWellFormedDigest(String(repeating: "a", count: 65)))
+        XCTAssertFalse(PeerFileIdentity.isWellFormedDigest(String(repeating: "z", count: 64)))
+        XCTAssertFalse(PeerFileIdentity.isWellFormedDigest(String(repeating: "A", count: 64)),
+                       "one spelling only, or two ends hash the same file to different strings")
+    }
+
+    /// A digest over the same bytes must not depend on how they were chunked —
+    /// the sender hashes as it reads and the receiver as it writes, and the two
+    /// never see the same split.
+    func testTheRunningDigestDoesNotDependOnChunking() {
+        let whole = Data((0..<5000).map { UInt8($0 % 251) })
+        var running = RemoteFileTransfer.RunningDigest()
+        var offset = 0
+        for size in [1, 17, 400, 2000, 2582] {
+            running.update(whole[offset..<offset + size])
+            offset += size
+        }
+        XCTAssertEqual(offset, whole.count)
+        XCTAssertEqual(running.finish(), RemoteFileTransfer.digest(of: whole))
+    }
+
+    func testTheIdentityOfARealFileIsItsSizeAndDigest() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-identity-\(UUID().uuidString)")
+        let bytes = Data((0..<(3 << 20)).map { UInt8($0 % 251) })
+        try bytes.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertEqual(RemoteFileTransfer.identity(ofFileAt: url.path),
+                       PeerFileIdentity(size: bytes.count,
+                                        digest: RemoteFileTransfer.digest(of: bytes)),
+                       "and a file bigger than one read buffer still hashes whole")
+        XCTAssertNil(RemoteFileTransfer.identity(
+            ofFileAt: FileManager.default.temporaryDirectory.path),
+                     "a directory is not a file you were handed")
+        XCTAssertNil(RemoteFileTransfer.identity(ofFileAt: "/definitely/not/here"))
     }
 
     /// The same lesson `streamId` records: a nonsense id is "that is not a

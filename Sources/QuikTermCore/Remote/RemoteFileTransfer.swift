@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Optional verbs a build may answer, advertised in `hello.features`.
@@ -17,6 +18,18 @@ enum RemoteFeature {
     /// `fs-read` / `fs-ack` / `fs-cancel`, answered with `fs-begin`, chunks on
     /// `RemoteBinaryChannel.file`, and `fs-end`.
     static let fsRead = "fs-read"
+
+    /// `fs-write` — the same exchange backwards: this Mac announces a size and
+    /// the identity it expects to find, sends chunks on
+    /// `RemoteBinaryChannel.file`, and the peer paces with `fs-ack` and answers
+    /// `fs-end` / `fs-error`.
+    ///
+    /// **Advertised separately from `fs-read` even though they shipped one
+    /// release apart**, because they are separately refusable: a build that can
+    /// send a file and a build that can accept one are different facts, and the
+    /// sentence the user reads about a peer that cannot take an edit must not
+    /// be "cannot send files".
+    static let fsWrite = "fs-write"
 
     /// `rename` — a pane's or a tab's title, written by the peer.
     static let rename = "rename"
@@ -42,6 +55,7 @@ enum RemoteFeature {
     static func describe(_ feature: String) -> String {
         switch feature {
         case fsRead: return "send files"
+        case fsWrite: return "accept an edited file"
         case rename: return "accept a rename"
         case setColor: return "accept a colour change"
         case setRatio: return "accept a divider move"
@@ -102,13 +116,40 @@ enum RemoteBinaryChannel {
     }
 }
 
-/// The shape of a file transfer on the wire, shared by the sending end
-/// (`PeerFileSend`, on the peer) and the receiving end (`PeerFileFetch`, on
-/// this Mac).
+/// "Which bytes were at this path" — the whole of the conflict rule.
 ///
-/// **Piece 2 (`fs-write`) is this run backwards** and reuses every constant
-/// here: the same chunk framing, the same window, the same ids, with the
-/// roles of the two ends swapped.
+/// **A digest, not an mtime.** A modification time answers "was this file
+/// touched", which is not the question: an editor that writes the same bytes
+/// back, or a `touch`, moves the mtime without changing anything, and a
+/// filesystem with one-second resolution can hide a change that matters. The
+/// digest answers the question actually being asked — *are these still the
+/// bytes the user was handed* — and it costs nothing on the way out
+/// (`PeerFileSend` hashes what it reads, in the pass it was already making)
+/// and one bounded read on the way back in (the transfer cap is 32 MB).
+///
+/// `size` is carried alongside because it is free and lets a mismatch be
+/// answered without hashing anything at all.
+struct PeerFileIdentity: Equatable {
+    let size: Int
+    /// Lowercase hex SHA-256 of the file's bytes.
+    let digest: String
+
+    /// Whether a digest string is one we could have produced. Checked before a
+    /// peer-supplied value is ever kept: it is only ever compared, never used
+    /// as a path, but a length limit means a client cannot make us hold a
+    /// megabyte of "digest" per transfer either.
+    static func isWellFormedDigest(_ text: String) -> Bool {
+        text.count == 64 && text.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+}
+
+/// The shape of a file transfer on the wire, shared by the sending end
+/// (`PeerFileSend`) and the receiving ends (`PeerFileFetch` for a read,
+/// `PeerFileReceive` for a write).
+///
+/// **`fs-write` is `fs-read` run backwards** and reuses every constant here:
+/// the same chunk framing, the same window, the same ids, the same
+/// `PeerFileSend`, with the roles of the two ends swapped.
 enum RemoteFileTransfer {
     /// Refuse anything larger, with a reason. 32 MB is well above any file a
     /// person opens in an editor and well below the point where a fetch would
@@ -169,6 +210,44 @@ enum RemoteFileTransfer {
     /// visible and recoverable rather than corrupting if it ever happens.
     static func newTransferID() -> UInt32 {
         UInt32.random(in: 1...UInt32.max)
+    }
+
+    /// A SHA-256 accumulated over chunks, so neither end ever has to hold a
+    /// whole file in memory to know what it was.
+    struct RunningDigest {
+        private var hasher = SHA256()
+        mutating func update(_ bytes: Data) { hasher.update(data: bytes) }
+        func finish() -> String {
+            hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    static func digest(of bytes: Data) -> String {
+        var running = RunningDigest()
+        running.update(bytes)
+        return running.finish()
+    }
+
+    /// What is at `path` right now, or nil if there is nothing readable there.
+    ///
+    /// Streamed rather than `Data(contentsOf:)`: this runs on the peer's main
+    /// thread inside a write-back, and mapping a 32 MB file in to hash it is
+    /// avoidable. A directory, a device or an unreadable file answers nil,
+    /// which every caller reads as "that is not the file you were given".
+    static func identity(ofFileAt path: String) -> PeerFileIdentity? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue,
+              let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        var running = RunningDigest()
+        var size = 0
+        while true {
+            guard let piece = try? handle.read(upToCount: 1 << 20), !piece.isEmpty else { break }
+            size += piece.count
+            running.update(piece)
+        }
+        return PeerFileIdentity(size: size, digest: running.finish())
     }
 
     /// "32 MB", "412 KB" — for the sentences a person reads.

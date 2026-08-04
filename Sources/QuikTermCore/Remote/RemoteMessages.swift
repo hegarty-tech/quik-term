@@ -29,6 +29,19 @@ enum RemoteClientMessage: Equatable {
     /// or `fs-error` at any point. `transfer` is the requester's id for the
     /// whole exchange; see `RemoteFileTransfer.newTransferID`.
     case fsRead(transfer: UInt32, path: String)
+    /// Push `size` bytes back to `path` on the machine at the other end — the
+    /// user edited the local copy an `fs-read` produced. The chunks follow on
+    /// `RemoteBinaryChannel.file`, exactly as for a read, and the peer paces
+    /// them with `fs-ack` and answers `fs-end` / `fs-error`.
+    ///
+    /// **`expect` is the conflict rule and it is not optional in spirit**: it
+    /// is what the file looked like when this Mac was handed it, and the peer
+    /// refuses the write unless that is still what is there. It is optional
+    /// only in the *type*, so a client that omits it is answered with a
+    /// recoverable `fs-error` ("this build will not overwrite blind") instead
+    /// of having its socket closed for a malformed message — see
+    /// `RemoteBroker.Connection.startFileWrite`.
+    case fsWrite(transfer: UInt32, path: String, size: Int, expect: PeerFileIdentity?)
     /// "I have taken delivery of `bytes` more of `transfer`." The sender's
     /// window is what keeps a large file from queueing ahead of the terminal
     /// bytes sharing this socket — see `PeerFileSend`.
@@ -117,6 +130,15 @@ enum RemoteClientMessage: Equatable {
         /// Bytes acknowledged. `Int` for the same reason, and range-checked in
         /// `byteCount(_:)`.
         var bytes: Int?
+        /// How many bytes an `fs-write` is about to send.
+        var size: Int?
+        /// The size and SHA-256 the writer believes the peer's file still has
+        /// — see `PeerFileIdentity`. Two fields rather than a nested object so
+        /// this `Raw` stays the flat bag every other message uses, and so a
+        /// half-present expectation (one field, not the other) decodes as *no*
+        /// expectation rather than as a malformed message.
+        var expectSize: Int?
+        var expectDigest: String?
     }
 
     /// Grid dimensions arrive from an authenticated but still remote peer
@@ -155,6 +177,20 @@ enum RemoteClientMessage: Equatable {
     static func byteCount(_ raw: Int?) -> Int? {
         guard let raw, raw >= 0, raw <= RemoteFileTransfer.maxFileBytes else { return nil }
         return raw
+    }
+
+    /// The two `expect*` fields as one value, or nil when either is missing or
+    /// not something we could have produced.
+    ///
+    /// **Nil is not a decode failure**, deliberately: an absent or unusable
+    /// expectation is a message the receiver should *refuse with a reason*,
+    /// not one that should close the socket. Getting that backwards would turn
+    /// "I will not overwrite blind" into a dropped connection and a flapping
+    /// mirror.
+    static func identity(size: Int?, digest: String?) -> PeerFileIdentity? {
+        guard let size = byteCount(size), let digest,
+              PeerFileIdentity.isWellFormedDigest(digest) else { return nil }
+        return PeerFileIdentity(size: size, digest: digest)
     }
 
     static func decode(_ text: String) -> RemoteClientMessage? {
@@ -207,6 +243,13 @@ enum RemoteClientMessage: Equatable {
             guard let transfer = transferId(raw.transfer),
                   let path = raw.path else { return nil }
             return .fsRead(transfer: transfer, path: path)
+        case "fs-write":
+            guard let transfer = transferId(raw.transfer),
+                  let path = raw.path,
+                  let size = byteCount(raw.size) else { return nil }
+            return .fsWrite(transfer: transfer, path: path, size: size,
+                            expect: identity(size: raw.expectSize,
+                                             digest: raw.expectDigest))
         case "fs-ack":
             guard let transfer = transferId(raw.transfer),
                   let bytes = byteCount(raw.bytes) else { return nil }
@@ -270,6 +313,10 @@ enum RemoteClientMessage: Equatable {
             raw.type = "fs-open"; raw.path = path
         case .fsRead(let transfer, let path):
             raw.type = "fs-read"; raw.transfer = Int(transfer); raw.path = path
+        case .fsWrite(let transfer, let path, let size, let expect):
+            raw.type = "fs-write"; raw.transfer = Int(transfer); raw.path = path
+            raw.size = size
+            raw.expectSize = expect?.size; raw.expectDigest = expect?.digest
         case .fsAck(let transfer, let bytes):
             raw.type = "fs-ack"; raw.transfer = Int(transfer); raw.bytes = bytes
         case .fsCancel(let transfer):
@@ -359,9 +406,27 @@ enum RemoteServerMessage: Equatable {
     /// A file transfer is starting: `size` bytes of `path` follow, as chunks
     /// on `RemoteBinaryChannel.file`.
     case fsBegin(transfer: UInt32, path: String, size: Int)
-    /// Every byte of `transfer` has been sent. The receiver checks the count
-    /// against `fs-begin`'s `size` before it presents the file as complete.
-    case fsEnd(transfer: UInt32)
+    /// "I have taken delivery of `bytes` more of `transfer`" — the mirror of
+    /// the client message of the same name, for the `fs-write` direction.
+    ///
+    /// The same window, and the same reason for it: an edited file pushed back
+    /// at the wire would sit in front of every mirrored pane's next keystroke
+    /// echo on the same socket.
+    case fsAck(transfer: UInt32, bytes: Int)
+    /// `transfer` is over and it worked.
+    ///
+    /// For a **read** that means every byte has been sent, and `identity` is
+    /// what those bytes hash to — which the receiver keeps, because it is
+    /// exactly what a later `fs-write` must claim to be replacing (see
+    /// `PeerFileIdentity`). For a **write** it means the bytes are installed at
+    /// the path, and `identity` is what now sits there — so the next save from
+    /// the same editor has a current expectation and does not conflict with
+    /// its own previous one.
+    ///
+    /// `identity` is optional for exactly one reason: an older build's `fs-end`
+    /// carries no such fields, and a missing one must decode as "it did not
+    /// say" rather than take the message down.
+    case fsEnd(transfer: UInt32, identity: PeerFileIdentity?)
     /// `transfer` failed, and no further bytes will arrive for it.
     ///
     /// Deliberately **not** `error{code:"fs"}`: that message carries no
@@ -383,6 +448,10 @@ enum RemoteServerMessage: Equatable {
         var features: [String]?
         var transfer: Int?
         var size: Int?
+        /// SHA-256 of what a completed transfer's bytes are, hex. See
+        /// `PeerFileIdentity`.
+        var digest: String?
+        var bytes: Int?
         var edge: String?
         var tabs: [TabInfo]?
         var target: String?
@@ -432,9 +501,15 @@ enum RemoteServerMessage: Equatable {
                   let path = raw.path,
                   let size = RemoteClientMessage.byteCount(raw.size) else { return nil }
             return .fsBegin(transfer: transfer, path: path, size: size)
+        case "fs-ack":
+            guard let transfer = RemoteClientMessage.transferId(raw.transfer),
+                  let bytes = RemoteClientMessage.byteCount(raw.bytes) else { return nil }
+            return .fsAck(transfer: transfer, bytes: bytes)
         case "fs-end":
             guard let transfer = RemoteClientMessage.transferId(raw.transfer) else { return nil }
-            return .fsEnd(transfer: transfer)
+            return .fsEnd(transfer: transfer,
+                          identity: RemoteClientMessage.identity(size: raw.size,
+                                                                 digest: raw.digest))
         case "fs-error":
             guard let transfer = RemoteClientMessage.transferId(raw.transfer) else { return nil }
             return .fsError(transfer: transfer, message: raw.message ?? "")
@@ -466,8 +541,11 @@ enum RemoteServerMessage: Equatable {
                       parent: listing.parent, entries: listing.entries)
         case .fsBegin(let transfer, let path, let size):
             raw = Raw(type: "fs-begin", transfer: Int(transfer), size: size, path: path)
-        case .fsEnd(let transfer):
-            raw = Raw(type: "fs-end", transfer: Int(transfer))
+        case .fsAck(let transfer, let bytes):
+            raw = Raw(type: "fs-ack", transfer: Int(transfer), bytes: bytes)
+        case .fsEnd(let transfer, let identity):
+            raw = Raw(type: "fs-end", transfer: Int(transfer),
+                      size: identity?.size, digest: identity?.digest)
         case .fsError(let transfer, let message):
             raw = Raw(type: "fs-error", transfer: Int(transfer), message: message)
         case .error(let code, let message):
