@@ -1095,8 +1095,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemoteTabController.swift": {
-    "mtime": 1785813921.1302698,
-    "ast_hash": "0ebb40f38a05b9e370e51d4e699b7a81",
+    "mtime": 1785814682.2161727,
+    "ast_hash": "0b5ac7f0242f9082dba4b980e59d49a6",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PeerTestSupport.swift": {
@@ -1105,8 +1105,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTabControllerTests.swift": {
-    "mtime": 1785813853.517067,
-    "ast_hash": "af6002b8c6c5628217493cccf7107907",
+    "mtime": 1785814523.1557388,
+    "ast_hash": "f90575c2c6791de0bd6df0c87ad6b550",
     "semantic_hash": ""
   }
 }
