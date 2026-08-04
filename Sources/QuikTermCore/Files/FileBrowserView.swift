@@ -32,6 +32,24 @@ protocol RemoteDirectorySource: AnyObject {
     /// `cd` in the peer's focused pane. Nil when the request went out, else
     /// why it did not.
     func changePeerDirectory(to path: String) -> String?
+
+    /// Fetches one of the peer's files into a local, read-only temp copy.
+    ///
+    /// Both callbacks fire on main. `progress` may fire many times and
+    /// `completion` exactly once; a fetch that cannot even start reports that
+    /// through `completion` rather than by failing to call back, so no caller
+    /// can be left waiting.
+    ///
+    /// At most one fetch at a time, like `listPeerDirectory`: the desktop has
+    /// one file browser and it opens one file at a time. Starting a second
+    /// cancels the first.
+    func fetchPeerFile(path: String,
+                       progress: @escaping (PeerFetchProgress) -> Void,
+                       completion: @escaping (PeerFetchResult) -> Void)
+
+    /// Stops an in-flight fetch, if any. Idempotent, and safe to call when
+    /// there is nothing running.
+    func cancelPeerFileFetch()
 }
 
 /// Finder-like tree overlay (cmd+shift+f), rooted at the focused
@@ -48,9 +66,11 @@ protocol RemoteDirectorySource: AnyObject {
 /// `contentsOfDirectory`, → re-roots into a remote directory instead of
 /// expanding it in place (there is one round trip per directory, and a
 /// lazily-expanding tree would be one per *row*, with no request id on the
-/// wire to tell two answers apart), and a remote file cannot be opened at all
-/// — see `activateSelection`. Everything else is the same view: ↩ still cds
-/// the pane the user is looking at, ⌘↑ still re-roots at the parent.
+/// wire to tell two answers apart), and a remote file is **fetched to a local
+/// temp copy before it is opened**, because the peer's path means something
+/// else on this Mac — see `activateRemote`. Everything else is the same view:
+/// ↩ still cds the pane the user is looking at, ⌘↑ still re-roots at the
+/// parent.
 public final class FileBrowserView: NSView, NSOutlineViewDataSource,
                                     NSOutlineViewDelegate {
     public var onOpenFile: ((URL) -> Void)?
@@ -166,7 +186,7 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         outline.target = self
         outline.doubleAction = #selector(doubleClicked)
         outline.onActivate = { [weak self] in self?.activateSelection() }
-        outline.onCancel = { [weak self] in self?.dismiss() }
+        outline.onCancel = { [weak self] in self?.cancelOrDismiss() }
         // Claimed only while browsing a peer, where there is nothing to
         // expand or collapse; a local browse leaves both arrows to the
         // outline view's own expand/collapse.
@@ -201,10 +221,10 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 
     private static let localHint =
         "↩ cd / open   →← expand   ⌘↑ parent   esc close"
-    /// → enters a directory rather than expanding it, and nothing opens: see
-    /// the type's note and `activateSelection`.
+    /// → enters a directory rather than expanding it, and ↩ on a file fetches
+    /// it before opening: see the type's note and `activateRemote`.
     private static let remoteHint =
-        "↩ cd   → enter   ⌘↑ ← parent   esc close"
+        "↩ cd / fetch & open   → enter   ⌘↑ ← parent   esc cancel / close"
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -213,7 +233,9 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 
     public func present(root: URL) {
         // Every trace of a previous remote browse, or the next `⌘↑` walks up
-        // the peer's tree while the rows are this Mac's.
+        // the peer's tree while the rows are this Mac's. The fetch goes first,
+        // while there is still a source to cancel it through.
+        stopFetch()
         source = nil
         listing = nil
         remotePath = nil
@@ -235,6 +257,7 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     /// cannot). It never sits there indefinitely — the source bounds its own
     /// wait, and answers with a reason.
     func present(remote source: RemoteDirectorySource, path: String?) {
+        stopFetch()
         rootURL = nil
         rootNodes = []
         listing = nil
@@ -259,8 +282,36 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         window?.makeFirstResponder(outline)
     }
 
+    /// What esc means. **A running fetch is what it stops** — closing the
+    /// overlay instead would leave the transfer running behind a window that
+    /// is gone, and the user's only signal that they had cancelled anything
+    /// would be its absence. With nothing in flight it is the ordinary close.
+    func cancelOrDismiss() {
+        guard isFetching else {
+            dismiss()
+            return
+        }
+        stopFetch()
+        setStatus("Cancelled.")
+    }
+
+    /// Ends a fetch without saying anything: for the paths that are closing or
+    /// replacing the whole browse and have their own story to tell.
+    private func stopFetch() {
+        guard isFetching else { return }
+        // Cleared first: the `.cancelled` completion lands synchronously from
+        // inside `cancelPeerFileFetch`, and the handler ignores a result that
+        // arrives once this browse has stopped waiting for one.
+        isFetching = false
+        source?.cancelPeerFileFetch()
+    }
+
     public func dismiss() {
         guard isActive else { return }
+        // Before the source is released below — there is nothing to cancel a
+        // transfer through afterwards, and a fetch left running would go on
+        // filling a temp file for a browser nobody can see.
+        stopFetch()
         isHidden = true
         // Nothing in flight may draw over the next browse. The source is
         // released here rather than in `present` for the reason it is weak:
@@ -384,21 +435,20 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     /// a shell on that machine, so this is the same act as the local case,
     /// performed by the peer.
     ///
-    /// **A file does nothing, and says so.** There is no honest "open" for
-    /// it. Handing the path to this Mac's opener is not merely useless, it is
-    /// dangerous: `/Users/me/notes.md` very likely exists here too, so the
-    /// user would be shown — and would edit — *this* machine's file while
-    /// believing they had opened the peer's. Asking the peer to open it
-    /// (`fs-open`, which the wire already carries and the peer already
-    /// implements) is not it either: the peer would open a window on a screen
-    /// the user is not sitting at. So the browser refuses, names the machine
-    /// the file is on, and stays open — a refusal that closed the overlay
-    /// would look like something had happened.
+    /// **A file is fetched first, and only then opened.** Handing the peer's
+    /// path straight to this Mac's opener was never an option:
+    /// `/Users/me/notes.md` very likely exists here too, so the user would be
+    /// shown — and would edit — *this* machine's file while believing they had
+    /// opened the peer's. (Asking the peer to open it with `fs-open` is not it
+    /// either: the peer would open a window on a screen the user is not
+    /// sitting at.) So the bytes come *here*, into a local temp copy, and it
+    /// is that copy — a real file on this Mac — that this Mac's opener is
+    /// given. The overlay stays up while it transfers, showing progress, and
+    /// esc cancels.
     private func activateRemote(_ node: FileNode) {
         guard let source else { return }
         guard node.isDirectory else {
-            setStatus("\(node.url.lastPathComponent) is on \(source.peerName) — "
-                      + "QuikTerm cannot open a file that is not on this Mac")
+            fetchRemote(node)
             return
         }
         if let reason = source.changePeerDirectory(to: node.url.path) {
@@ -406,6 +456,62 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
             return
         }
         dismiss()
+    }
+
+    /// Whether a fetch is running, which is what makes esc mean "cancel" and
+    /// what stops a second ↩ starting a race with the first.
+    private(set) var isFetching = false
+
+    /// Handed the local temp copy of a peer's file, once it has fully arrived.
+    ///
+    /// **A separate callback from `onOpenFile` on purpose.** That one carries
+    /// a path the browser is looking at, and its handler refuses outright when
+    /// the active tab is a mirror — precisely because such a path is the
+    /// peer's. This one carries a file that is genuinely on this Mac, so it
+    /// must not be routed through that guard, and the guard must not be
+    /// loosened to let it through.
+    public var onOpenFetchedFile: ((URL) -> Void)?
+
+    private func fetchRemote(_ node: FileNode) {
+        guard let source, !isFetching else { return }
+        let name = node.url.lastPathComponent
+        isFetching = true
+        setStatus("Fetching \(name) from \(source.peerName)…  esc cancels")
+        source.fetchPeerFile(
+            path: node.url.path,
+            progress: { [weak self] progress in
+                guard let self, self.isFetching else { return }
+                self.setStatus(Self.fetchStatus(name: name, peer: source.peerName,
+                                                progress: progress))
+            },
+            completion: { [weak self] result in
+                guard let self, self.isFetching else { return }
+                self.isFetching = false
+                switch result {
+                case .file(let url):
+                    self.dismiss()
+                    self.onOpenFetchedFile?(url)
+                case .failed(let reason):
+                    // Stays open, like every other remote refusal: an overlay
+                    // that closed on failure would look like it had worked.
+                    self.setStatus(reason)
+                case .cancelled:
+                    self.setStatus("Cancelled.")
+                }
+            })
+    }
+
+    /// The progress line, as a pure function so what the user reads is
+    /// testable without a peer.
+    static func fetchStatus(name: String, peer: String,
+                            progress: PeerFetchProgress) -> String {
+        let received = RemoteFileTransfer.describe(bytes: progress.received)
+        guard let fraction = progress.fraction else {
+            return "Fetching \(name) from \(peer)… \(received)  esc cancels"
+        }
+        return "Fetching \(name) from \(peer)… \(received) of "
+            + "\(RemoteFileTransfer.describe(bytes: progress.total)) "
+            + "(\(Int(fraction * 100))%)  esc cancels"
     }
 
     /// → on a remote directory: list it, in place, instead of `cd`-ing to it.
@@ -552,7 +658,7 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 
     public override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // esc when the outline isn't focused
-            dismiss()
+            cancelOrDismiss()
             return
         }
         super.keyDown(with: event)

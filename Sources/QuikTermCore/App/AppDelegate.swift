@@ -2034,6 +2034,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             guard let self, self.tabManager.activeTab?.isMirrored != true else { return }
             self.openExternally(url)
         }
+        // The peer's file, already fetched to a temp copy **on this Mac**.
+        // Deliberately NOT routed through `onOpenFile` above, and that guard
+        // deliberately not loosened to admit it: the two carry different
+        // things. That one carries a path the browser is showing, which for a
+        // mirror is the peer's and must never reach this Mac's opener; this
+        // one carries a local file whose bytes came from the peer, which is
+        // exactly what the opener is for.
+        //
+        // `openExternally` honours `[open_with]`, and that is the intended
+        // behaviour: the mapping is keyed on the file's *extension* — what
+        // kind of file it is — and a fetched `.md` is as much a markdown file
+        // as a local one. Where it came from is not something the user's
+        // editor choice was ever about.
+        browser.onOpenFetchedFile = { [weak self] url in
+            self?.openExternally(url)
+        }
         browser.onChangeDirectory = { [weak self] url in
             guard let self, self.tabManager.activeTab?.isMirrored != true,
                   let pane = self.tabManager.activeTab?.activePane?.paneSurface

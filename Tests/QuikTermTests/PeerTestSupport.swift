@@ -175,13 +175,23 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
         guard !started else { return }
         started = true
         guard peerTabs != nil else { return }
-        // The order the peer uses: the socket comes up, then `authed`, then
-        // the one unbidden `sessions`.
+        // The order the peer uses: the greeting (which is the ONLY place a
+        // peer says what optional verbs it speaks — see `RemoteFeature`), then
+        // the socket comes up, then `authed`, then the one unbidden
+        // `sessions`. Like that push, the greeting happens **once per
+        // connection, ever**, which is what makes a mirror joining a live
+        // socket a different case from one that minted it.
+        fire(.hello(version: RemoteBroker.protocolVersion, leaderKey: "ctrl+b",
+                    features: peerFeatures))
         live = true
         fire(.live)
         deliveredPostAuthSessions = true
         fire(.sessions(peerTabs ?? [], edge: nil))
     }
+
+    /// What this peer's `hello` advertises. Empty models a peer running an
+    /// older QuikTerm, which is the case the whole feature list exists for.
+    var peerFeatures: [String] = [RemoteFeature.fsRead]
 
     func stop() { stopped = true; live = false }
     func retryNow() { retries += 1 }
@@ -208,9 +218,24 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// — the peer that is up, answering, and saying no.
     var fsRefusal: String?
 
-    /// Records, then answers as the peer would. `list` and `fs-list` are the
-    /// client messages that have a reply, and a peer that is not up can send
-    /// neither.
+    /// The files this peer will serve to `fs-read`, by path. A path that is
+    /// not here is answered with `fs-error`, exactly as the real peer answers
+    /// one it cannot open.
+    var fsFiles: [String: Data] = [:]
+
+    /// Transfers this peer is currently sending.
+    ///
+    /// **Driven by the real `PeerFileSend`, not a re-implementation.** A fake
+    /// sender would have been free to hand over the whole file in one frame,
+    /// and the window — the one thing keeping a transfer off the terminal's
+    /// back — would have gone untested at this seam. Using the production
+    /// sender means this double chunks, waits for acks and can fail
+    /// mid-transfer because the real one does.
+    private var fileSends: [UInt32: PeerFileSend] = [:]
+
+    /// Records, then answers as the peer would. `list`, `fs-list` and the
+    /// transfer verbs are the client messages that have a reply, and a peer
+    /// that is not up can send none of them.
     override func send(_ message: RemoteClientMessage) {
         super.send(message)
         guard live else { return }
@@ -227,10 +252,32 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
             } else {
                 fire(.error(code: "fs", message: "no such directory \(wanted)"))
             }
+        case .fsRead(let transfer, let path):
+            guard let bytes = fsFiles[path] else {
+                fire(.fsError(transfer: transfer, message: "no such file: \(path)"))
+                return
+            }
+            let sending = PeerFileSend(
+                transfer: transfer, path: path, reader: DataFileReader(bytes),
+                sendChunk: { [weak self] payload in
+                    self?.fire(streamId: RemoteBinaryChannel.file, payload)
+                },
+                sendMessage: { [weak self] in self?.fire($0) },
+                onFinished: { [weak self] id in self?.fileSends[id] = nil })
+            fileSends[transfer] = sending
+            sending.start()
+        case .fsAck(let transfer, let bytes):
+            fileSends[transfer]?.acknowledged(bytes)
+        case .fsCancel(let transfer):
+            fileSends.removeValue(forKey: transfer)?.cancel()
         default:
             break
         }
     }
+
+    /// Whether this peer still has a transfer open — the assertion behind
+    /// "cancelling actually stopped it".
+    var hasOpenTransfer: Bool { !fileSends.isEmpty }
 
     /// A directory this peer has, with `parent` derived the way
     /// `AppControlFacade.listDirectory` derives it (absent only at "/").
@@ -279,6 +326,30 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     }
     func fire(streamId: UInt8, _ data: Data) { onBinary?(streamId, data) }
     func fire(_ state: PeerClient.State) { onStateChange?(state) }
+}
+
+/// A `PeerFileReading` over bytes already in memory, for the scripted peer
+/// above. Deliberately hands out at most what it is asked for, so the real
+/// sender's chunking is what decides frame sizes.
+final class DataFileReader: PeerFileReading {
+    let byteCount: Int
+    private var remaining: Data
+    private(set) var closed = false
+
+    init(_ bytes: Data) {
+        byteCount = bytes.count
+        remaining = bytes
+    }
+
+    func read(_ max: Int) throws -> Data {
+        let take = min(max, remaining.count)
+        guard take > 0 else { return Data() }
+        let out = Data(remaining.prefix(take))
+        remaining = Data(remaining.dropFirst(take))
+        return out
+    }
+
+    func close() { closed = true }
 }
 
 /// Records what the controller asked the app layer to build, so the

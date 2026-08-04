@@ -54,6 +54,47 @@ private final class ScriptedPeerFs: RemoteDirectorySource {
         pending.removeFirst()(result)
     }
 
+    // MARK: - Fetching (fs-read)
+
+    private(set) var fetched: [String] = []
+    private(set) var cancels = 0
+    private var fetchProgress: ((PeerFetchProgress) -> Void)?
+    private var fetchDone: ((PeerFetchResult) -> Void)?
+
+    /// A fetch that has been asked for and not yet ended — which is exactly
+    /// what a socket's would be at this point.
+    var fetchInFlight: Bool { fetchDone != nil }
+
+    func fetchPeerFile(path: String,
+                       progress: @escaping (PeerFetchProgress) -> Void,
+                       completion: @escaping (PeerFetchResult) -> Void) {
+        fetched.append(path)
+        fetchProgress = progress
+        fetchDone = completion
+    }
+
+    func cancelPeerFileFetch() {
+        cancels += 1
+        guard let done = fetchDone else { return }
+        fetchProgress = nil
+        fetchDone = nil
+        // Synchronously, like the real host: `PeerFileFetch.cancel` calls its
+        // completion on the calling stack.
+        done(.cancelled)
+    }
+
+    func report(_ progress: PeerFetchProgress) { fetchProgress?(progress) }
+
+    func finishFetch(_ result: PeerFetchResult, file: StaticString = #filePath,
+                     line: UInt = #line) {
+        guard let done = fetchDone else {
+            return XCTFail("nothing asked the peer for a file", file: file, line: line)
+        }
+        fetchProgress = nil
+        fetchDone = nil
+        done(result)
+    }
+
     static func listing(_ path: String, parent: String?,
                         _ entries: [FsEntry]) -> PeerListingResult {
         .listing(FsListing(path: path, parent: parent, entries: entries))
@@ -64,6 +105,7 @@ final class RemoteFileBrowserViewTests: XCTestCase {
     private var browser: FileBrowserView!
     private var peer: ScriptedPeerFs!
     private var openedLocally: [URL] = []
+    private var openedFetched: [URL] = []
     private var cdLocally: [URL] = []
 
     override func setUp() {
@@ -71,9 +113,11 @@ final class RemoteFileBrowserViewTests: XCTestCase {
         browser = FileBrowserView()
         browser.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         browser.onOpenFile = { [weak self] in self?.openedLocally.append($0) }
+        browser.onOpenFetchedFile = { [weak self] in self?.openedFetched.append($0) }
         browser.onChangeDirectory = { [weak self] in self?.cdLocally.append($0) }
         peer = ScriptedPeerFs()
         openedLocally = []
+        openedFetched = []
         cdLocally = []
     }
 
@@ -157,22 +201,103 @@ final class RemoteFileBrowserViewTests: XCTestCase {
         XCTAssertFalse(browser.isActive, "and the browser closes, as it does locally")
     }
 
-    /// The `fs-open` ruling, on screen: no local open, no peer open, and a
-    /// reason the user can read.
-    func testEnterOnAFileRefusesNamesThePeerAndStaysOpen() throws {
+    /// ↩ on a peer's file fetches it. The ruling that survives from before:
+    /// the peer's *path* still never reaches this Mac's opener — only the
+    /// local copy that comes back does.
+    func testEnterOnAFileFetchesItAndOpensOnlyTheLocalCopy() throws {
         browser.present(remote: peer, path: "/peer/src")
         peer.answer(srcListing())
         browser.outline.selectRowIndexes([2], byExtendingSelection: false) // Alpha.md
 
         browser.activateSelection()
 
+        XCTAssertEqual(peer.fetched, ["/peer/src/Alpha.md"])
         XCTAssertTrue(openedLocally.isEmpty,
                       "this Mac's opener must never be handed a peer's path")
-        XCTAssertTrue(browser.isActive, "a refusal that closed would look like success")
+        XCTAssertTrue(browser.isActive, "the overlay stays up while it transfers")
         XCTAssertFalse(browser.statusLabel.isHidden)
         XCTAssertTrue(browser.statusLabel.stringValue.contains("Alpha.md"))
         XCTAssertTrue(browser.statusLabel.stringValue.contains("studio"),
-                      "the reason names the machine the file is on")
+                      "and names the machine the bytes are coming from")
+
+        peer.report(PeerFetchProgress(received: 512 << 10, total: 1 << 20))
+        XCTAssertTrue(browser.statusLabel.stringValue.contains("50%"),
+                      "the user can see it moving")
+
+        let copy = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Alpha.md")
+        peer.finishFetch(.file(copy))
+
+        XCTAssertEqual(openedFetched, [copy],
+                       "the LOCAL copy is what the opener is given")
+        XCTAssertTrue(openedLocally.isEmpty,
+                      "and never through the callback that carries browsed paths")
+        XCTAssertFalse(browser.isActive, "the browser closes, as it does locally")
+    }
+
+    /// A fetch that fails leaves the browser open with the peer's reason on
+    /// it, and opens nothing at all.
+    func testAFailedFetchIsShownAndNothingIsOpened() {
+        browser.present(remote: peer, path: "/peer/src")
+        peer.answer(srcListing())
+        browser.outline.selectRowIndexes([2], byExtendingSelection: false)
+        browser.activateSelection()
+
+        peer.finishFetch(.failed("permission denied: /peer/src/Alpha.md"))
+
+        XCTAssertTrue(openedFetched.isEmpty)
+        XCTAssertTrue(openedLocally.isEmpty)
+        XCTAssertTrue(browser.isActive, "a failure that closed would look like success")
+        XCTAssertTrue(browser.statusLabel.stringValue.contains("permission denied"))
+    }
+
+    /// esc during a transfer stops the transfer and keeps the browser — the
+    /// user's way out of a fetch they did not mean to start.
+    func testEscapeDuringAFetchCancelsItAndKeepsTheBrowser() {
+        browser.present(remote: peer, path: "/peer/src")
+        peer.answer(srcListing())
+        browser.outline.selectRowIndexes([2], byExtendingSelection: false)
+        browser.activateSelection()
+
+        browser.cancelOrDismiss()
+
+        XCTAssertEqual(peer.cancels, 1, "the peer is told to stop reading")
+        XCTAssertFalse(peer.fetchInFlight)
+        XCTAssertTrue(browser.isActive, "esc cancels the fetch, it does not close")
+        XCTAssertEqual(browser.statusLabel.stringValue, "Cancelled.")
+        XCTAssertTrue(openedFetched.isEmpty)
+
+        browser.cancelOrDismiss()
+        XCTAssertFalse(browser.isActive, "with nothing running, esc closes as before")
+    }
+
+    /// Closing the overlay any other way must not leave a transfer running
+    /// behind it, filling a temp file for a window that is gone.
+    func testDismissingTheBrowserCancelsAFetchInFlight() {
+        browser.present(remote: peer, path: "/peer/src")
+        peer.answer(srcListing())
+        browser.outline.selectRowIndexes([2], byExtendingSelection: false)
+        browser.activateSelection()
+
+        browser.dismiss()
+
+        XCTAssertEqual(peer.cancels, 1)
+        XCTAssertFalse(peer.fetchInFlight)
+        XCTAssertFalse(browser.isActive)
+    }
+
+    /// A local browse started over the top of a fetch cancels it too: the
+    /// source it would have been cancelled through is about to be released.
+    func testALocalBrowseOverAFetchCancelsIt() {
+        browser.present(remote: peer, path: "/peer/src")
+        peer.answer(srcListing())
+        browser.outline.selectRowIndexes([2], byExtendingSelection: false)
+        browser.activateSelection()
+
+        browser.present(root: FileManager.default.temporaryDirectory)
+
+        XCTAssertEqual(peer.cancels, 1)
+        XCTAssertFalse(peer.fetchInFlight)
     }
 
     func testARefusedCdIsShownAndTheBrowserStaysOpen() {
@@ -720,5 +845,126 @@ final class PeerFsRoutingTests: XCTestCase {
 
         XCTAssertEqual(tabManager.tabs.first(where: { $0.isMirrored })?.title,
                        "studio · renamed")
+    }
+
+    // MARK: - A file, all the way across
+
+    /// End to end through the real registry, the real sender and the real
+    /// receiver: a file bigger than one window, in chunks, on the file
+    /// channel, acknowledged the whole way, landing as a read-only local copy.
+    ///
+    /// The chunks ride the **binary** path, which had never carried anything
+    /// but pane output. Nothing but a test at this seam would notice a chunk
+    /// being handed to `RemoteTabController` as if it were terminal bytes.
+    func testAPeersFileArrivesThroughTheRealRoutingAsAReadOnlyCopy() throws {
+        let client = try openMirror()
+        drainMain()   // the socket finishes coming up, greeting included
+        let bytes = Data((0..<(6 * RemoteFileTransfer.chunkBytes)).map { UInt8($0 % 251) })
+        client.fsFiles["/peer/src/big.md"] = bytes
+        var results: [PeerFetchResult] = []
+        let done = expectation(description: "the file arrived")
+
+        host.fetchPeerFile(path: "/peer/src/big.md", progress: { _ in }) {
+            results.append($0)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        guard case .file(let url) = results.first else {
+            return XCTFail("expected a local copy, got \(results)")
+        }
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        XCTAssertEqual(try Data(contentsOf: url), bytes, "every byte, in order")
+        XCTAssertFalse(FileManager.default.isWritableFile(atPath: url.path),
+                       "read-only until piece 2 can push edits back")
+        XCTAssertGreaterThan(client.sent.filter {
+            if case .fsAck = $0 { return true } else { return false }
+        }.count, 1, "a file bigger than the window is acknowledged as it goes")
+    }
+
+    /// The peer's refusal reaches the mirror that asked, rather than being
+    /// dropped for want of a route.
+    func testAPeersFsErrorReachesTheMirrorThatAskedForTheFile() throws {
+        let client = try openMirror()
+        drainMain()   // the socket finishes coming up, greeting included
+        client.fsFiles = [:]
+        var results: [PeerFetchResult] = []
+        let done = expectation(description: "the refusal came back")
+
+        host.fetchPeerFile(path: "/peer/nope", progress: { _ in }) {
+            results.append($0)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(results, [.failed("no such file: /peer/nope")])
+    }
+
+    /// Cancelling reaches the peer, and the peer actually stops.
+    func testCancellingStopsThePeerSending() throws {
+        let client = try openMirror()
+        drainMain()   // the socket finishes coming up, greeting included
+        client.fsFiles["/peer/huge"] =
+            Data(repeating: 3, count: 40 * RemoteFileTransfer.chunkBytes)
+        var results: [PeerFetchResult] = []
+        host.fetchPeerFile(path: "/peer/huge", progress: { _ in }) { results.append($0) }
+        drainMain()
+        XCTAssertTrue(client.hasOpenTransfer, "the peer is mid-file")
+
+        host.cancelPeerFileFetch()
+        drainMain()
+
+        XCTAssertEqual(results, [.cancelled])
+        XCTAssertFalse(client.hasOpenTransfer, "and the peer stopped reading")
+    }
+
+    /// **The `hello` replay.** The greeting is sent once per connection, so a
+    /// mirror that joins a socket someone else opened never hears it — and
+    /// would refuse every fetch as "that peer is too old". This is the same
+    /// trap the `sessions` replay exists for, one field along.
+    func testAMirrorJoiningALiveSocketStillKnowsWhatThePeerCanDo() throws {
+        let client = try openMirror()
+        drainMain()
+        XCTAssertTrue(client.deliveredPostAuthSessions,
+                      "the one greeting and the one push are already spent")
+
+        // A second mirrored tab of the same peer, on the same socket.
+        let second = connections.openMirror(peer: peer) { client, streams in
+            let opened = RemoteTabHost.openTab(
+                in: tabManager, client: client, peerID: peer.id.uuidString,
+                peerName: "studio", peerTabID: "@2", peerTabTitle: nil,
+                streams: streams,
+                makePane: { _ in
+                    PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+                })
+            return (opened.host, opened.tab)
+        }
+        addTeardownBlock { second.host.close() }
+
+        XCTAssertEqual(clients.count, 1, "the same socket, as this feature intends")
+        XCTAssertEqual(second.host.peerFeatures?.contains(RemoteFeature.fsRead), true,
+                       "the second mirror knows the peer's verbs too")
+    }
+
+    /// And the refusal that replaces it when the peer really is older.
+    func testAnOlderPeerIsRefusedRatherThanSentAVerbItWouldCloseOn() throws {
+        let client = try openMirror()
+        client.peerFeatures = []
+        // Re-greet as an older build would have.
+        client.fire(.hello(version: 2, leaderKey: "ctrl+b", features: []))
+        drainMain()
+        var results: [PeerFetchResult] = []
+
+        host.fetchPeerFile(path: "/peer/a", progress: { _ in }) { results.append($0) }
+
+        XCTAssertFalse(client.sent.contains {
+            if case .fsRead = $0 { return true } else { return false }
+        }, "an fs-read to a peer that cannot decode it closes the socket")
+        guard case .failed(let reason) = results.first else {
+            return XCTFail("expected a refusal, got \(results)")
+        }
+        XCTAssertTrue(reason.contains("older QuikTerm"), reason)
     }
 }

@@ -320,6 +320,18 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     func showConnectionState(_ state: PeerClient.State) {
         connectionState = state
         refreshStatusLine()
+        failFetchIfUnreachable()
+    }
+
+    /// A transfer cannot survive the socket under it. Failing here rather than
+    /// waiting for `peerFetchStallTimeout` is what turns "the spinner sat
+    /// there for twenty seconds" into "studio dropped the connection" the
+    /// moment it happens. The stall deadline still covers the other shape of
+    /// this — a peer that holds the socket open and simply stops sending.
+    private func failFetchIfUnreachable() {
+        guard let fetch = pendingFetch, let reason = unreachableReason() else { return }
+        pendingFetch = nil
+        fetch.fail(reason)
     }
 
     /// "Try the connection now instead of at the end of the backoff." Wired by
@@ -501,6 +513,14 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             pendingListing = nil
             pending.completion(.failed("this mirror is closed"))
         }
+        // The same courtesy for a fetch, plus the partial file it has on disk:
+        // a tab closed mid-transfer must leave nothing behind, and the browser
+        // (if it is still up) must be told rather than left spinning.
+        if let fetch = pendingFetch {
+            pendingFetch = nil
+            client.send(.fsCancel(transfer: fetch.transfer))
+            fetch.fail("this mirror is closed")
+        }
         controller.close()
         panesByPeerID.removeAll()
         statusOverlay?.removeFromSuperview()
@@ -573,12 +593,41 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     ///
     /// Only what a pending `fs-list` could be the answer to is consumed.
     /// `code:"fs"` specifically, and not every error: the wire has no request
-    /// ids, so an `error` raised by something else entirely (a failed
-    /// `attach`, an unknown stream) must not be handed to the file browser as
-    /// if the directory it asked for had failed. `RemoteBroker.sendFsError`
-    /// is the only producer of `code:"fs"`, and `fs-list` is the only one of
-    /// the three fs verbs this Mac sends that has a reply at all.
+    /// ids for the *listing* verbs, so an `error` raised by something else
+    /// entirely (a failed `attach`, an unknown stream) must not be handed to
+    /// the file browser as if the directory it asked for had failed.
+    /// `RemoteBroker.sendFsError` is the only producer of `code:"fs"`, and
+    /// `fs-list` is the only one of the three original fs verbs this Mac sends
+    /// that has a reply at all.
+    ///
+    /// The transfer messages are matched by their own id instead, which is why
+    /// `fs-error` exists as a separate type rather than as another
+    /// `code:"fs"`: a failed fetch must not be mistaken for a failed listing.
     func deliver(peerMessage message: RemoteServerMessage) {
+        switch message {
+        case .fsBegin(let transfer, _, let size):
+            guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
+            fetch.begin(size: size)
+            return
+        case .fsEnd(let transfer):
+            guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
+            pendingFetch = nil
+            fetch.finish()
+            return
+        case .fsError(let transfer, let text):
+            guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
+            pendingFetch = nil
+            fetch.fail(text.isEmpty ? "\(peerName) could not read it" : text)
+            return
+        case .hello(_, _, let features):
+            // Recorded, not acted on: a fetch may be requested long after the
+            // greeting, and the alternative — asking for a verb the peer has
+            // never heard of — closes the socket. See `peerFeatures`.
+            peerFeatures = Set(features)
+            return
+        default:
+            break
+        }
         guard let pending = pendingListing else { return }
         switch message {
         case .fsListing(let listing):
@@ -589,6 +638,141 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             pending.completion(.failed(text.isEmpty ? "the peer could not read it" : text))
         default:
             break
+        }
+    }
+
+    // MARK: - Fetching a peer's file
+
+    /// The optional verbs the peer's `hello` advertised, or **nil for "it has
+    /// not greeted us yet"**.
+    ///
+    /// The nil is load-bearing, not tidiness: an empty set means "this peer
+    /// told us it speaks nothing optional", which is a sentence about an older
+    /// build, and saying that about a socket that is merely still coming up
+    /// would send the user to update a Mac that is perfectly current.
+    ///
+    /// **Replayed into a host that opened after the greeting** — see
+    /// `PeerConnections.openMirror`. The peer sends `hello` exactly once per
+    /// connection, and a mirror joining a socket a sibling tab (or the
+    /// picker's browse) already started was not there to receive it. That is
+    /// the same trap the `sessions` replay exists for, and getting it wrong
+    /// here would look like "fetching a file works on the first mirrored tab
+    /// and is refused on the second".
+    var peerFeatures: Set<String>?
+
+    /// How long a transfer may make no progress before it is called dead.
+    ///
+    /// A *stall* deadline, not a total one: a 30 MB file over a slow link is
+    /// allowed to take as long as it takes, but a peer that stops mid-file
+    /// (crashed, volume unmounted) must not leave a spinner up forever. Tests
+    /// set it to milliseconds; nothing else writes it.
+    var peerFetchStallTimeout: TimeInterval = 20
+
+    /// The fetch in flight, or nil. At most one, exactly like
+    /// `pendingListing`, and for the same reason.
+    private var pendingFetch: PeerFileFetch?
+    /// The byte count at the last stall check, so the next one can tell "slow"
+    /// from "stopped".
+    private var lastFetchProgressBytes = 0
+
+    /// Fetches `path` from the peer into a read-only local temp copy.
+    ///
+    /// Every refusal this Mac can make is made *before* anything goes on the
+    /// wire, and each names its own reason: the connection is down, the peer's
+    /// build is too old, or this mirror is closed.
+    func fetchPeerFile(path: String,
+                       progress: @escaping (PeerFetchProgress) -> Void,
+                       completion: @escaping (PeerFetchResult) -> Void) {
+        // A second fetch replaces the first, and the first is told so rather
+        // than being dropped on the floor.
+        cancelPeerFileFetch()
+        if let reason = unreachableReason() {
+            completion(.failed(reason))
+            return
+        }
+        guard let features = peerFeatures else {
+            // The socket is up but its greeting has not been handed to this
+            // host yet (both arrive by the same FIFO hop to main, greeting
+            // first, so this window is brief). Saying "that Mac is too old"
+            // here would be a confident lie about a peer we have not heard
+            // from — this says what is actually true.
+            completion(.failed("connecting to \(peerName)…"))
+            return
+        }
+        guard features.contains(RemoteFeature.fsRead) else {
+            // The peer never advertised the verb, so asking would be a message
+            // it cannot decode — and an undecodable message closes the socket
+            // (see `RemoteFeature`). Refusing with a sentence is the whole
+            // point of the feature list.
+            completion(.failed("\(peerName) is running an older QuikTerm that cannot "
+                               + "send files — update it on that Mac"))
+            return
+        }
+        let transfer = RemoteFileTransfer.newTransferID()
+        let fetch = PeerFileFetch(
+            transfer: transfer, path: path,
+            directory: PeerFileFetch.temporaryDirectory(peerName: peerName,
+                                                        transfer: transfer),
+            progress: progress,
+            completion: { [weak self] result in
+                // The one place the fetch is forgotten on every ending,
+                // including the ones this object did not initiate.
+                if self?.pendingFetch?.transfer == transfer { self?.pendingFetch = nil }
+                completion(result)
+            })
+        pendingFetch = fetch
+        lastFetchProgressBytes = 0
+        client.send(.fsRead(transfer: transfer, path: path))
+        scheduleFetchStallCheck(transfer: transfer)
+    }
+
+    /// Stops the fetch and tells the peer to stop sending. Idempotent.
+    func cancelPeerFileFetch() {
+        guard let fetch = pendingFetch else { return }
+        pendingFetch = nil
+        // Told even when the connection is down: a `send` on a dead socket is
+        // dropped by `PeerClient`, which costs nothing, and a peer that is
+        // merely slow rather than gone must stop reading the file.
+        client.send(.fsCancel(transfer: fetch.transfer))
+        fetch.cancel()
+    }
+
+    /// One chunk of a transfer, routed here by `PeerConnections` on **main**.
+    /// A chunk for a transfer this host does not own is dropped: several
+    /// mirrors share one socket, and exactly one of them asked for this file.
+    func deliver(fileChunk transfer: UInt32, _ bytes: Data) {
+        guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
+        let taken = fetch.write(bytes)
+        // Acknowledged only for what was actually written. The peer's window
+        // is what keeps this transfer from queueing ahead of the terminal
+        // bytes on the same socket (see `PeerFileSend`), so an ack for a chunk
+        // that was rejected would defeat the one mechanism protecting typing.
+        guard taken > 0 else { return }
+        client.send(.fsAck(transfer: transfer, bytes: taken))
+    }
+
+    /// Fails a transfer that has stopped making progress. Re-arms itself while
+    /// the fetch is alive, so one timer covers a file of any size.
+    private func scheduleFetchStallCheck(transfer: UInt32) {
+        let waited = peerFetchStallTimeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + waited) { [weak self] in
+            guard let self, let fetch = self.pendingFetch,
+                  fetch.transfer == transfer else { return }
+            // No progress since the last look. This also covers a peer that
+            // never answers at all — `received` is still 0 — so there is no
+            // separate "did it even start" deadline to forget.
+            guard fetch.received > self.lastFetchProgressBytes else {
+                self.pendingFetch = nil
+                // Tell the peer to stop reading: this end has given up, and a
+                // peer that is merely wedged rather than dead should not keep
+                // a file handle and a window open for a fetch nobody wants.
+                self.client.send(.fsCancel(transfer: transfer))
+                fetch.fail("\(self.peerName) stopped sending after "
+                           + "\(String(format: "%g", waited))s")
+                return
+            }
+            self.lastFetchProgressBytes = fetch.received
+            self.scheduleFetchStallCheck(transfer: transfer)
         }
     }
 

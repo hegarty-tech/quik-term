@@ -180,7 +180,11 @@ final class PeerConnections {
         connection.add(made.host)
         let state = lastState[key]
         let snapshot = lastSessions[key]
+        let features = lastFeatures[key]
         lock.unlock()
+        // The peer's capabilities as last greeted, inline and before anything
+        // can ask about them — see `lastFeatures`.
+        if let features { made.host.peerFeatures = Set(features) }
         // The state as it stands, not only the next transition: a mirror
         // opened onto a connection that is already retrying would otherwise
         // sit blank for up to 30s looking perfectly healthy. Main-thread —
@@ -331,6 +335,7 @@ final class PeerConnections {
             wasLive.remove(key)
             lastState.removeValue(forKey: key)
             lastSessions.removeValue(forKey: key)
+            lastFeatures.removeValue(forKey: key)
         }
         lock.unlock()
         for connection in dead.values { connection.client.stop() }
@@ -392,20 +397,48 @@ final class PeerConnections {
     /// Keys whose `openMirror` is still running. See that method's invariant.
     private var opening: Set<String> = []
 
+    /// What each connection's `hello` advertised (`RemoteFeature`).
+    ///
+    /// `lastSessions`'s twin, and recorded for exactly its reason: `hello` is
+    /// sent **once**, before anything else, so a mirror that joins a socket
+    /// the picker's browse or a sibling tab already opened was not there to
+    /// hear it. Without the replay, "fetch a file from the peer" would work on
+    /// the first mirrored tab of a peer and be refused as unsupported on every
+    /// one after it. Cleared by `prune` with the connection it describes.
+    private var lastFeatures: [String: [String]] = [:]
+
+    private func noteFeatures(_ features: [String], key: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard connections[key] != nil else { return }
+        lastFeatures[key] = features
+    }
+
     private func wire(_ client: PeerConnecting, key: String) {
         client.onMessage = { [weak self] message in
             // Anything a mirror may have *asked* for goes to the hosts as it
-            // is. The file browser's `fs-list` is the only such request today
-            // (`RemoteTabHost.deliver(peerMessage:)` decides what is an
-            // answer to it and what is not) — but the reply and the error are
-            // wired together on purpose: a listing routed without its
-            // `error{code:"fs"}` twin would leave a browser spinning for the
-            // whole deadline every time a directory could not be read.
+            // is (`RemoteTabHost.deliver(peerMessage:)` decides what is an
+            // answer to what) — the file browser's `fs-list`, and now its
+            // `fs-read`. A reply and its error are always wired together: a
+            // listing routed without its `error{code:"fs"}` twin would leave a
+            // browser spinning for the whole deadline every time a directory
+            // could not be read, and the same is true of `fs-begin` without
+            // `fs-error`.
+            //
+            // `hello` goes too, for its `features` list — see
+            // `RemoteTabHost.peerFeatures`. It is also recorded here, because
+            // a mirror opened onto a socket that greeted before it existed
+            // would otherwise never learn what the peer can do.
             //
             // Main, like the pushes below and for the same reason: what
             // consumes these ends in AppKit.
             switch message {
-            case .fsListing, .error:
+            case .hello(_, _, let features):
+                self?.noteFeatures(features, key: key)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    for host in self.hosts(key: key) { host.deliver(peerMessage: message) }
+                }
+            case .fsListing, .error, .fsBegin, .fsEnd, .fsError:
                 DispatchQueue.main.async {
                     guard let self else { return }
                     for host in self.hosts(key: key) { host.deliver(peerMessage: message) }
@@ -431,12 +464,36 @@ final class PeerConnections {
                 for browse in self.browses(key: key) { browse.deliver(tabs) }
             }
         }
-        client.onBinary = { [weak self] streamId, data in
+        client.onBinary = { [weak self] channel, data in
             guard let self else { return }
+            // A binary frame is `[channel][bytes]`, and the channel byte is a
+            // pane stream id for everything except the file-transfer channel
+            // (see `RemoteBinaryChannel`).
+            guard RemoteBinaryChannel.isPaneStream(channel) else {
+                guard channel == RemoteBinaryChannel.file,
+                      let chunk = RemoteFileTransfer.decodeChunk(data) else {
+                    // A channel this build does not know. Dropped, never
+                    // fatal: that is the additive contract, and a newer peer
+                    // is allowed to invent one.
+                    return
+                }
+                // Hopped to main, unlike terminal bytes: a fetch writes files
+                // and drives the browser's status line, and all of that is
+                // main-confined. The cost the terminal path avoids by staying
+                // off main does not apply — a fetch is bounded by its window,
+                // not by how fast a shell can print.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    for host in self.hosts(key: key) {
+                        host.deliver(fileChunk: chunk.transfer, chunk.bytes)
+                    }
+                }
+                return
+            }
             // No hop, on purpose — see the type's threading note. Exactly one
             // host owns any given stream id (that is what the shared
             // `PeerStreamPool` guarantees); the others drop it.
-            for host in self.hosts(key: key) { host.deliver(streamId: streamId, data) }
+            for host in self.hosts(key: key) { host.deliver(streamId: channel, data) }
         }
         client.onStateChange = { [weak self] state in
             DispatchQueue.main.async {
