@@ -19,7 +19,7 @@ enum RemoteClientMessage: Equatable {
     case fsOpen(path: String)
     case split(streamId: UInt8, sideBySide: Bool)
 
-    private struct Raw: Decodable {
+    private struct Raw: Codable {
         var type: String
         var token: String?
         var target: String?
@@ -110,11 +110,54 @@ enum RemoteClientMessage: Equatable {
         default: return nil
         }
     }
+
+    /// The mirror of `decode`. Exists so the peer client (`Peer/PeerClient`)
+    /// and the browser client speak byte-identical wire messages — one
+    /// encoder means a protocol change cannot land on one and not the other.
+    func encoded() -> String {
+        var raw = Raw(type: "")
+        switch self {
+        case .auth(let token):
+            raw.type = "auth"; raw.token = token
+        case .list:
+            raw.type = "list"
+        case .attach(let target, let streamId, let cols, let rows):
+            raw.type = "attach"; raw.target = target
+            raw.streamId = Int(streamId); raw.cols = cols; raw.rows = rows
+        case .detach(let streamId):
+            raw.type = "detach"; raw.streamId = Int(streamId)
+        case .resize(let streamId, let cols, let rows):
+            raw.type = "resize"; raw.streamId = Int(streamId)
+            raw.cols = cols; raw.rows = rows
+        case .createTab(let cwd):
+            raw.type = "create-tab"; raw.cwd = cwd
+        case .closeTab(let target):
+            raw.type = "close-tab"; raw.target = target
+        case .paletteList:
+            raw.type = "palette-list"
+        case .paletteRun(let kind, let id, let streamId, let name):
+            raw.type = "palette-run"; raw.kind = kind; raw.id = id
+            raw.streamId = streamId.map(Int.init); raw.name = name
+        case .fsList(let path):
+            raw.type = "fs-list"; raw.path = path
+        case .fsCd(let streamId, let path):
+            raw.type = "fs-cd"; raw.streamId = Int(streamId); raw.path = path
+        case .fsOpen(let path):
+            raw.type = "fs-open"; raw.path = path
+        case .split(let streamId, let sideBySide):
+            raw.type = "split"; raw.streamId = Int(streamId)
+            raw.sideBySide = sideBySide
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(raw) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 /// One palette row as the browser renders it. `color` is only set for
 /// saved tabs (the `TabColor` raw value).
-struct PaletteEntryInfo: Encodable, Equatable {
+struct PaletteEntryInfo: Codable, Equatable {
     var id: String
     var name: String
     var detail: String
@@ -132,25 +175,25 @@ struct PaletteEntryInfo: Encodable, Equatable {
     private enum CodingKeys: String, CodingKey { case id, name, detail, color }
 }
 
-struct PalettePayload: Encodable, Equatable {
+struct PalettePayload: Codable, Equatable {
     var commands: [PaletteEntryInfo]
     var savedTabs: [PaletteEntryInfo]
     var actions: [PaletteEntryInfo]
 }
 
-struct FsEntry: Encodable, Equatable {
+struct FsEntry: Codable, Equatable {
     var name: String
     var dir: Bool
 }
 
-struct FsListing: Encodable, Equatable {
+struct FsListing: Codable, Equatable {
     var path: String
     /// Absent at the filesystem root.
     var parent: String?
     var entries: [FsEntry]
 }
 
-enum RemoteServerMessage {
+enum RemoteServerMessage: Equatable {
     /// `leaderKey` is the client's configured prefix key (`[remote]
     /// leader_key`), shipped in the first frame so the browser binds the
     /// same chord the desktop's config names.
@@ -170,7 +213,7 @@ enum RemoteServerMessage {
     /// of the protocol — the client reads `msg.entries`, not
     /// `msg.listing.entries`. Optionals are omitted by the synthesized
     /// `encodeIfPresent`, so each message carries only its own fields.
-    private struct Raw: Encodable {
+    private struct Raw: Codable {
         var type: String
         var version: Int?
         var leaderKey: String?
@@ -186,6 +229,38 @@ enum RemoteServerMessage {
         var entries: [FsEntry]?
         var code: String?
         var message: String?
+    }
+
+    /// The mirror of `encoded()`, for the peer client. Unknown types answer
+    /// nil rather than throwing: a newer peer may send a message this build
+    /// has never heard of, and ignoring it is the additive-protocol
+    /// contract, not an error.
+    static func decode(_ text: String) -> RemoteServerMessage? {
+        guard let raw = try? JSONDecoder()
+            .decode(Raw.self, from: Data(text.utf8)) else { return nil }
+        switch raw.type {
+        case "hello":
+            return .hello(version: raw.version ?? 0, leaderKey: raw.leaderKey ?? "")
+        case "authed": return .authed
+        case "sessions": return .sessions(raw.tabs ?? [], edge: raw.edge)
+        case "attached":
+            guard let target = raw.target, let streamId = raw.streamId else { return nil }
+            return .attached(target: target, streamId: streamId)
+        case "exited":
+            guard let streamId = raw.streamId else { return nil }
+            return .exited(streamId: streamId)
+        case "palette":
+            return .palette(PalettePayload(commands: raw.commands ?? [],
+                                           savedTabs: raw.savedTabs ?? [],
+                                           actions: raw.actions ?? []))
+        case "fs-listing":
+            guard let path = raw.path else { return nil }
+            return .fsListing(FsListing(path: path, parent: raw.parent,
+                                        entries: raw.entries ?? []))
+        case "error":
+            return .error(code: raw.code ?? "", message: raw.message ?? "")
+        default: return nil
+        }
     }
 
     func encoded() -> String {
