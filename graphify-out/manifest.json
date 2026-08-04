@@ -5,8 +5,8 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785825171.7449603,
-    "ast_hash": "2a8e2a10c811642081402237789dc402",
+    "mtime": 1785826100.638912,
+    "ast_hash": "f72d408b942ee14df7180e2e5a3b7501",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -1150,13 +1150,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerPickerView.swift": {
-    "mtime": 1785825050.8277602,
-    "ast_hash": "bffdb2e5e728af711cc457c820d88e43",
+    "mtime": 1785826109.8266363,
+    "ast_hash": "439fb2a014eba9f3e86861d81a7da587",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTabPickerTests.swift": {
-    "mtime": 1785825095.5299587,
-    "ast_hash": "3defb7ea7c95e21a88d834d934e303d7",
+    "mtime": 1785825979.8414056,
+    "ast_hash": "d47a831d72367ed47b4845b2f97cc6c3",
     "semantic_hash": ""
   }
 }
