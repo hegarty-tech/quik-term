@@ -187,14 +187,10 @@
   "185": "HotkeyManager",
   "186": "StubPeer",
   "187": "RemotePaletteTests",
-  "188": ".resizeActiveDivider",
-  "189": "UnpairedPeerSender",
   "190": ".resizeActiveDivider",
   "191": "SmokeTests.swift",
-  "192": "Mode",
   "193": "Key",
   "194": "ForegroundSource",
   "195": "AppControlFacade.swift",
-  "196": ".deliver",
-  "197": "NotificationPoster.swift"
+  "196": ".deliver"
 }
