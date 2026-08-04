@@ -149,3 +149,40 @@ feature's real risk.
   `qtmux-*.sock`, multiplied by pane count.
 - 16 mirrored panes per peer is a hard cap (one WebSocket, stream ids 0-15).
   The 17th fails loudly rather than rendering blank.
+
+## Follow-ups worth doing, in rough priority order
+
+These were all found in review, judged non-blocking, and deliberately left.
+Ordered by what a reviewer thought was most worth someone's time.
+
+1. **A detached pane stays on screen with no indication, and ⌘W on it still
+   sends `close-tab`.** So a user looking at a frozen mirrored pane presses
+   ⌘W and unknowingly ends the peer's live shell. Not a regression — ⌘W on
+   a mirror has always meant "close it there" — but the missing visual cue
+   is what makes it a trap. Highest-value of these.
+2. **App quit does no teardown.** `applicationWillTerminate` only saves the
+   session: no host close, no prune, no client stop. Hence the leftover
+   sockets above, and no detach reaching any peer.
+3. **Externally-killed relay race.** A SIGKILLed relay's socket EOF and
+   ghostty's child-exit both hop to main unordered, so the relay-death fix
+   narrows the window without closing it. The cap and write-error paths
+   *are* strictly ordered, so this only affects an external kill. An atomic
+   `relayDied` flag set inside `detachRelay` would close it in a few lines.
+4. **`create-tab` has no reply.** The picker identifies a newly created tab
+   by diffing the next `sessions` push, and refuses to guess when two appear
+   at once. Giving `create-tab` a reply or an echoed request id would remove
+   the ambiguity entirely — the protocol is additive-tolerant, so this is
+   clean to add. Keep the diff rule as the mixed-version fallback.
+5. **Inherited from `PtySession`, not introduced here:** `relayFD` can be
+   closed by the read source's cancel handler while a `DispatchSourceWrite`
+   is still registered on it; and the socket filename is a single 32-bit
+   random unlinked unconditionally before bind, so two live sessions
+   colliding (~1-in-2^16 around 300 panes) leaves one pane unable to
+   reconnect with no error. Both patterns predate this feature.
+6. **`PeerClient` retry timers can't be cancelled.** Verified they cannot
+   resurrect a stopped client — both closure levels re-check under lock and
+   both are `[weak self]` — so the only cost is up to 30s of dead timers
+   after stop.
+7. **Fragile invariant worth a comment:** the entire wire-level detach
+   guarantee rests on `TabManager.closeTab` calling `mirror.close()` *before*
+   `onChange → prune`. Correct today; silently breaks if reordered.
