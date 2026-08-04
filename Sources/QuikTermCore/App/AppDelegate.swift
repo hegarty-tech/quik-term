@@ -231,13 +231,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// The tab bar's callbacks. Split out of `applicationDidFinishLaunching`
     /// so the colour route — the one that has to fork for a mirrored tab —
     /// is reachable from a test; launching the app is not.
+    /// The working directory a new tab or pane should inherit from the tab
+    /// the user is looking at — and **nil for a mirrored one**.
+    ///
+    /// The exact twin of `AppControlFacade.inheritableCwd`, which carries the
+    /// full reasoning: a mirrored tab's `lastCwd` would name a directory on
+    /// the PEER's disk, and a local shell started there in a tab that IS
+    /// remote-visible echoes the peer's layout back to a client holding only
+    /// this Mac's token.
+    ///
+    /// It exists because that belt was fitted on the CLI's door while the
+    /// four local ones — ⌘T, the tab bar's +, ghostty's own new-tab binding
+    /// and the split path — each went on reading `activeTab?.lastCwd` raw.
+    /// They are safe today only because the three `lastCwd` writers make a
+    /// mirror's nil; this is what stops that being the *only* thing between
+    /// the peer's directories and a local shell.
+    var inheritableCwd: String? {
+        guard let tab = tabManager.activeTab, !tab.isMirrored else { return nil }
+        return tab.lastCwd
+    }
+
     func wireTabBar(_ tabBar: TabBarView) {
         tabBar.onSelect = { [weak self] i in self?.tabManager.select(index: i) }
         tabBar.onClose = { [weak self] i in self?.tabManager.closeTab(at: i) }
         tabBar.onNewTab = { [weak self] in
             guard let self else { return }
-            _ = self.tabManager.newTab(
-                cwd: self.tabManager.activeTab?.lastCwd)
+            _ = self.tabManager.newTab(cwd: self.inheritableCwd)
         }
         tabBar.onReorder = { [weak self] from, to in
             self?.tabManager.moveTab(from: from, to: to)
@@ -1345,7 +1364,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         if flags == .command {
             switch chars {
-            case "t": tabManager.newTab(cwd: tabManager.activeTab?.lastCwd); return true
+            case "t": tabManager.newTab(cwd: inheritableCwd); return true
             case "w": closeActivePaneOrTab(); return true
             case "q": NSApp.terminate(nil); return true
             case "l":
@@ -2065,7 +2084,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return
         }
         let pane = tabManager.splitActivePane(
-            cwd: tabManager.activeTab?.lastCwd, sideBySide: sideBySide)
+            cwd: inheritableCwd, sideBySide: sideBySide)
         // Defer one runloop tick so the new surface is attached to the
         // window before it takes first responder and ghostty focus.
         DispatchQueue.main.async { [weak self] in self?.focusPane(pane) }
@@ -2615,6 +2634,6 @@ extension AppDelegate: GhosttyRuntimeDelegate {
     }
 
     public func newTabRequested() {
-        tabManager.newTab(cwd: tabManager.activeTab?.lastCwd)
+        tabManager.newTab(cwd: inheritableCwd)
     }
 }

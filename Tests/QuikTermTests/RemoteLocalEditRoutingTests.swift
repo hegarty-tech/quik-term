@@ -24,14 +24,20 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
     private var delegate: AppDelegate!
     private var client: RecordingPeerClient!
     private var host: RemoteTabHost!
+    /// Every cwd the pane factory was asked for, in order.
+    private var factoryCwds: [String?] = []
 
     override func setUp() {
         super.setUp()
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-tests-\(UUID().uuidString)")
         delegate = AppDelegate()
-        delegate.tabManager = TabManager(viewFactory: { _ in
-            PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+        delegate.tabManager = TabManager(viewFactory: { [weak self] cwd in
+            // Recorded because it is the only way to see what a new tab
+            // inherited: `TabManager.newTab` hands the value to the factory
+            // and then forgets it.
+            self?.factoryCwds.append(cwd)
+            return PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
         })
         delegate.contentView = PanelContentView(tabBar: TabBarView())
         // `persistSession` reads panel thickness, so the LOCAL control cases
@@ -66,6 +72,7 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         host = nil
         client = nil
         delegate = nil
+        factoryCwds = []
         super.tearDown()
     }
 
@@ -471,6 +478,43 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         delegate.surfaceTitleChanged(surface, title: "bill@laptop: ~/src")
 
         XCTAssertEqual(ordinaryTab.title, "bill@laptop: ~/src")
+    }
+
+    // MARK: - a new tab must never inherit the peer's directory
+
+    /// `AppControlFacade.newTab` was belted against this (`inheritableCwd`)
+    /// because a remote `create-tab` could reach it. The four LOCAL doors —
+    /// ⌘T, the tab bar's +, ghostty's own new-tab binding, and the split path
+    /// — each went on reading `activeTab?.lastCwd` raw, and were safe only
+    /// because the `lastCwd` writers happen to leave a mirror's nil.
+    ///
+    /// So `lastCwd` is forced here, which is precisely the condition a belt
+    /// is for: the test asserts the door is shut, not that the invariant
+    /// upstream of it currently holds.
+    func testNewTabChordsNeverInheritAMirroredTabsDirectory() throws {
+        showMirror(["%p1"])
+        mirroredTab.lastCwd = "/Users/peerowner/work/acme-contract"
+        factoryCwds.removeAll()
+
+        _ = delegate.handleShortcut(key("t", .command))
+        delegate.newTabRequested()                       // ghostty's own binding
+        delegate.contentView.tabBar.onNewTab?()          // the bar's +
+
+        XCTAssertEqual(factoryCwds.count, 3, "all three doors opened a tab")
+        XCTAssertTrue(factoryCwds.allSatisfy { $0 == nil },
+                      "a local shell was started in the peer's directory: \(factoryCwds)")
+    }
+
+    /// And an ordinary tab still hands its directory on, or ⌘T would stop
+    /// opening where you were.
+    func testANewTabStillInheritsAnOrdinaryTabsDirectory() {
+        delegate.tabManager.select(index: 0)
+        ordinaryTab.lastCwd = "/usr/local"
+        factoryCwds.removeAll()
+
+        _ = delegate.handleShortcut(key("t", .command))
+
+        XCTAssertEqual(factoryCwds, ["/usr/local"])
     }
 
     // MARK: - Rename
