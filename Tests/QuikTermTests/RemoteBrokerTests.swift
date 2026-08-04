@@ -192,7 +192,7 @@ final class RemoteBrokerTests: XCTestCase {
     func testHelloThenAuthGate() throws {
         XCTAssertEqual(
             texts.first,
-            #"{"features":["fs-read","rename","set-color","set-ratio"],"leaderKey":"ctrl+b","type":"hello","version":2}"#)
+            #"{"features":["fs-read","fs-write","rename","set-color","set-ratio"],"leaderKey":"ctrl+b","type":"hello","version":2}"#)
         conn.handleText(#"{"type":"list"}"#)
         XCTAssertTrue(texts.last!.contains(#""code":"unauthorized""#))
         try authGood()
@@ -894,7 +894,7 @@ final class RemoteBrokerTests: XCTestCase {
         // `RemoteBroker.features`.
         XCTAssertEqual(
             log.first,
-            #"{"features":["fs-read","rename","set-color","set-ratio"],"leaderKey":"ctrl+a","type":"hello","version":2}"#)
+            #"{"features":["fs-read","fs-write","rename","set-color","set-ratio"],"leaderKey":"ctrl+a","type":"hello","version":2}"#)
     }
 
     func testSessionsCarriesTheConfiguredEdge() throws {

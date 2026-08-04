@@ -72,13 +72,22 @@ final class RemoteBroker {
     /// touching the disk of the machine running the suite.
     let openFile: PeerFileOpening
 
+    /// Opens a destination for `fs-write`. A seam for the same reason and a
+    /// stronger one: the properties worth asserting here are "the original
+    /// survived a write that was interrupted" and "a changed file was refused",
+    /// and a test needs to be able to *cause* both.
+    let openFileForWrite: PeerFileOpeningForWrite
+
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) },
          leaderKey: String = RemoteConfig().leaderKey,
          edge: String = QuikConfig.default.edge.rawValue,
          resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy,
-         openFile: @escaping PeerFileOpening = { PeerDiskFile.open(path: $0) }) {
+         openFile: @escaping PeerFileOpening = { PeerDiskFile.open(path: $0) },
+         openFileForWrite: @escaping PeerFileOpeningForWrite = {
+             PeerDiskFile.openForWrite(path: $0, size: $1, expect: $2)
+         }) {
         self.facade = facade
         self.auth = auth
         self.main = main
@@ -86,6 +95,7 @@ final class RemoteBroker {
         self.edge = edge
         self.resizePolicy = resizePolicy
         self.openFile = openFile
+        self.openFileForWrite = openFileForWrite
         RemoteBinaryChannel.assertChannelsDisjoint()
     }
 
@@ -245,7 +255,8 @@ final class RemoteBroker {
     /// socket, so a mirror whose peer predated them flapped the moment the
     /// user renamed a pane, recoloured one, or dragged a divider. Advertising
     /// them turns that into a sentence — see `RemoteFeature`.
-    static let features = [RemoteFeature.fsRead] + RemoteFeature.tabEditing
+    static let features = [RemoteFeature.fsRead, RemoteFeature.fsWrite]
+        + RemoteFeature.tabEditing
 
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {
@@ -783,6 +794,8 @@ final class RemoteBroker {
                 }
             case .fsRead(let transfer, let path):
                 startFileRead(transfer: transfer, path: path)
+            case .fsWrite(let transfer, let path, let size, let expect):
+                startFileWrite(transfer: transfer, path: path, size: size, expect: expect)
             case .fsAck(let transfer, let bytes):
                 // An unknown id is dropped, never a protocol error: an ack
                 // crossing the `fs-end` (or a cancel) that ended the transfer
@@ -791,7 +804,14 @@ final class RemoteBroker {
             case .fsCancel(let transfer):
                 // Idempotent, and silent for an id that is already gone — see
                 // `PeerFileSend.cancel`.
+                //
+                // **Both tables**, and this is not tidiness: `fs-cancel` is the
+                // one verb that means the same thing in both directions, and a
+                // cancel that reached only the sends would leave a half-written
+                // staging file — and its open descriptor — behind for every
+                // abandoned write.
                 transfers.removeValue(forKey: transfer)?.cancel()
+                receives.removeValue(forKey: transfer)?.cancel()
             case .split(let streamId, let sideBySide):
                 handleSplit(streamId: streamId, sideBySide: sideBySide)
             case .rename(let target, let name):
@@ -974,7 +994,10 @@ final class RemoteBroker {
         /// already read any file this user can.
         private func startFileRead(transfer: UInt32, path: String) {
             guard let broker else { return }
-            guard transfers[transfer] == nil else {
+            // Both tables: one client picks the ids for both directions on one
+            // socket, so a read and a write can collide, and merging them would
+            // route one file's chunks into the other's handle.
+            guard transfers[transfer] == nil, receives[transfer] == nil else {
                 // Recoverable, and deliberately not silent: merging two
                 // transfers onto one id would interleave two files' bytes into
                 // whichever temp file won.
@@ -995,20 +1018,79 @@ final class RemoteBroker {
                     sendChunk: { [weak self] payload in
                         self?.sendBinary(RemoteBinaryChannel.file, payload)
                     },
-                    sendMessage: { [weak self] message in self?.send(message) },
+                    signals: .answeringRead(transfer: transfer, path: path,
+                                            send: { [weak self] message in self?.send(message) }),
                     onFinished: { [weak self] id in self?.transfers.removeValue(forKey: id) })
                 transfers[transfer] = sending
                 sending.start()
             }
         }
 
-        /// Ends every transfer this connection is sending, releasing their file
-        /// handles. Called from `closed()`: a client that vanished mid-fetch
-        /// must not leave a descriptor open for the life of the app, and there
+        /// Files this connection is **receiving** (`fs-write`), keyed by the
+        /// writer's transfer id. Per connection, and separate from `transfers`
+        /// above, for the same reasons — plus one of its own: a receive holds a
+        /// staging file next to somebody's real document, and the connection
+        /// dropping has to be what unlinks it.
+        ///
+        /// The two tables share an id space (the client picks ids for both
+        /// directions on one socket), so `startFileRead` and `startFileWrite`
+        /// each check both.
+        private var receives: [UInt32: PeerFileReceive] = [:]
+
+        /// Starts an `fs-write`: the machine at the other end has an edited
+        /// copy of one of this Mac's files and wants it put back.
+        ///
+        /// **Every refusal is recoverable**, exactly like `fs-read`'s: a
+        /// missing expectation, a changed file, a directory, an over-cap size
+        /// and an unwritable directory all answer `fs-error` and leave the
+        /// socket usable. Nothing here closes the connection, and nothing here
+        /// touches the destination — see `PeerDiskFile.openForWrite`, which is
+        /// where the conflict rule and the atomic install both live.
+        ///
+        /// **No addressability guard**, for the reason `startFileRead` records
+        /// at length: `isRemotelyAddressable` resolves a *tab or pane* target,
+        /// and this names a filesystem path and no tab.
+        private func startFileWrite(transfer: UInt32, path: String, size: Int,
+                                    expect: PeerFileIdentity?) {
+            guard let broker else { return }
+            guard transfers[transfer] == nil, receives[transfer] == nil else {
+                send(.fsError(transfer: transfer,
+                              message: "transfer \(transfer) is already in flight"))
+                return
+            }
+            // The one refusal that is about the *request* rather than the file.
+            // A write with no expectation is a blind overwrite, and this build
+            // does not do those at any price — see `PeerDiskFile.openForWrite`.
+            guard let expect else {
+                send(.fsError(transfer: transfer,
+                              message: "fs-write must say what it expects to be replacing "
+                                  + "— nothing was written"))
+                return
+            }
+            switch broker.openFileForWrite(path, size, expect) {
+            case .failure(let failure):
+                send(.fsError(transfer: transfer, message: failure.message))
+            case .success(let sink):
+                let receiving = PeerFileReceive(
+                    transfer: transfer, path: path, size: size, sink: sink,
+                    sendMessage: { [weak self] message in self?.send(message) },
+                    onFinished: { [weak self] id in self?.receives.removeValue(forKey: id) })
+                receives[transfer] = receiving
+                receiving.start()
+            }
+        }
+
+        /// Ends every transfer this connection is sending **or receiving**,
+        /// releasing their file handles and unlinking every staging file.
+        /// Called from `closed()`: a client that vanished mid-transfer must not
+        /// leave a descriptor open for the life of the app, nor a
+        /// `.something.quikterm-….part` beside the user's document, and there
         /// is nobody left to answer.
         private func cancelAllTransfers() {
             for sending in transfers.values { sending.cancel() }
             transfers.removeAll()
+            for receiving in receives.values { receiving.cancel() }
+            receives.removeAll()
         }
 
         /// `fs-*` failures (missing/unreadable path) are reported as
@@ -1136,6 +1218,22 @@ final class RemoteBroker {
                 // not call time, since the socket could have been
                 // detached/closed by the time this runs.
                 guard self.isAuthenticated else { return }
+                // The file-transfer channel, not a pane stream: an `fs-write`'s
+                // chunks. Checked before the stream lookup because
+                // `RemoteBinaryChannel.file` sits far above every id a stream
+                // can have, so it can never be one — and if this branch were
+                // missing the frame would simply be dropped as unattached,
+                // which is the correct behaviour for a build that does not
+                // speak `fs-write` and a silent black hole for one that does.
+                if streamId == RemoteBinaryChannel.file {
+                    // An undecodable payload, or one for a transfer this
+                    // connection does not have, is dropped rather than fatal —
+                    // a chunk crossing the cancel that ended its transfer is
+                    // ordinary timing.
+                    guard let chunk = RemoteFileTransfer.decodeChunk(data) else { return }
+                    self.receives[chunk.transfer]?.deliver(chunk.bytes)
+                    return
+                }
                 guard let stream = self.streams[streamId] else {
                     // Input naming no pane has no safe destination — with
                     // several panes on one socket, guessing would type into

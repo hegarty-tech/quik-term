@@ -42,9 +42,12 @@ private final class ScriptedFile: PeerFileReading {
     func close() { closed = true }
 }
 
-private final class FileReadFakeFacade: AppFacade {
-    let session: PtySession
-    init(session: PtySession) { self.session = session }
+/// An `AppFacade` that answers nothing but a pane, for the broker tests whose
+/// subject is the filesystem verbs. Shared with `PeerFileWriteTests`, which
+/// needs the same nothing.
+final class FileTransferFakeFacade: AppFacade {
+    let session: PtySession?
+    init(session: PtySession? = nil) { self.session = session }
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] { [] }
@@ -62,7 +65,10 @@ private final class FileReadFakeFacade: AppFacade {
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> { .success(false) }
     func run(pane: String?, command: String) -> ControlFailure? { nil }
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure> { .success("") }
-    func muxSession(target: String?) -> Result<PtySession, ControlFailure> { .success(session) }
+    func muxSession(target: String?) -> Result<PtySession, ControlFailure> {
+        guard let session else { return .failure(.init(code: .notFound, message: "no pane")) }
+        return .success(session)
+    }
     func paletteEntries() -> PalettePayload { PalettePayload(commands: [], savedTabs: [], actions: []) }
     func runPaletteCommand(id: String, pane: String?) -> ControlFailure? { nil }
     func openSavedTab(id: String) -> ControlFailure? { nil }
@@ -135,7 +141,7 @@ final class PeerFileReadBrokerTests: XCTestCase {
         auth = RemoteAuth(tokenURL: tokenURL)
         session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
         broker = RemoteBroker(
-            facade: FileReadFakeFacade(session: session), auth: auth, main: { $0() },
+            facade: FileTransferFakeFacade(session: session), auth: auth, main: { $0() },
             openFile: { [weak self] path in
                 self?.opened.append(path)
                 return self?.openResult ?? .failure(.init(code: .notFound, message: "gone"))
@@ -184,6 +190,24 @@ final class PeerFileReadBrokerTests: XCTestCase {
         Data((0..<count).map { UInt8($0 % 251) })
     }
 
+    /// What `fs-end` looks like for a file of exactly these bytes — the
+    /// completion now carries the identity of what was sent, because that is
+    /// what a later `fs-write` has to claim to be replacing.
+    private static func end(_ transfer: UInt32, _ bytes: Data) -> String {
+        RemoteServerMessage.fsEnd(
+            transfer: transfer,
+            identity: PeerFileIdentity(size: bytes.count,
+                                       digest: RemoteFileTransfer.digest(of: bytes))).encoded()
+    }
+
+    /// Whether a transfer was ever completed, whatever identity it carried.
+    private func ended(_ transfer: UInt32) -> Bool {
+        texts.contains {
+            guard case .fsEnd(let id, _) = RemoteServerMessage.decode($0) else { return false }
+            return id == transfer
+        }
+    }
+
     // MARK: - The happy path
 
     func testAFileArrivesAsBeginChunksThenEnd() {
@@ -198,7 +222,8 @@ final class PeerFileReadBrokerTests: XCTestCase {
                        RemoteServerMessage.fsBegin(transfer: 7, path: "/peer/notes.md",
                                                    size: bytes.count).encoded())
         XCTAssertEqual(fileBytes, bytes, "every byte, in order")
-        XCTAssertEqual(texts.last, RemoteServerMessage.fsEnd(transfer: 7).encoded())
+        XCTAssertEqual(texts.last, Self.end(7, bytes),
+                       "and the end carries the digest of what was sent")
         XCTAssertEqual(closeRequests, 0)
     }
 
@@ -223,7 +248,7 @@ final class PeerFileReadBrokerTests: XCTestCase {
         XCTAssertTrue(chunks.isEmpty)
         XCTAssertEqual(texts, [
             RemoteServerMessage.fsBegin(transfer: 3, path: "/peer/empty", size: 0).encoded(),
-            RemoteServerMessage.fsEnd(transfer: 3).encoded(),
+            Self.end(3, Data()),
         ])
     }
 
@@ -240,7 +265,7 @@ final class PeerFileReadBrokerTests: XCTestCase {
 
         XCTAssertEqual(fileBytes.count, RemoteFileTransfer.windowBytes,
                        "the first burst is exactly one window")
-        XCTAssertFalse(texts.contains(RemoteServerMessage.fsEnd(transfer: 9).encoded()))
+        XCTAssertFalse(ended(9))
 
         ack(9, RemoteFileTransfer.chunkBytes)
         XCTAssertEqual(fileBytes.count,
@@ -376,7 +401,7 @@ final class PeerFileReadBrokerTests: XCTestCase {
 
         XCTAssertTrue(texts.last?.contains(#""type":"fs-error""#) == true, texts.last ?? "")
         XCTAssertTrue(texts.last?.contains("changed while it was being read") == true)
-        XCTAssertFalse(texts.contains(RemoteServerMessage.fsEnd(transfer: 6).encoded()))
+        XCTAssertFalse(ended(6))
         XCTAssertTrue(file.closed, "and the handle is released")
         XCTAssertEqual(closeRequests, 0)
     }

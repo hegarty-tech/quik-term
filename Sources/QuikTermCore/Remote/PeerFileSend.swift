@@ -90,10 +90,45 @@ enum PeerDiskFile {
     }
 }
 
-/// One `fs-read` in progress on the peer: `fs-begin`, chunks, `fs-end`.
+/// The three things a sender says, in whichever direction it is running.
+///
+/// **This is the whole of what differs between `fs-read` and `fs-write`.** The
+/// pump below — the window, the chunking, the short-read check — is the one
+/// piece of code that keeps a transfer off the terminal's back, so there is
+/// exactly one copy of it and the direction is a parameter:
+///
+/// | | `fs-read` (peer → this Mac) | `fs-write` (this Mac → peer) |
+/// |---|---|---|
+/// | `announce` | `fs-begin{path,size}` | `fs-write{path,size,expect}` |
+/// | `complete` | `fs-end{identity}` | nothing — the *receiver* answers |
+/// | `abort` | `fs-error{message}` | `fs-cancel` |
+struct PeerFileSendSignals {
+    /// "`size` bytes of this file are coming."
+    let announce: (Int) -> Void
+    /// "That was all of it", with the digest of everything sent.
+    let complete: (PeerFileIdentity) -> Void
+    /// "This end gave up", with a sentence saying why.
+    let abort: (String) -> Void
+}
+
+extension PeerFileSendSignals {
+    /// The peer answering an `fs-read`. Spelled once, here, so the broker and
+    /// the test peer cannot word the same exchange differently.
+    static func answeringRead(transfer: UInt32, path: String,
+                              send: @escaping (RemoteServerMessage) -> Void)
+    -> PeerFileSendSignals {
+        PeerFileSendSignals(
+            announce: { size in send(.fsBegin(transfer: transfer, path: path, size: size)) },
+            complete: { identity in send(.fsEnd(transfer: transfer, identity: identity)) },
+            abort: { message in send(.fsError(transfer: transfer, message: message)) })
+    }
+}
+
+/// One transfer in progress on the sending side: announce, chunks, finish.
 ///
 /// **Main-thread only**, like the rest of `RemoteBroker.Connection`'s
-/// bookkeeping, which owns these.
+/// bookkeeping, which owns these for a read; `PeerFileWriteBack` owns one per
+/// write on this Mac and is likewise main-only.
 ///
 /// **How the terminal keeps priority.** Live pty output and these chunks share
 /// one socket and one send queue, so the only thing that decides whether
@@ -105,16 +140,16 @@ enum PeerDiskFile {
 /// a transfer to a slow link slows down by itself instead of building a
 /// backlog until `RemoteServer`'s 8 MB cap drops the connection.
 ///
-/// **Piece 2 (`fs-write`) is this class with the ends swapped** — same window,
-/// same chunk framing, same terminal-priority argument, running on this Mac
-/// with the peer sending the acks.
+/// **`fs-write` is this class with the ends swapped** — same window, same chunk
+/// framing, same terminal-priority argument, running on this Mac with the peer
+/// sending the acks. See `PeerFileSendSignals`.
 final class PeerFileSend {
     let transfer: UInt32
     private let path: String
     private let reader: PeerFileReading
     /// Frames a chunk payload onto `RemoteBinaryChannel.file`.
     private let sendChunk: (Data) -> Void
-    private let sendMessage: (RemoteServerMessage) -> Void
+    private let signals: PeerFileSendSignals
     /// "This transfer is over" — the owner drops it from its table. Fired
     /// exactly once, on every ending: completion, failure and cancellation.
     private let onFinished: (UInt32) -> Void
@@ -124,22 +159,25 @@ final class PeerFileSend {
     private var inFlight = 0
     private var sent = 0
     private var finished = false
+    /// Hashed as the bytes go past, in the read the sender was making anyway,
+    /// so neither end ever holds a whole file to know what it was.
+    private var running = RemoteFileTransfer.RunningDigest()
 
     init(transfer: UInt32, path: String, reader: PeerFileReading,
          sendChunk: @escaping (Data) -> Void,
-         sendMessage: @escaping (RemoteServerMessage) -> Void,
+         signals: PeerFileSendSignals,
          onFinished: @escaping (UInt32) -> Void) {
         self.transfer = transfer
         self.path = path
         self.reader = reader
         self.sendChunk = sendChunk
-        self.sendMessage = sendMessage
+        self.signals = signals
         self.onFinished = onFinished
     }
 
     /// Announces the size, then fills the first window.
     func start() {
-        sendMessage(.fsBegin(transfer: transfer, path: path, size: reader.byteCount))
+        signals.announce(reader.byteCount)
         // An empty file is complete the moment it starts: no chunk carries
         // zero bytes, and the receiver's count already matches.
         guard reader.byteCount > 0 else {
@@ -197,6 +235,7 @@ final class PeerFileSend {
             }
             sent += chunk.count
             inFlight += chunk.count
+            running.update(chunk)
             sendChunk(RemoteFileTransfer.encodeChunk(transfer: transfer, chunk))
         }
     }
@@ -205,7 +244,10 @@ final class PeerFileSend {
         guard !finished else { return }
         finished = true
         reader.close()
-        sendMessage(.fsEnd(transfer: transfer))
+        // The digest of what was actually sent, not of what is on disk now:
+        // this is the identity of the bytes the other end is holding, which is
+        // the only thing a later conflict check can honestly be about.
+        signals.complete(PeerFileIdentity(size: sent, digest: running.finish()))
         onFinished(transfer)
     }
 
@@ -213,7 +255,7 @@ final class PeerFileSend {
         guard !finished else { return }
         finished = true
         reader.close()
-        sendMessage(.fsError(transfer: transfer, message: message))
+        signals.abort(message)
         onFinished(transfer)
     }
 }
