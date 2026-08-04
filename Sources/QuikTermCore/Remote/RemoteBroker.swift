@@ -654,6 +654,8 @@ final class RemoteBroker {
                 }
             case .split(let streamId, let sideBySide):
                 handleSplit(streamId: streamId, sideBySide: sideBySide)
+            case .rename(let target, let name):
+                handleRename(target: target, name: name)
             }
         }
 
@@ -686,6 +688,30 @@ final class RemoteBroker {
                 broker.broadcastSessions()
             case .failure(let failure):
                 send(.error(code: failure.code.rawValue, message: failure.message))
+            }
+        }
+
+        /// Renames a pane or tab on behalf of a client. `@`-prefixed targets
+        /// are tabs, anything else a pane — the convention `close(target:)`
+        /// already follows.
+        ///
+        /// The `isRemotelyAddressable` guard is not optional: `target`
+        /// arrives as a raw string, so without it a client could rename a
+        /// browser tab it was never shown in `sessions`. Same lesson the
+        /// filter at `remoteVisibleTabs` records.
+        private func handleRename(target: String, name: String) {
+            guard let broker else { return }
+            guard broker.isRemotelyAddressable(target) else {
+                send(.error(code: "not_found", message: "no such tab or pane"))
+                return
+            }
+            let failure = target.hasPrefix("@")
+                ? broker.facade.titleTab(target, title: name)
+                : broker.facade.namePane(target, name: name)
+            if let failure {
+                send(.error(code: failure.code.rawValue, message: failure.message))
+            } else {
+                broker.broadcastSessions()
             }
         }
 

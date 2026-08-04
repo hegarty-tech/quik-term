@@ -18,6 +18,7 @@ enum RemoteClientMessage: Equatable {
     case fsCd(streamId: UInt8, path: String)
     case fsOpen(path: String)
     case split(streamId: UInt8, sideBySide: Bool)
+    case rename(target: String, name: String)
 
     private struct Raw: Codable {
         var type: String
@@ -107,6 +108,9 @@ enum RemoteClientMessage: Equatable {
             guard let streamId = streamId(raw.streamId),
                   let sideBySide = raw.sideBySide else { return nil }
             return .split(streamId: streamId, sideBySide: sideBySide)
+        case "rename":
+            guard let target = raw.target, let name = raw.name else { return nil }
+            return .rename(target: target, name: name)
         default: return nil
         }
     }
@@ -147,6 +151,8 @@ enum RemoteClientMessage: Equatable {
         case .split(let streamId, let sideBySide):
             raw.type = "split"; raw.streamId = Int(streamId)
             raw.sideBySide = sideBySide
+        case .rename(let target, let name):
+            raw.type = "rename"; raw.target = target; raw.name = name
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

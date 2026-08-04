@@ -26,6 +26,7 @@ final class RemoteMessageCodecTests: XCTestCase {
             .fsList(path: "/tmp"),
             .fsCd(streamId: 1, path: "/tmp/sub"),
             .fsOpen(path: "/tmp/file.txt"),
+            .rename(target: "%1", name: "build"),
         ]
         for message in cases {
             XCTAssertEqual(RemoteClientMessage.decode(message.encoded()), message,
