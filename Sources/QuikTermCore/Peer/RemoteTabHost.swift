@@ -336,6 +336,17 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
         connectionState = state
         refreshStatusLine()
         failFetchIfUnreachable()
+        // Both halves, and the second one is easy to forget: a write in flight
+        // when the socket drops has to be reported *now* (its bytes are safe,
+        // but the user must know they did not land), and an edit that failed
+        // while the link was down has to be pushed when it comes back — the
+        // user already saved it once, and asking them to notice a missed
+        // notification and save again is not a recovery story.
+        if let reason = unreachableReason() {
+            for watch in writeBacks { watch.connectionUnreachable(reason) }
+        } else {
+            for watch in writeBacks { watch.connectionReturned() }
+        }
     }
 
     /// A transfer cannot survive the socket under it. Failing here rather than
@@ -550,6 +561,12 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             client.send(.fsCancel(transfer: fetch.transfer))
             fetch.fail("this mirror is closed")
         }
+        // Every watch stops here — this tab is the only thing that could push a
+        // save, and a dispatch source outliving it would be a leak watching for
+        // nobody. A copy the user has edited is rescued and reported rather
+        // than deleted; one they have not is swept up.
+        for watch in writeBacks { endWatch(watch, closing: true) }
+        writeBacks.removeAll()
         controller.close()
         panesByPeerID.removeAll()
         statusOverlay?.removeFromSuperview()
@@ -638,15 +655,35 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
             fetch.begin(size: size)
             return
-        case .fsEnd(let transfer):
-            guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
-            pendingFetch = nil
-            fetch.finish()
+        case .fsAck(let transfer, let bytes):
+            // A write-back's window. Broadcast rather than looked up: each
+            // watch ignores a transfer that is not its own, and one socket
+            // carries every mirrored tab of this peer.
+            for watch in writeBacks { watch.acknowledged(transfer: transfer, bytes: bytes) }
+            return
+        case .fsEnd(let transfer, let identity):
+            // `fs-end` now answers BOTH directions — a fetch finishing, and a
+            // write-back landing. Getting this wrong in either direction is the
+            // sibling-path mistake this feature has made eight times: a
+            // write-back whose `fs-end` was swallowed here would leave the user
+            // told nothing and the watch waiting forever.
+            if let fetch = pendingFetch, fetch.transfer == transfer {
+                pendingFetch = nil
+                fetch.finish(announced: identity)
+                return
+            }
+            for watch in writeBacks { watch.completed(transfer: transfer, identity: identity) }
             return
         case .fsError(let transfer, let text):
-            guard let fetch = pendingFetch, fetch.transfer == transfer else { return }
-            pendingFetch = nil
-            fetch.fail(text.isEmpty ? "\(peerName) could not read it" : text)
+            if let fetch = pendingFetch, fetch.transfer == transfer {
+                pendingFetch = nil
+                fetch.fail(text.isEmpty ? "\(peerName) could not read it" : text)
+                return
+            }
+            for watch in writeBacks {
+                watch.failed(transfer: transfer,
+                             message: text.isEmpty ? "\(peerName) refused the write" : text)
+            }
             return
         case .hello(_, _, let features):
             // Recorded, not acted on: a fetch may be requested long after the
@@ -770,21 +807,170 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             return
         }
         let transfer = RemoteFileTransfer.newTransferID()
+        let directory = PeerFileFetch.temporaryDirectory(peerName: peerName,
+                                                         transfer: transfer)
         let fetch = PeerFileFetch(
             transfer: transfer, path: path,
-            directory: PeerFileFetch.temporaryDirectory(peerName: peerName,
-                                                        transfer: transfer),
+            directory: directory,
             progress: progress,
             completion: { [weak self] result in
                 // The one place the fetch is forgotten on every ending,
                 // including the ones this object did not initiate.
                 if self?.pendingFetch?.transfer == transfer { self?.pendingFetch = nil }
+                // And the one place a copy of a peer's file comes into
+                // existence — so watching it for saves is wired HERE rather
+                // than at any of the callers, and no future door that fetches a
+                // file can forget to. Before `completion`, so the caller that
+                // hands the file to an editor cannot beat the watch to it.
+                if case .file(let url) = result {
+                    self?.beginWatching(localURL: url, peerPath: path, directory: directory)
+                }
                 completion(result)
             })
         pendingFetch = fetch
         lastFetchProgressBytes = 0
         client.send(.fsRead(transfer: transfer, path: path))
         scheduleFetchStallCheck(transfer: transfer)
+    }
+
+    // MARK: - Pushing an edit back
+
+    /// The copies of this peer's files that this tab is watching for saves.
+    ///
+    /// One per *fetch*, not one per path: fetching the same file twice really
+    /// does produce two copies (two transfer directories, two editor windows),
+    /// and quietly dropping the older watch would mean a save in the window the
+    /// user still has open going nowhere. Both are watched; the conflict rule
+    /// is what keeps the second save from destroying the first one's result,
+    /// and it says so out loud.
+    private var writeBacks: [PeerFileWriteBack] = []
+
+    /// How a watch is made. A seam: a test drives the filesystem by hand rather
+    /// than waiting on a real kqueue, which is the only way the events that
+    /// matter (a save, a bare `touch`, the file being deleted) can be produced
+    /// deterministically and without a sleep.
+    var makeFileWatcher: FileChangeWatcherMaking = {
+        DirectoryChangeWatcher(directory: $0, onChange: $1)
+    }
+
+    /// Where a write-back's outcome goes beyond this tab's own status strip —
+    /// `AppDelegate` posts a notification, because the user is in their editor
+    /// and not looking at the mirrored tab when their save fails.
+    var onWriteBackReport: ((PeerWriteBackReport) -> Void)?
+
+    /// See `PeerFileWriteBack.settleDelay`. Tests drive this in milliseconds;
+    /// nothing else writes it.
+    var writeBackSettleDelay: TimeInterval = 0.4
+
+    /// See `PeerFileWriteBack.stallTimeout`. Tests drive this in milliseconds;
+    /// nothing else writes it.
+    var writeBackStallTimeout: TimeInterval = 20
+
+    /// Where an edit that never reached the peer is copied to when this tab
+    /// closes. Nil is `QuikPaths.rescuedPeerEdits()`, the real location; a test
+    /// points it at a temp directory so no suite can ever write into the user's
+    /// own Application Support.
+    var writeBackRescueRoot: URL?
+
+    /// Whether an edited copy is being watched — the fact `close()` acts on and
+    /// the tests assert.
+    var watchedFileCount: Int { writeBacks.count }
+
+    /// Begins watching a freshly fetched copy. Called from the one place a
+    /// fetch can produce a file, so no door that opens a peer's file can
+    /// forget it.
+    private func beginWatching(localURL: URL, peerPath: String, directory: URL) {
+        // Read from the file as it now sits on disk rather than carried out of
+        // the fetch: this is what the write-back will be comparing against, and
+        // it should be the truth about the bytes the editor is opening.
+        guard let identity = RemoteFileTransfer.identity(ofFileAt: localURL.path) else { return }
+        let watch = PeerFileWriteBack(
+            localURL: localURL, peerPath: peerPath, directory: directory, peerName: peerName,
+            peerIdentity: identity,
+            send: { [weak self] message in self?.client.send(message) },
+            sendChunk: { [weak self] payload in
+                // The same channel a fetch's chunks arrive on, framed by the
+                // transport exactly as they are on the peer.
+                self?.client.sendBinary(streamId: RemoteBinaryChannel.file, payload)
+            },
+            refusal: { [weak self] in
+                guard let self else { return "this mirror is closed" }
+                return self.writeBackRefusal()
+            },
+            report: { [weak self] report in self?.report(writeBack: report) },
+            onEnded: { [weak self] watch in self?.forget(watch) },
+            makeWatcher: makeFileWatcher)
+        watch.settleDelay = writeBackSettleDelay
+        watch.stallTimeout = writeBackStallTimeout
+        writeBacks.append(watch)
+        watch.start()
+    }
+
+    /// Why an edit cannot go back right now, or nil when it can.
+    ///
+    /// Both gates, in the order that produces the more useful sentence: a
+    /// connection that is down makes the capability question moot (see
+    /// `statusLine`), and a peer that never advertised `fs-write` can never
+    /// take one however healthy the link is.
+    private func writeBackRefusal() -> String? {
+        if let reason = unreachableReason() { return reason }
+        return featureRefusal(RemoteFeature.fsWrite)
+    }
+
+    /// The watch found its file gone — the user deleted the copy. Nothing to
+    /// push and nothing to lose, so the directory goes with it.
+    private func forget(_ watch: PeerFileWriteBack) {
+        writeBacks.removeAll { $0 === watch }
+        try? FileManager.default.removeItem(at: watch.directory)
+    }
+
+    /// Ends one watch. `closing` is the tab going away, which is the one case
+    /// where an unpushed edit has to be **rescued**: this tab was the only
+    /// thing that could ever have delivered it, and the temp copy it lives in
+    /// is under a directory the system sweeps.
+    private func endWatch(_ watch: PeerFileWriteBack, closing: Bool) {
+        let dirty = watch.hasUnpushedEdit
+        watch.stop()
+        guard dirty else {
+            // Untouched (or already delivered): the copy is litter, not work.
+            try? FileManager.default.removeItem(at: watch.directory)
+            return
+        }
+        let rescued = PeerEditRescue.rescue(watch.localURL, peerName: peerName,
+                                            at: writeBackRescueRoot)
+        report(writeBack: .refused(
+            name: watch.localURL.lastPathComponent, peer: peerName,
+            reason: closing
+                ? "the mirrored tab closed before this edit reached \(peerName)"
+                : "this edit never reached \(peerName)",
+            localPath: (rescued ?? watch.localURL).path))
+        // The temp copy is deliberately NOT deleted even once it is rescued:
+        // the editor still has that path open, and pulling a file out from
+        // under an open document is its own way of losing an edit.
+    }
+
+    /// The sentence a person reads, as a pure function so what they are told is
+    /// testable without a peer, a watcher or a notification centre.
+    static func writeBackSentence(_ report: PeerWriteBackReport) -> String {
+        switch report {
+        case .saved(let name, let peer):
+            return "Saved \(name) to \(peer)."
+        case .refused(let name, let peer, let reason, let localPath):
+            return "\(name) was NOT saved to \(peer): \(reason). "
+                + "Your edited copy is at \(localPath)"
+        }
+    }
+
+    private func report(writeBack report: PeerWriteBackReport) {
+        let sentence = Self.writeBackSentence(report)
+        if case .refused = report {
+            // On the strip as well as in a notification: the strip is where
+            // this tab explains itself, and a notification can be missed.
+            actionRefusal = sentence
+            refreshStatusLine()
+            NSLog("QuikTerm peer: %@", sentence)
+        }
+        onWriteBackReport?(report)
     }
 
     /// Stops the fetch and tells the peer to stop sending. Idempotent.

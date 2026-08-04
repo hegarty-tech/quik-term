@@ -49,20 +49,54 @@ final class PeerFileFetchTests: XCTestCase {
         XCTAssertEqual(reports.last?.fraction, 1)
     }
 
-    /// **The interim safety rule.** Piece 2 removes this; until then the copy
-    /// is read-only at the filesystem level, so an editor refuses the save out
-    /// loud rather than writing it somewhere nobody will look.
-    func testTheFinishedCopyIsReadOnlyOnDisk() throws {
+    /// **The interim safety rule, now retired.** Until `fs-write` existed the
+    /// copy was chmod 0444 so an editor would refuse a save that could not go
+    /// anywhere. The edit now goes back to the peer, so read-only would be the
+    /// trap instead — the editor refusing a save this build can deliver.
+    func testTheFinishedCopyIsWritableSoTheUserCanEditIt() throws {
         let fetch = makeFetch()
         fetch.begin(size: 2)
         fetch.write(Data("hi".utf8))
         fetch.finish()
 
         let url = try XCTUnwrap(producedURL)
-        let mode = try XCTUnwrap(
-            FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)
-        XCTAssertEqual(mode.int16Value & 0o222, 0, "no write bit for anyone")
-        XCTAssertFalse(FileManager.default.isWritableFile(atPath: url.path))
+        XCTAssertTrue(FileManager.default.isWritableFile(atPath: url.path))
+        try Data("ho".utf8).write(to: url)
+        XCTAssertEqual(try Data(contentsOf: url), Data("ho".utf8))
+    }
+
+    /// The identity of what arrived, which is the whole of the conflict rule's
+    /// input: a later `fs-write` claims to be replacing exactly this.
+    func testAFinishedFetchKnowsTheDigestOfWhatArrived() throws {
+        let fetch = makeFetch()
+        fetch.begin(size: 6)
+        fetch.write(Data("abc".utf8))
+        fetch.write(Data("def".utf8))
+        fetch.finish()
+
+        XCTAssertEqual(fetch.identity,
+                       PeerFileIdentity(size: 6,
+                                        digest: RemoteFileTransfer.digest(of: Data("abcdef".utf8))))
+    }
+
+    /// The peer said what it sent; if that is not what landed, keep nothing.
+    /// The count matching says only that the right *number* of bytes arrived,
+    /// and this copy is about to be edited and pushed back over a real file.
+    func testBytesThatDisagreeWithTheAnnouncedDigestAreNotKept() {
+        let fetch = makeFetch()
+        fetch.begin(size: 3)
+        fetch.write(Data("abc".utf8))
+
+        fetch.finish(announced: PeerFileIdentity(
+            size: 3, digest: RemoteFileTransfer.digest(of: Data("xyz".utf8))))
+
+        guard case .failed(let reason) = results.first else {
+            return XCTFail("a mismatched digest must not complete: \(results)")
+        }
+        XCTAssertTrue(reason.contains("arrived differently"), reason)
+        XCTAssertNil(producedURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path),
+                       "and nothing is left on disk")
     }
 
     /// Nothing partial is ever presented as complete: the bytes live in a
@@ -210,6 +244,10 @@ final class MirroredFileFetchTests: XCTestCase {
             makePane: { _ in
                 PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
             })
+        // No real kqueue in a unit suite — see `PeerFileWriteBackTests`, which
+        // is where the watch itself is the subject.
+        host.makeFileWatcher = FakeFileWatcher.factory()
+        host.writeBackSettleDelay = 0.01
         // The greeting a live peer sends, which is what makes `fs-read`
         // sendable at all.
         host.deliver(peerMessage: .hello(version: 2, leaderKey: "ctrl+b",
@@ -267,7 +305,7 @@ final class MirroredFileFetchTests: XCTestCase {
         host.deliver(peerMessage: .fsBegin(transfer: transfer,
                                            path: "/peer/src/notes.md", size: 5))
         host.deliver(fileChunk: transfer, Data("hello".utf8))
-        host.deliver(peerMessage: .fsEnd(transfer: transfer))
+        host.deliver(peerMessage: .fsEnd(transfer: transfer, identity: nil))
 
         let url = try XCTUnwrap(producedURL)
         XCTAssertEqual(try Data(contentsOf: url), Data("hello".utf8))
@@ -309,7 +347,7 @@ final class MirroredFileFetchTests: XCTestCase {
         host.deliver(peerMessage: .fsBegin(transfer: transfer, path: "/p", size: 4))
 
         host.deliver(fileChunk: transfer &+ 1, Data("nope".utf8))
-        host.deliver(peerMessage: .fsEnd(transfer: transfer &+ 1))
+        host.deliver(peerMessage: .fsEnd(transfer: transfer &+ 1, identity: nil))
 
         XCTAssertTrue(acks.isEmpty)
         XCTAssertTrue(results.isEmpty, "someone else's transfer is not this one's answer")

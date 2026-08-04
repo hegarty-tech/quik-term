@@ -48,6 +48,7 @@ final class QuikPathsTests: XCTestCase {
             QuikPaths.commandStore(environment: scratch),
             QuikPaths.savedTabStore(environment: scratch),
             QuikPaths.sshSupport(environment: scratch),
+            QuikPaths.rescuedPeerEdits(environment: scratch),
             QuikPaths.controlSocket(environment: scratch),
             QuikPaths.crashLog(environment: scratch),
         ]
@@ -70,6 +71,8 @@ final class QuikPathsTests: XCTestCase {
         XCTAssertEqual(QuikPaths.savedTabStore(environment: scratch).path,
                        support + "/saved-tabs.json")
         XCTAssertEqual(QuikPaths.sshSupport(environment: scratch).path, support + "/ssh")
+        XCTAssertEqual(QuikPaths.rescuedPeerEdits(environment: scratch).path,
+                       support + "/unsaved-peer-edits")
         XCTAssertEqual(QuikPaths.controlSocket(environment: scratch).path,
                        support + "/control.sock")
         XCTAssertEqual(QuikPaths.crashLog(environment: scratch).path, support + "/crash.log")

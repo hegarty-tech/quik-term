@@ -243,6 +243,21 @@ public enum QuikPaths {
         URL(fileURLWithPath: controlSocketPath(home: home(environment: environment)))
     }
 
+    /// Edits to a *peer's* file that could not be pushed back to it.
+    ///
+    /// The temp copy an `fs-read` produces is where the user's editor works,
+    /// and the mirrored tab is what pushes their saves back. When that tab
+    /// closes (or the app quits, or the peer refuses) with an edit still
+    /// unsent, the bytes are copied here — somewhere the user owns and nothing
+    /// sweeps — and the message telling them the save failed names the copy.
+    /// See `PeerEditRescue`.
+    public static func rescuedPeerEdits(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        applicationSupport(environment: environment)
+            .appendingPathComponent("unsaved-peer-edits", isDirectory: true)
+    }
+
     public static func crashLog(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {

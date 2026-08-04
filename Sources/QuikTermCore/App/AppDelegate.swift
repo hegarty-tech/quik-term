@@ -428,6 +428,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                     self?.makeTerminalPane(cwd: nil, remoteSocketPath: socketPath)
                         ?? RemoteTabHost.PlaceholderPaneView()
                 })
+            // What happens to a save the user made in an editor. A banner, not
+            // just the tab's status strip: when a write-back fails the user is
+            // looking at their editor — which believes it saved — and not at a
+            // mirrored tab that may not even be the front one. The message
+            // names where their bytes are.
+            opened.host.onWriteBackReport = { [weak self] report in
+                guard let self, case .refused = report else { return }
+                self.notificationPoster.post(
+                    title: "QuikTerm: edit not saved to \(peer.name)",
+                    body: RemoteTabHost.writeBackSentence(report), tabID: nil)
+            }
             return (opened.host, opened.tab)
         }
         return (made.host, made.extra)

@@ -793,6 +793,11 @@ final class PeerFsRoutingTests: XCTestCase {
             return (opened.host, opened.tab)
         }
         host = made.host
+        // No real kqueue in a unit suite: a fetch now starts a watch on the
+        // copy, and a dispatch source firing on a shared temp directory during
+        // an unrelated test is a flake waiting to happen.
+        host.makeFileWatcher = FakeFileWatcher.factory()
+        host.writeBackSettleDelay = 0.01
         return try XCTUnwrap(clients.first, "the registry never built a connection")
     }
 
@@ -877,11 +882,59 @@ final class PeerFsRoutingTests: XCTestCase {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
         XCTAssertEqual(try Data(contentsOf: url), bytes, "every byte, in order")
-        XCTAssertFalse(FileManager.default.isWritableFile(atPath: url.path),
-                       "read-only until piece 2 can push edits back")
+        XCTAssertTrue(FileManager.default.isWritableFile(atPath: url.path),
+                      "writable, because a save now goes back to the peer")
         XCTAssertGreaterThan(client.sent.filter {
             if case .fsAck = $0 { return true } else { return false }
         }.count, 1, "a file bigger than the window is acknowledged as it goes")
+    }
+
+    /// And back again, through the same registry: an edit to the copy reaches
+    /// the peer's file.
+    ///
+    /// **This is the test that catches the missing route.** The peer's `fs-ack`
+    /// is what reopens the sender's window, and it travels the same fan-out as
+    /// `fs-listing` and `fs-end`. Left off `PeerConnections`' forwarding list —
+    /// which is exactly the sibling this feature has dropped before — every
+    /// write-back larger than one window stops dead with no error anywhere.
+    func testAnEditGoesBackThroughTheRealRoutingIncludingItsAcks() throws {
+        let client = try openMirror()
+        drainMain()
+        let bytes = Data((0..<(6 * RemoteFileTransfer.chunkBytes)).map { UInt8($0 % 251) })
+        client.fsFiles["/peer/src/big.md"] = bytes
+        var results: [PeerFetchResult] = []
+        let arrived = expectation(description: "the file arrived")
+        host.fetchPeerFile(path: "/peer/src/big.md", progress: { _ in }) {
+            results.append($0)
+            arrived.fulfill()
+        }
+        wait(for: [arrived], timeout: 5)
+        guard case .file(let url) = results.first else {
+            return XCTFail("expected a local copy, got \(results)")
+        }
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        var reports: [PeerWriteBackReport] = []
+        host.onWriteBackReport = { reports.append($0) }
+
+        let edited = Data((0..<(5 * RemoteFileTransfer.chunkBytes)).map { UInt8($0 % 97) })
+        try edited.write(to: url)
+        FakeFileWatcher.made.last?.fire()
+        // Every ack takes the registry's main hop, and a file this size needs
+        // many of them. Polled to a deadline rather than drained a fixed number
+        // of times — the test may not hang, and it may not guess either.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, reports.isEmpty {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        XCTAssertEqual(client.fsFiles["/peer/src/big.md"], edited,
+                       "a file several windows long made it the whole way back")
+        XCTAssertEqual(reports.count, 1)
+        guard case .saved = reports.first else {
+            return XCTFail("expected a save, got \(reports)")
+        }
     }
 
     /// The peer's refusal reaches the mirror that asked, rather than being

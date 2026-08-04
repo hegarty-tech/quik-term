@@ -18,7 +18,9 @@ struct PeerFetchProgress: Equatable {
 /// the same reason: every failure here is a sentence to put in front of the
 /// user, and cancellation is not a failure at all.
 enum PeerFetchResult: Equatable {
-    /// A local temp copy of the peer's file, read-only. See `finish`.
+    /// A local temp copy of the peer's file. **Writable**: the user is meant
+    /// to edit it, and `PeerFileWriteBack` pushes what they save back to the
+    /// peer. See `finish`.
     case file(URL)
     case failed(String)
     /// The user asked to stop. Nothing is left on disk.
@@ -37,12 +39,13 @@ enum PeerFetchResult: Equatable {
 /// reason. So a transfer that dies half-way leaves no file at all, rather than
 /// a truncated one the user would open and believe.
 ///
-/// **Piece 2 (`fs-write`) is this run backwards**: it will watch the file this
-/// class produced, and push edits back to `path` on the peer. The two things
-/// it needs are already here and deliberately kept — `path` (the peer's own
+/// **`fs-write` is this run backwards**: `PeerFileWriteBack` watches the file
+/// this class produced and pushes edits back to `path` on the peer. The two
+/// things it needs are here and deliberately kept — `path` (the peer's own
 /// spelling, which is what an edit must be written back to) and the
 /// one-directory-per-transfer layout (so a watcher has exactly one file to
-/// watch and cannot be confused by a sibling fetch).
+/// watch and cannot be confused by a sibling fetch) — plus `identity`, the
+/// digest of what arrived, which is what the write-back claims to be replacing.
 final class PeerFileFetch {
     /// This exchange's id on the wire.
     let transfer: UInt32
@@ -59,6 +62,17 @@ final class PeerFileFetch {
     private(set) var received = 0
     private(set) var expected: Int?
     private var done = false
+    /// Hashed as the chunks land, in the write this class was making anyway.
+    private var running = RemoteFileTransfer.RunningDigest()
+
+    /// What arrived, once it has. Nil until `finish()` has completed one.
+    ///
+    /// **This is what a later `fs-write` claims to be replacing** — the peer
+    /// checks the file it still has against exactly this before it overwrites
+    /// anything. It is computed *here*, from the bytes that actually landed,
+    /// rather than trusted from the peer's own `fs-end`: what matters is the
+    /// identity of the copy the user is about to edit.
+    private(set) var identity: PeerFileIdentity?
 
     /// Where a fetched file is put: one directory per transfer, under the
     /// peer's name, under the system temp dir.
@@ -150,12 +164,14 @@ final class PeerFileFetch {
             return 0
         }
         received += bytes.count
+        running.update(bytes)
         progress(PeerFetchProgress(received: received, total: expected))
         return bytes.count
     }
 
-    /// The peer says that is all of it.
-    func finish() {
+    /// The peer says that is all of it. `announced` is the identity the peer's
+    /// `fs-end` carried, or nil from a build that does not send one.
+    func finish(announced: PeerFileIdentity? = nil) {
         guard !done else { return }
         guard let expected, let partURL, let handle else {
             fail("the transfer ended before it began")
@@ -166,26 +182,36 @@ final class PeerFileFetch {
                  + "\(RemoteFileTransfer.describe(bytes: expected)) arrived")
             return
         }
+        let arrived = PeerFileIdentity(size: received, digest: running.finish())
+        // A free integrity check, and not a theoretical one: the count matching
+        // says only that the right *number* of bytes arrived, and this feature
+        // now hands the result to an editor and later pushes it back over a
+        // file the user cares about. If the two ends disagree about what was
+        // sent, the honest answer is to keep nothing.
+        if let announced, announced != arrived {
+            let sent = RemoteFileTransfer.describe(bytes: announced.size)
+            fail("\(path) arrived differently from the \(sent) that was sent "
+                 + "— nothing was kept")
+            return
+        }
         try? handle.close()
         self.handle = nil
         let final = directory.appendingPathComponent(Self.localName(for: path))
         do {
             try? FileManager.default.removeItem(at: final)
             try FileManager.default.moveItem(at: partURL, to: final)
-            // TEMPORARY — **piece 2 (`fs-write`) removes this.** Until edits
-            // can be pushed back to the peer, a writable copy is a trap: the
-            // user edits it, saves, and the save lands in a temp directory
-            // nobody will ever look at while the peer's file is untouched.
-            // Read-only at the *filesystem* level, not merely in the UI, so
-            // the editor refuses the save out loud instead of discarding the
-            // work quietly.
-            try FileManager.default.setAttributes([.posixPermissions: 0o444],
-                                                  ofItemAtPath: final.path)
+            // **Writable, deliberately.** Until `fs-write` existed this was
+            // chmod 0444, because a writable copy the user could edit and save
+            // into a temp directory nobody looks at was a trap. The edit now
+            // goes back to the peer (`PeerFileWriteBack`), so read-only would
+            // be the trap instead: the editor would refuse a save this build
+            // is perfectly able to deliver.
         } catch {
             fail("could not finish the local copy: \(error.localizedDescription)")
             return
         }
         done = true
+        identity = arrived
         completion(.file(final))
     }
 

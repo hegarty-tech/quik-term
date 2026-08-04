@@ -438,7 +438,12 @@ final class PeerConnections {
                     guard let self else { return }
                     for host in self.hosts(key: key) { host.deliver(peerMessage: message) }
                 }
-            case .fsListing, .error, .fsBegin, .fsEnd, .fsError:
+            // `fsAck` belongs in this list for the `fs-write` direction and is
+            // exactly the sibling this feature has dropped before: without it
+            // the peer's acks never reach the mirror, the send window never
+            // reopens, and every write-back larger than 128 KB stops dead at
+            // the first window with no error anywhere.
+            case .fsListing, .error, .fsBegin, .fsEnd, .fsError, .fsAck:
                 DispatchQueue.main.async {
                     guard let self else { return }
                     for host in self.hosts(key: key) { host.deliver(peerMessage: message) }

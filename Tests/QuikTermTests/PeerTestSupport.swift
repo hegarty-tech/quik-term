@@ -233,6 +233,22 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// mid-transfer because the real one does.
     private var fileSends: [UInt32: PeerFileSend] = [:]
 
+    /// Writes this peer is currently receiving, driven by the real
+    /// `PeerFileReceive` for the same reason.
+    private var fileReceives: [UInt32: PeerFileReceive] = [:]
+
+    /// Set to make every `fs-write` fail with this message — the peer that is
+    /// up, answering, and saying no (a read-only volume, a full disk).
+    var fsWriteRefusal: String?
+
+    /// Whether this peer is holding a staging write. "Cancelling actually
+    /// stopped it", from the write side.
+    var hasOpenWrite: Bool { !fileReceives.isEmpty }
+
+    /// Whether a write ever *touched* `fsFiles` — the atomicity assertion's
+    /// other half: an interrupted write must not have replaced anything.
+    private(set) var committedWrites = 0
+
     /// Records, then answers as the peer would. `list`, `fs-list` and the
     /// transfer verbs are the client messages that have a reply, and a peer
     /// that is not up can send none of them.
@@ -262,17 +278,83 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
                 sendChunk: { [weak self] payload in
                     self?.fire(streamId: RemoteBinaryChannel.file, payload)
                 },
-                sendMessage: { [weak self] in self?.fire($0) },
+                signals: .answeringRead(transfer: transfer, path: path,
+                                        send: { [weak self] in self?.fire($0) }),
                 onFinished: { [weak self] id in self?.fileSends[id] = nil })
             fileSends[transfer] = sending
             sending.start()
+        case .fsWrite(let transfer, let path, let size, let expect):
+            startWrite(transfer: transfer, path: path, size: size, expect: expect)
         case .fsAck(let transfer, let bytes):
             fileSends[transfer]?.acknowledged(bytes)
         case .fsCancel(let transfer):
             fileSends.removeValue(forKey: transfer)?.cancel()
+            fileReceives.removeValue(forKey: transfer)?.cancel()
         default:
             break
         }
+    }
+
+    /// The client's chunks. A binary frame is `[channel][bytes]` in this
+    /// direction too, and the file channel is the only non-pane one.
+    override func sendBinary(streamId: UInt8, _ data: Data) {
+        super.sendBinary(streamId: streamId, data)
+        guard live, streamId == RemoteBinaryChannel.file,
+              let chunk = RemoteFileTransfer.decodeChunk(data) else { return }
+        fileReceives[chunk.transfer]?.deliver(chunk.bytes)
+    }
+
+    /// `RemoteBroker.Connection.startFileWrite`, modelled: every refusal it
+    /// makes, in the order it makes them, so a test can produce each one.
+    private func startWrite(transfer: UInt32, path: String, size: Int,
+                            expect: PeerFileIdentity?) {
+        guard fileSends[transfer] == nil, fileReceives[transfer] == nil else {
+            fire(.fsError(transfer: transfer,
+                          message: "transfer \(transfer) is already in flight"))
+            return
+        }
+        guard let expect else {
+            fire(.fsError(transfer: transfer,
+                          message: "fs-write must say what it expects to be replacing "
+                              + "— nothing was written"))
+            return
+        }
+        if let fsWriteRefusal {
+            fire(.fsError(transfer: transfer, message: fsWriteRefusal))
+            return
+        }
+        guard let bytes = fsFiles[path] else {
+            fire(.fsError(transfer: transfer, message: "\(path) is no longer there"))
+            return
+        }
+        guard PeerFileIdentity(size: bytes.count,
+                               digest: RemoteFileTransfer.digest(of: bytes)) == expect else {
+            fire(.fsError(transfer: transfer,
+                          message: "\(path) has changed since it was fetched "
+                              + "— it was NOT overwritten"))
+            return
+        }
+        let receiving = PeerFileReceive(
+            transfer: transfer, path: path, size: size,
+            sink: ScriptedSink(expect: expect, install: { [weak self] staged in
+                guard let self else { return }
+                // Re-checked at commit, exactly as `PeerDiskFile.openForWrite`
+                // does, so a test that changes the file MID-transfer produces
+                // the same refusal production would.
+                let now = self.fsFiles[path]
+                guard let now, PeerFileIdentity(
+                    size: now.count, digest: RemoteFileTransfer.digest(of: now)) == expect else {
+                    throw ControlFailure(code: .badRequest,
+                                         message: "\(path) changed while your edit was being sent "
+                                             + "— it was NOT overwritten")
+                }
+                self.fsFiles[path] = staged
+                self.committedWrites += 1
+            }),
+            sendMessage: { [weak self] in self?.fire($0) },
+            onFinished: { [weak self] id in self?.fileReceives[id] = nil })
+        fileReceives[transfer] = receiving
+        receiving.start()
     }
 
     /// Whether this peer still has a transfer open — the assertion behind
@@ -307,6 +389,15 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// what the app already knew.
     func peerWentAway(retryingIn seconds: Double = 4) {
         live = false
+        // A dropped socket takes this connection's transfers with it, in BOTH
+        // directions — `RemoteBroker.Connection.closed` calls
+        // `cancelAllTransfers`, which unlinks every staging file. Modelling
+        // only the state push would leave a write that "survived" its own
+        // connection, which is the one thing a real peer cannot do.
+        for sending in fileSends.values { sending.cancel() }
+        fileSends.removeAll()
+        for receiving in fileReceives.values { receiving.cancel() }
+        fileReceives.removeAll()
         fire(.retrying(after: seconds))
     }
 
@@ -370,6 +461,65 @@ final class DataFileReader: PeerFileReading {
     }
 
     func close() { closed = true }
+}
+
+/// A `PeerFileWriting` that stages in memory and installs through a closure.
+///
+/// **It can refuse at commit**, which is the whole point: the property under
+/// test is that an interrupted or refused write leaves the destination
+/// untouched, and a sink that could only succeed would assert nothing.
+final class ScriptedSink: PeerFileWriting {
+    private(set) var staged = Data()
+    private(set) var discarded = false
+    private(set) var committed = false
+    private let expect: PeerFileIdentity
+    private let install: (Data) throws -> Void
+    /// Throw on the Nth `write` — the disk filling up half-way.
+    var throwAfter: Int?
+
+    init(expect: PeerFileIdentity, install: @escaping (Data) throws -> Void) {
+        self.expect = expect
+        self.install = install
+    }
+
+    struct Full: Error {}
+
+    func write(_ bytes: Data) throws {
+        if let throwAfter, staged.count >= throwAfter { throw Full() }
+        staged.append(bytes)
+    }
+
+    func commit(digest: String) throws -> PeerFileIdentity {
+        try install(staged)
+        committed = true
+        return PeerFileIdentity(size: staged.count, digest: digest)
+    }
+
+    func discard() { discarded = true }
+}
+
+/// A `FileChangeWatching` a test can fire by hand. No kqueue, no sleep, and no
+/// dependence on how quickly the filesystem gets round to telling anyone.
+final class FakeFileWatcher: FileChangeWatching {
+    private(set) var stopped = false
+    var onChange: (() -> Void)?
+
+    /// Every watcher this factory made, so a test can assert that closing a
+    /// tab stopped them rather than leaking a dispatch source per file.
+    static var made: [FakeFileWatcher] = []
+
+    static func factory() -> FileChangeWatcherMaking {
+        made = []
+        return { _, onChange in
+            let watcher = FakeFileWatcher()
+            watcher.onChange = onChange
+            made.append(watcher)
+            return watcher
+        }
+    }
+
+    func fire() { onChange?() }
+    func stop() { stopped = true }
 }
 
 /// Records what the controller asked the app layer to build, so the

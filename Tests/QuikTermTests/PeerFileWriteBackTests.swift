@@ -1,0 +1,600 @@
+import AppKit
+import XCTest
+import QuikTermControl
+@testable import QuikTermCore
+
+/// A mirrored tab that fetches one of the peer's files, watches the copy, and
+/// pushes what the user saves back — end to end, through the real sender, the
+/// real receiver and the real conflict rule.
+///
+/// The filesystem is driven by hand (`FakeFileWatcher`) rather than by a real
+/// kqueue: the events that matter — a save, a bare touch, the file being
+/// deleted — are then produced deterministically, and no test here waits on
+/// anything but its own debounce.
+final class PeerFileWriteBackTests: XCTestCase {
+    private var tabManager: TabManager!
+    private var client: FakePeerConnection!
+    private var host: RemoteTabHost!
+    private var rescueRoot: URL!
+    private var reports: [PeerWriteBackReport] = []
+    private let peerPath = "/peer/src/notes.md"
+    private let original = Data("the peer's original notes\n".utf8)
+
+    override func setUp() {
+        super.setUp()
+        rescueRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-rescue-\(UUID().uuidString)", isDirectory: true)
+        reports = []
+        tabManager = TabManager(viewFactory: { _ in
+            PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+        })
+        client = FakePeerConnection()
+        // Non-nil, so the modelled socket comes up and greets: an ungreeted
+        // peer refuses every gated verb, which is a different test.
+        client.peerTabs = []
+        client.fsFiles[peerPath] = original
+        host = RemoteTabHost.openTab(
+            in: tabManager, client: client, peerID: "peer-1", peerName: "studio",
+            peerTabID: "@1", peerTabTitle: nil,
+            makePane: { _ in
+                PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+            }).host
+        host.makeFileWatcher = FakeFileWatcher.factory()
+        host.writeBackSettleDelay = 0.01
+        host.writeBackRescueRoot = rescueRoot
+        host.onWriteBackReport = { [weak self] in self?.reports.append($0) }
+        // The routing `PeerConnections` does in production, minus its main hop.
+        client.onMessage = { [weak host] in host?.deliver(peerMessage: $0) }
+        client.onBinary = { [weak host] channel, data in
+            guard channel == RemoteBinaryChannel.file,
+                  let chunk = RemoteFileTransfer.decodeChunk(data) else { return }
+            host?.deliver(fileChunk: chunk.transfer, chunk.bytes)
+        }
+        client.onStateChange = { [weak host] in host?.showConnectionState($0) }
+        client.start()
+    }
+
+    override func tearDown() {
+        host?.close()
+        host = nil
+        client = nil
+        tabManager = nil
+        if let rescueRoot { try? FileManager.default.removeItem(at: rescueRoot) }
+        rescueRoot = nil
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    /// Fetches the peer's file and answers the local copy. Every hop the fake
+    /// peer makes is synchronous, so this returns with the file on disk.
+    @discardableResult
+    private func fetchTheFile(file: StaticString = #filePath, line: UInt = #line) throws -> URL {
+        var results: [PeerFetchResult] = []
+        host.fetchPeerFile(path: peerPath, progress: { _ in }, completion: { results.append($0) })
+        guard case .file(let url) = results.first else {
+            XCTFail("expected a local copy, got \(results)", file: file, line: line)
+            throw Skip()
+        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        return url
+    }
+
+    private struct Skip: Error {}
+
+    /// The user saved. Writes the bytes and rings the watcher, then waits out
+    /// the debounce — deadline-bounded, like everything else here.
+    private func save(_ bytes: Data, to url: URL) throws {
+        try bytes.write(to: url)
+        FakeFileWatcher.made.last?.fire()
+        settle()
+    }
+
+    private func settle() {
+        let done = expectation(description: "the save settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    private var writes: [(transfer: UInt32, path: String, size: Int, expect: PeerFileIdentity?)] {
+        client.sent.compactMap {
+            if case .fsWrite(let transfer, let path, let size, let expect) = $0 {
+                return (transfer, path, size, expect)
+            }
+            return nil
+        }
+    }
+    private var refusals: [PeerWriteBackReport] {
+        reports.filter { if case .refused = $0 { return true } else { return false } }
+    }
+    private var saves: [PeerWriteBackReport] {
+        reports.filter { if case .saved = $0 { return true } else { return false } }
+    }
+
+    // MARK: - The point of the whole feature
+
+    func testSavingTheLocalCopyPushesItBackToThePeer() throws {
+        let url = try fetchTheFile()
+        let edited = Data("the peer's notes, now edited here\n".utf8)
+
+        try save(edited, to: url)
+
+        XCTAssertEqual(client.fsFiles[peerPath], edited, "the peer's file is the user's edit")
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?.path, peerPath, "written to the PEER's spelling of it")
+        XCTAssertEqual(saves.count, 1)
+        XCTAssertEqual(refusals, [])
+    }
+
+    /// The expectation the write carries is the file as it was fetched — that
+    /// is the whole of the conflict rule's input.
+    func testTheWriteClaimsExactlyWhatWasFetched() throws {
+        let url = try fetchTheFile()
+
+        try save(Data("edited\n".utf8), to: url)
+
+        XCTAssertEqual(writes.first?.expect,
+                       PeerFileIdentity(size: original.count,
+                                        digest: RemoteFileTransfer.digest(of: original)))
+    }
+
+    /// A second save must not conflict with the *first save's own result*, and
+    /// it would if the expectation were not refreshed from the peer's answer.
+    func testASecondSaveSucceedsBecauseTheExpectationIsRefreshed() throws {
+        let url = try fetchTheFile()
+        try save(Data("first edit\n".utf8), to: url)
+
+        try save(Data("second edit\n".utf8), to: url)
+
+        XCTAssertEqual(client.fsFiles[peerPath], Data("second edit\n".utf8))
+        XCTAssertEqual(saves.count, 2)
+        XCTAssertEqual(refusals, [], "the second save must not conflict with the first")
+    }
+
+    /// A `touch`, an attribute change, or the arrival of our own write-back:
+    /// nothing that matters changed, so nothing goes on the wire.
+    func testAnEventThatChangedNothingIsNotPushed() throws {
+        _ = try fetchTheFile()
+
+        FakeFileWatcher.made.last?.fire()
+        settle()
+
+        XCTAssertTrue(writes.isEmpty, "a round trip per touch is not a feature")
+        XCTAssertEqual(reports, [])
+    }
+
+    /// A file bigger than one window: the peer's acks are what release the
+    /// rest, and without them the write stops dead at 128 KB with no error
+    /// anywhere.
+    func testAWriteBiggerThanOneWindowCompletes() throws {
+        let url = try fetchTheFile()
+        let big = Data((0..<(6 * RemoteFileTransfer.chunkBytes)).map { UInt8($0 % 251) })
+
+        try save(big, to: url)
+
+        XCTAssertEqual(client.fsFiles[peerPath], big)
+        XCTAssertEqual(saves.count, 1)
+    }
+
+    // MARK: - The conflict
+
+    /// Somebody edited the file at the peer's own desk while the user was
+    /// editing the copy. Neither edit may be destroyed.
+    func testAFileChangedOnThePeerIsNotClobberedAndBothCopiesSurvive() throws {
+        let url = try fetchTheFile()
+        let theirEdit = Data("edited at the peer's own desk\n".utf8)
+        client.fsFiles[peerPath] = theirEdit
+        let mine = Data("edited over here\n".utf8)
+
+        try save(mine, to: url)
+
+        XCTAssertEqual(client.fsFiles[peerPath], theirEdit, "the peer's file is NOT overwritten")
+        XCTAssertEqual(try Data(contentsOf: url), mine, "and the user's edit is still here")
+        guard case .refused(_, _, let reason, let localPath) = refusals.first else {
+            return XCTFail("a conflict must be reported, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("has changed"), reason)
+        XCTAssertEqual(localPath, url.path, "and the report names where the user's bytes are")
+    }
+
+    /// The peer said no for a reason of its own (read-only volume, full disk).
+    /// The bytes stay, the watch stays, and the next save tries again.
+    func testAPeerThatRefusesTheWriteIsReportedAndTheNextSaveRetries() throws {
+        let url = try fetchTheFile()
+        client.fsWriteRefusal = "read-only file system"
+
+        try save(Data("edit one\n".utf8), to: url)
+
+        XCTAssertEqual(refusals.count, 1)
+        XCTAssertEqual(client.fsFiles[peerPath], original)
+
+        client.fsWriteRefusal = nil
+        try save(Data("edit two\n".utf8), to: url)
+
+        XCTAssertEqual(client.fsFiles[peerPath], Data("edit two\n".utf8),
+                       "the watch survived the refusal")
+    }
+
+    // MARK: - Refusals before anything goes on the wire
+
+    func testAPeerThatNeverAdvertisedFsWriteIsRefusedWithoutSendingAnything() throws {
+        let url = try fetchTheFile()
+        host.peerFeatures = [RemoteFeature.fsRead]
+
+        try save(Data("edited\n".utf8), to: url)
+
+        XCTAssertTrue(writes.isEmpty, "nothing an older peer cannot decode goes on the wire")
+        guard case .refused(_, _, let reason, _) = refusals.first else {
+            return XCTFail("expected a refusal, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("older QuikTerm"), reason)
+        XCTAssertTrue(reason.contains("edited file"), reason)
+    }
+
+    func testADownConnectionIsRefusedAtOnceAndTheEditIsKept() throws {
+        let url = try fetchTheFile()
+        host.showConnectionState(.retrying(after: 4))
+
+        try save(Data("edited while the link was down\n".utf8), to: url)
+
+        XCTAssertTrue(writes.isEmpty)
+        guard case .refused(_, _, let reason, let localPath) = refusals.first else {
+            return XCTFail("expected a refusal, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("reconnecting to studio"), reason)
+        XCTAssertEqual(localPath, url.path)
+        XCTAssertEqual(try Data(contentsOf: url), Data("edited while the link was down\n".utf8))
+    }
+
+    /// And when the link comes back the edit goes, without the user having to
+    /// save again — they already did, and asking them to notice a missed
+    /// notification is not a recovery story.
+    func testTheConnectionReturningPushesTheEditThatCouldNotGo() throws {
+        let url = try fetchTheFile()
+        host.showConnectionState(.retrying(after: 4))
+        try save(Data("saved while offline\n".utf8), to: url)
+        XCTAssertTrue(writes.isEmpty)
+
+        host.showConnectionState(.live)
+        settle()
+
+        XCTAssertEqual(client.fsFiles[peerPath], Data("saved while offline\n".utf8))
+        XCTAssertEqual(saves.count, 1)
+    }
+
+    // MARK: - Lifecycle
+
+    /// The user deleted the copy. There are no bytes to push and none to lose,
+    /// so the watch ends and its directory goes with it.
+    func testDeletingTheLocalCopyEndsTheWatchAndSweepsUp() throws {
+        let url = try fetchTheFile()
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: url)
+
+        FakeFileWatcher.made.last?.fire()
+        settle()
+
+        XCTAssertEqual(host.watchedFileCount, 0)
+        XCTAssertTrue(FakeFileWatcher.made.allSatisfy(\.stopped), "no leaked watch")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertEqual(reports, [], "the user did it on purpose; there is nothing to say")
+    }
+
+    /// **The tab closing with an edit that never landed.** This tab was the
+    /// only thing that could ever have delivered it, and the temp directory it
+    /// lives in is swept by the system — so the bytes are copied somewhere the
+    /// user owns and the message names it.
+    func testClosingTheMirrorRescuesAnUnpushedEditAndStopsEveryWatcher() throws {
+        let url = try fetchTheFile()
+        client.fsWriteRefusal = "read-only file system"
+        let mine = Data("work that never reached the peer\n".utf8)
+        try save(mine, to: url)
+        reports = []
+
+        host.close()
+
+        XCTAssertTrue(FakeFileWatcher.made.allSatisfy(\.stopped), "no leaked dispatch source")
+        XCTAssertEqual(host.watchedFileCount, 0)
+        guard case .refused(_, _, let reason, let localPath) = refusals.first else {
+            return XCTFail("closing with an unpushed edit must be reported, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("closed before this edit reached studio"), reason)
+        XCTAssertTrue(localPath.hasPrefix(rescueRoot.path),
+                      "the bytes are somewhere the user owns: \(localPath)")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: localPath)), mine)
+        XCTAssertEqual(try Data(contentsOf: url), mine,
+                       "and the copy the editor still has open is left where it is")
+    }
+
+    /// The ordinary case: the user looked at the file and closed the tab.
+    /// Nothing to rescue, and nothing to leave lying around either.
+    func testClosingTheMirrorSweepsUpACopyTheUserNeverEdited() throws {
+        let url = try fetchTheFile()
+        let directory = url.deletingLastPathComponent()
+
+        host.close()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(reports, [], "nothing was lost, so nothing is said")
+        XCTAssertTrue(FakeFileWatcher.made.allSatisfy(\.stopped))
+    }
+
+    /// A copy whose edit DID land is not work — it is a duplicate of what the
+    /// peer already has.
+    func testClosingTheMirrorSweepsUpACopyWhoseEditLanded() throws {
+        let url = try fetchTheFile()
+        try save(Data("edited and delivered\n".utf8), to: url)
+        let directory = url.deletingLastPathComponent()
+        reports = []
+
+        host.close()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(reports, [])
+    }
+
+    /// The same file fetched twice really is two copies in two editor windows.
+    /// Both are watched — dropping the older watch would mean a save in the
+    /// window the user still has open going nowhere — and the conflict rule is
+    /// what keeps the second save from destroying the first one's result.
+    func testTheSameFileFetchedTwiceIsWatchedTwiceAndTheSecondSaveConflicts() throws {
+        let first = try fetchTheFile()
+        let second = try fetchTheFile()
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(host.watchedFileCount, 2)
+
+        try second.write(Data("from the second window\n".utf8))
+        FakeFileWatcher.made.last?.fire()
+        settle()
+        XCTAssertEqual(client.fsFiles[peerPath], Data("from the second window\n".utf8))
+
+        try first.write(Data("from the first window\n".utf8))
+        FakeFileWatcher.made.first?.fire()
+        settle()
+
+        XCTAssertEqual(client.fsFiles[peerPath], Data("from the second window\n".utf8),
+                       "the older window's stale expectation does not clobber the newer edit")
+        XCTAssertEqual(refusals.count, 1)
+        XCTAssertEqual(try Data(contentsOf: first), Data("from the first window\n".utf8),
+                       "and the first window's work is still on disk")
+    }
+
+    // MARK: - What the user reads
+
+    func testTheSentenceAlwaysNamesWhereTheBytesAre() {
+        XCTAssertEqual(
+            RemoteTabHost.writeBackSentence(.saved(name: "notes.md", peer: "studio")),
+            "Saved notes.md to studio.")
+        let refused = RemoteTabHost.writeBackSentence(
+            .refused(name: "notes.md", peer: "studio", reason: "it changed",
+                     localPath: "/tmp/x/notes.md"))
+        XCTAssertTrue(refused.contains("NOT saved to studio"), refused)
+        XCTAssertTrue(refused.contains("it changed"), refused)
+        XCTAssertTrue(refused.contains("/tmp/x/notes.md"),
+                      "a failure the user cannot act on is a failure that lost their work")
+    }
+}
+
+private extension URL {
+    func write(_ bytes: Data) throws { try bytes.write(to: self) }
+}
+
+// MARK: - The write-back on its own
+
+/// `PeerFileWriteBack` driven directly, for the states an end-to-end fake peer
+/// answers too quickly to produce: a peer that never replies, a socket that
+/// dies mid-write, and a second save landing on top of a running one.
+final class PeerFileWriteBackUnitTests: XCTestCase {
+    private var directory: URL!
+    private var localURL: URL!
+    private var sent: [RemoteClientMessage] = []
+    private var chunks: [Data] = []
+    private var reports: [PeerWriteBackReport] = []
+    private var watcher: FakeFileWatcher!
+    private var watch: PeerFileWriteBack!
+    private let seeded = Data("as fetched\n".utf8)
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-wb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        localURL = directory.appendingPathComponent("notes.md")
+        try seeded.write(to: localURL)
+        sent = []
+        chunks = []
+        reports = []
+        let made = FakeFileWatcher.factory()
+        watch = PeerFileWriteBack(
+            localURL: localURL, peerPath: "/peer/notes.md", directory: directory,
+            peerName: "studio",
+            peerIdentity: PeerFileIdentity(size: seeded.count,
+                                           digest: RemoteFileTransfer.digest(of: seeded)),
+            send: { [weak self] in self?.sent.append($0) },
+            sendChunk: { [weak self] in self?.chunks.append($0) },
+            refusal: { nil },
+            report: { [weak self] in self?.reports.append($0) },
+            onEnded: { _ in },
+            makeWatcher: made)
+        watch.settleDelay = 0.01
+        watch.start()
+        watcher = FakeFileWatcher.made.last
+    }
+
+    override func tearDown() {
+        watch?.stop()
+        watch = nil
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+        super.tearDown()
+    }
+
+    private func settle() {
+        let done = expectation(description: "settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    private func save(_ bytes: Data) throws {
+        try bytes.write(to: localURL)
+        watcher.fire()
+        settle()
+    }
+
+    private var writeTransfer: UInt32? {
+        for message in sent {
+            if case .fsWrite(let transfer, _, _, _) = message { return transfer }
+        }
+        return nil
+    }
+    private var cancels: [UInt32] {
+        sent.compactMap { if case .fsCancel(let id) = $0 { return id } else { return nil } }
+    }
+
+    /// **A save racing a write already on the wire.** Two `fs-write`s for one
+    /// path is exactly the shape that ends with the older one winning, so the
+    /// second is remembered and run afterwards instead.
+    func testASaveDuringAWriteIsCoalescedAndPushedWhenTheFirstLands() throws {
+        try save(Data("first\n".utf8))
+        let first = try XCTUnwrap(writeTransfer)
+
+        // The peer has not answered yet, and the user saves again.
+        try save(Data("second\n".utf8))
+        XCTAssertEqual(sent.filter { if case .fsWrite = $0 { return true } else { return false } }
+            .count, 1, "no second write while one is in flight")
+
+        // The first one lands.
+        let landed = PeerFileIdentity(size: 6, digest: RemoteFileTransfer.digest(of: Data("first\n".utf8)))
+        watch.completed(transfer: first, identity: landed)
+        settle()
+
+        let writes = sent.compactMap { message -> UInt32? in
+            if case .fsWrite(let id, _, let size, let expect) = message {
+                XCTAssertEqual(expect?.digest,
+                               id == first ? RemoteFileTransfer.digest(of: seeded) : landed.digest,
+                               "each write claims what it believes is there")
+                XCTAssertGreaterThan(size, 0)
+                return id
+            }
+            return nil
+        }
+        XCTAssertEqual(writes.count, 2, "the second save runs once the first is done")
+    }
+
+    /// A failed write does NOT chase itself: retrying immediately against a
+    /// peer that has just said no is a loop, not a recovery.
+    func testAFailedWriteDoesNotImmediatelyRetry() throws {
+        try save(Data("first\n".utf8))
+        let first = try XCTUnwrap(writeTransfer)
+        try save(Data("second\n".utf8))
+
+        watch.failed(transfer: first, message: "read-only file system")
+        settle()
+
+        XCTAssertEqual(sent.filter { if case .fsWrite = $0 { return true } else { return false } }
+            .count, 1)
+        XCTAssertEqual(reports.count, 1)
+    }
+
+    /// The socket dying under a write is reported at once, not at the end of
+    /// the stall deadline — and it names where the bytes are.
+    func testTheConnectionDroppingMidWriteIsReportedAtOnce() throws {
+        try save(Data("edited\n".utf8))
+        XCTAssertNotNil(writeTransfer)
+
+        watch.connectionUnreachable("reconnecting to studio… (retrying in 8s)")
+
+        guard case .refused(_, _, let reason, let localPath) = reports.first else {
+            return XCTFail("expected a refusal, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("reconnecting to studio"), reason)
+        XCTAssertEqual(localPath, localURL.path)
+        XCTAssertEqual(try Data(contentsOf: localURL), Data("edited\n".utf8))
+    }
+
+    /// A peer that takes the write and simply stops. Deadline-bounded on both
+    /// sides: production waits 20s, this drives it in milliseconds, and the
+    /// test itself cannot hang.
+    func testAPeerThatNeverAnswersIsGivenUpOnAndTheEditIsKept() throws {
+        watch.stallTimeout = 0.05
+        try save(Data("edited\n".utf8))
+        let transfer = try XCTUnwrap(writeTransfer)
+
+        let told = expectation(description: "the user is told")
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if !reports.isEmpty { told.fulfill(); break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        wait(for: [told], timeout: 1)
+
+        guard case .refused(_, _, let reason, let localPath) = reports.first else {
+            return XCTFail("expected a refusal, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("stopped answering"), reason)
+        XCTAssertEqual(localPath, localURL.path)
+        XCTAssertEqual(cancels, [transfer], "and the peer is told to unlink its staging file")
+    }
+
+    /// Stopping is what `close()` calls, and it must take the in-flight write —
+    /// and its staging file at the other end — with it.
+    func testStoppingCancelsAnInFlightWriteAndTheWatcher() throws {
+        try save(Data("edited\n".utf8))
+        let transfer = try XCTUnwrap(writeTransfer)
+
+        watch.stop()
+
+        XCTAssertEqual(cancels, [transfer])
+        XCTAssertTrue(watcher.stopped)
+        // And nothing fires afterwards.
+        watcher.fire()
+        settle()
+        XCTAssertEqual(cancels, [transfer])
+    }
+
+    /// The question `close()` asks, and the one that decides whether the bytes
+    /// are rescued or swept up.
+    func testUnpushedEditIsExactlyDifferentFromWhatThePeerHas() throws {
+        XCTAssertFalse(watch.hasUnpushedEdit)
+        try Data("edited\n".utf8).write(to: localURL)
+        XCTAssertTrue(watch.hasUnpushedEdit)
+        try FileManager.default.removeItem(at: localURL)
+        XCTAssertFalse(watch.hasUnpushedEdit, "no file, no bytes to lose")
+    }
+
+    /// A directory that cannot be watched is reported, not swallowed: the user
+    /// is about to edit a file believing it goes back.
+    func testAWatchThatCouldNotBeMadeIsReported() {
+        let failing = PeerFileWriteBack(
+            localURL: localURL, peerPath: "/peer/notes.md", directory: directory,
+            peerName: "studio",
+            peerIdentity: PeerFileIdentity(size: 0, digest: ""),
+            send: { _ in }, sendChunk: { _ in }, refusal: { nil },
+            report: { [weak self] in self?.reports.append($0) },
+            onEnded: { _ in },
+            makeWatcher: { _, _ in nil })
+
+        failing.start()
+
+        guard case .refused(_, _, let reason, _) = reports.first else {
+            return XCTFail("a watch that was never made must say so, got \(reports)")
+        }
+        XCTAssertTrue(reason.contains("will not be sent back automatically"), reason)
+    }
+
+    /// The real watcher, once, so the production path is not a thing only the
+    /// fakes have ever exercised.
+    func testTheRealDirectoryWatcherSeesASave() throws {
+        let fired = expectation(description: "the filesystem reported a change")
+        fired.assertForOverFulfill = false
+        let real = try XCTUnwrap(DirectoryChangeWatcher(directory: directory) { fired.fulfill() })
+        defer { real.stop() }
+
+        try Data("touched\n".utf8).write(to: directory.appendingPathComponent("other"))
+
+        wait(for: [fired], timeout: 5)
+        XCTAssertNil(DirectoryChangeWatcher(directory: directory
+            .appendingPathComponent("not-here"), onChange: {}),
+                     "a directory that cannot be opened answers nil rather than pretending")
+    }
+}
