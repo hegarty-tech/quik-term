@@ -1,0 +1,369 @@
+import XCTest
+import QuikTermControl
+@testable import QuikTermCore
+@testable import QuikTermMuxShared
+
+final class RemoteTabControllerTests: XCTestCase {
+    private func tab(_ paneIDs: [String], layout: LayoutNode? = nil,
+                     title: String = "t", color: String? = nil,
+                     styles: [String: PaneStyle] = [:],
+                     grid: (Int, Int) = (80, 24)) -> TabInfo {
+        TabInfo(id: "@1", position: 1, title: title, active: true,
+                panes: paneIDs.map {
+                    PaneInfo(id: $0, name: nil, pwd: nil, busy: false,
+                             focused: false, width: grid.0, height: grid.1,
+                             title: styles[$0]?.title, color: styles[$0]?.color)
+                },
+                color: color,
+                layout: layout)
+    }
+
+    private func sideBySide(_ first: String, _ second: String) -> LayoutNode {
+        .split(sideBySide: true, ratio: 0.5,
+               first: .leaf(pane: first), second: .leaf(pane: second))
+    }
+
+    /// Spins the main run loop until `condition` holds or the deadline
+    /// passes. Pumping (rather than sleeping) is load-bearing: the
+    /// controller's session-queue callbacks hop to main, and a test that
+    /// blocked main would deadline out on work it was itself preventing.
+    private func waitPumpingMain(_ timeout: TimeInterval = 3,
+                                 until condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// Connects to a pane's mux socket the way `quikterm-relay` would.
+    private func connectRelay(_ path: String) -> Int32 {
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard var addr = UnixSocketAddress.make(path: path) else {
+            XCTFail("socket path too long: \(path)")
+            return sock
+        }
+        let rc = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.connect(sock, $0, UnixSocketAddress.size)
+        }
+        XCTAssertEqual(rc, 0, "connect to \(path)")
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        return sock
+    }
+
+    // MARK: - Building the mirror
+
+    func testFirstApplyCreatesAPaneAndAttachesAStream() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertEqual(harness.factory.created, ["%1"])
+        XCTAssertEqual(harness.sentAttachTargets(), ["%1"])
+    }
+
+    /// Every attach from a native mirror claims grid priority -- that is the
+    /// whole point of the field.
+    func testAttachClaimsGridPriority() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        guard case .attach(_, _, _, _, let priority)? = harness.sentAttaches().first else {
+            return XCTFail("no attach sent")
+        }
+        XCTAssertTrue(priority)
+    }
+
+    /// The flag is only worth setting if it survives encoding: the broker
+    /// reads the string `"client"`, not a boolean.
+    func testAttachEncodesGridPriorityAsClientAndCarriesThePeersGrid() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"], grid: (120, 40))])
+        guard case .attach(_, _, let cols, let rows, _)? = harness.sentAttaches().first,
+              let encoded = harness.sentAttaches().first?.encoded() else {
+            return XCTFail("no attach sent")
+        }
+        XCTAssertEqual(cols, 120)
+        XCTAssertEqual(rows, 40)
+        XCTAssertTrue(encoded.contains("\"gridPriority\":\"client\""),
+                      "encoded attach was \(encoded)")
+    }
+
+    func testASecondPaneOnThePeerGetsItsOwnStream() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.apply([tab(["%1", "%2"], layout: sideBySide("%1", "%2"))])
+        XCTAssertEqual(harness.factory.created, ["%1", "%2"])
+        XCTAssertEqual(Set(harness.sentAttachTargets()), ["%1", "%2"])
+        XCTAssertNotEqual(harness.controller.streamID(forPeerPane: "%1"),
+                          harness.controller.streamID(forPeerPane: "%2"))
+    }
+
+    /// Ids are per-connection and the peer rejects anything outside 0...15,
+    /// so a freed id has to come back into use rather than the counter
+    /// walking off the end.
+    func testStreamIDsAreTheLowestFreeAndAreRecycled() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1", "%2", "%3"])])
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%1"), 0)
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%2"), 1)
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%3"), 2)
+        harness.controller.apply([tab(["%1", "%3"])])
+        harness.controller.apply([tab(["%1", "%3", "%4"])])
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%4"), 1)
+    }
+
+    /// A push that says nothing new must do nothing -- an attach per push
+    /// would re-claim the pane's grid on the peer several times a second.
+    func testAnUnchangedPushChangesNothing() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertEqual(harness.factory.created, ["%1"])
+        XCTAssertEqual(harness.sentAttachTargets(), ["%1"])
+        XCTAssertEqual(harness.sentDetachCount(), 0)
+    }
+
+    // MARK: - Detach, never close
+
+    /// A pane that vanishes on the peer is detached, not closed -- close-tab
+    /// would kill a shell the peer's owner may still want.
+    func testAVanishedPaneIsDetachedNotClosed() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1", "%2"], layout: sideBySide("%1", "%2"))])
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertEqual(harness.sentDetachCount(), 1)
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+    }
+
+    func testTheVanishedPanesOwnStreamIsDetachedAndFreed() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1", "%2"], layout: sideBySide("%1", "%2"))])
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: "%2"))
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertEqual(harness.sentDetachStreams(), [stream])
+        XCTAssertNil(harness.controller.streamID(forPeerPane: "%2"))
+        XCTAssertEqual(harness.factory.removed, ["%2"])
+    }
+
+    /// Closing the mirror detaches every stream and never sends close-tab.
+    func testCloseDetachesEveryStream() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1", "%2"], layout: sideBySide("%1", "%2"))])
+        harness.controller.close()
+        XCTAssertEqual(harness.sentDetachCount(), 2)
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+    }
+
+    /// `close()` runs from `deinit` as well as from the user closing the tab,
+    /// so a second call must be silent rather than sending a second detach
+    /// for a stream the peer has already forgotten.
+    func testASecondCloseSendsNothingMore() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.close()
+        harness.controller.close()
+        XCTAssertEqual(harness.sentDetachCount(), 1)
+    }
+
+    func testApplyAfterCloseBuildsNothing() throws {
+        let harness = try Harness()
+        harness.controller.close()
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertTrue(harness.factory.created.isEmpty)
+        XCTAssertTrue(harness.sentAttachTargets().isEmpty)
+    }
+
+    /// The local pane going away (its relay helper exited) detaches this
+    /// mirror's stream and nothing else. Exercises the real callback path:
+    /// `onRelayClosed` fires on the session's own queue, so the controller
+    /// has to reach main itself before touching its maps.
+    func testALocalRelayGoingAwayDetachesRatherThanClosing() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let path = try XCTUnwrap(harness.factory.socketPaths["%1"])
+        let sock = connectRelay(path)
+        Darwin.close(sock) // EOF: the relay went away
+        waitPumpingMain { harness.sentDetachCount() == 1 }
+        XCTAssertEqual(harness.sentDetachCount(), 1)
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+        XCTAssertNil(harness.controller.streamID(forPeerPane: "%1"))
+    }
+
+    // MARK: - The peer's tab going away
+
+    /// The mirrored tab disappearing from the push is the peer closing it.
+    func testTheMirroredTabVanishingReportsGone() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        var gone = false
+        harness.controller.onPeerTabGone = { gone = true }
+        harness.controller.apply([])
+        XCTAssertTrue(gone)
+    }
+
+    /// Pushes keep arriving after the tab is gone (the peer still has other
+    /// tabs), and each one must not re-report it.
+    func testTheMirroredTabVanishingIsReportedOnce() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        var goneCount = 0
+        harness.controller.onPeerTabGone = { goneCount += 1 }
+        harness.controller.apply([])
+        harness.controller.apply([])
+        XCTAssertEqual(goneCount, 1)
+    }
+
+    /// A tab gone is not a tab closed: the local panes keep their scrollback
+    /// for the "no longer on <peer>" state, and nothing is torn down until
+    /// the owner says so.
+    func testTheMirroredTabVanishingDoesNotCloseTheTabOnThePeer() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.apply([])
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+    }
+
+    /// A push carrying other tabs must not be mistaken for this one.
+    func testAnotherPeerTabIsIgnored() throws {
+        let harness = try Harness(peerTabID: "@2")
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertTrue(harness.factory.created.isEmpty)
+    }
+
+    // MARK: - The stream cap
+
+    /// Streams are 0...15 per connection; the 17th pane must fail loudly.
+    func testExceedingTheStreamCapIsReported() throws {
+        let harness = try Harness()
+        let many = (1...17).map { "%\($0)" }
+        harness.controller.apply([tab(many)])
+        XCTAssertEqual(harness.controller.streamExhaustedPanes.count, 1)
+        XCTAssertEqual(harness.factory.created.count, 16)
+    }
+
+    /// A pane the cap turned away is not lost: it is built as soon as a
+    /// stream frees, without waiting for a further push. `RemoteTabMirror`
+    /// orders creates before removes, so the freeing remove in the very same
+    /// push lands after the failed create.
+    func testAPaneTurnedAwayByTheCapIsBuiltWhenAStreamFrees() throws {
+        let harness = try Harness()
+        let many = (1...17).map { "%\($0)" }
+        harness.controller.apply([tab(many)])
+        let skipped = try XCTUnwrap(harness.controller.streamExhaustedPanes.first)
+        harness.controller.apply([tab(many.filter { $0 != "%1" && $0 != skipped } + [skipped])])
+        XCTAssertTrue(harness.controller.streamExhaustedPanes.isEmpty)
+        XCTAssertTrue(harness.factory.created.contains(skipped))
+        XCTAssertNotNil(harness.controller.streamID(forPeerPane: skipped))
+    }
+
+    /// A pane the cap turned away and the peer then dropped stops being
+    /// reported -- the list is what is missing now, not what once failed.
+    func testAPaneTurnedAwayAndThenRemovedStopsBeingReported() throws {
+        let harness = try Harness()
+        let many = (1...17).map { "%\($0)" }
+        harness.controller.apply([tab(many)])
+        let skipped = try XCTUnwrap(harness.controller.streamExhaustedPanes.first)
+        harness.controller.apply([tab(many.filter { $0 != skipped })])
+        XCTAssertTrue(harness.controller.streamExhaustedPanes.isEmpty)
+    }
+
+    // MARK: - Shape and style
+
+    func testTheLayoutIsForwardedToTheFactory() throws {
+        let harness = try Harness()
+        let layout = sideBySide("%1", "%2")
+        harness.controller.apply([tab(["%1", "%2"], layout: layout)])
+        XCTAssertEqual(harness.factory.layouts.last, layout)
+    }
+
+    /// A pane is built with its style already on it, so the mirror never
+    /// emits a retitle for a pane it just created.
+    func testANewPaneCarriesItsStyleAndIsNotRetitled() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"],
+                                      styles: ["%1": PaneStyle(title: "build", color: "teal")])])
+        XCTAssertEqual(harness.factory.createdStyles["%1"],
+                       PaneStyle(title: "build", color: "teal"))
+        XCTAssertTrue(harness.factory.retitledPanes.isEmpty)
+    }
+
+    func testARenameOnThePeerReachesTheFactory() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        harness.controller.apply([tab(["%1"],
+                                      styles: ["%1": PaneStyle(title: "build", color: nil)])])
+        XCTAssertEqual(harness.factory.retitledPanes.last?.peerPane, "%1")
+        XCTAssertEqual(harness.factory.retitledPanes.last?.title, "build")
+    }
+
+    func testTheTabTitleAndColourReachTheFactory() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"], title: "deploy", color: "red")])
+        XCTAssertEqual(harness.factory.retitledTabs.last?.title, "deploy")
+        XCTAssertEqual(harness.factory.retitledTabs.last?.color, "red")
+    }
+
+    // MARK: - Bytes
+
+    /// Peer output reaches the pane that owns the stream. `deliver` is
+    /// called from the client's queue, never main.
+    func testDeliveredBytesReachTheMirroredPane() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let path = try XCTUnwrap(harness.factory.socketPaths["%1"])
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: "%1"))
+        let sock = connectRelay(path)
+        defer { Darwin.close(sock) }
+        DispatchQueue.global().sync {
+            harness.controller.deliver(streamId: stream, Data("hello-mirror".utf8))
+        }
+
+        let decoder = MuxFrameDecoder()
+        var seen = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(5)
+        while !String(decoding: seen, as: UTF8.self).contains("hello-mirror"),
+              Date() < deadline {
+            let n = read(sock, &buf, buf.count)
+            guard n > 0 else { if n == 0 { break }; continue }
+            for frame in decoder.feed(Data(buf[0..<n])) {
+                if case .data(let payload) = frame { seen.append(payload) }
+            }
+        }
+        XCTAssertTrue(String(decoding: seen, as: UTF8.self).contains("hello-mirror"))
+    }
+
+    /// Typing in a mirrored pane goes out on that pane's stream. The
+    /// callback fires on the session queue, so this also pins that the send
+    /// path does not require main.
+    func testTypedBytesGoOutOnThePanesStream() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let path = try XCTUnwrap(harness.factory.socketPaths["%1"])
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: "%1"))
+        let sock = connectRelay(path)
+        defer { Darwin.close(sock) }
+        let framed = MuxFrameCodec.encode(.data(Data("ls\r".utf8)))
+        _ = framed.withUnsafeBytes { Darwin.write(sock, $0.baseAddress, $0.count) }
+        waitPumpingMain { !harness.client.binary.isEmpty }
+        XCTAssertEqual(harness.client.binary.first?.streamId, stream)
+        XCTAssertEqual(harness.client.binary.first.map { String(decoding: $0.data, as: UTF8.self) },
+                       "ls\r")
+    }
+
+    /// Ghostty resizing a mirrored pane resizes the peer's pane, on that
+    /// pane's stream.
+    func testAGridChangeResizesThePeersPane() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        let path = try XCTUnwrap(harness.factory.socketPaths["%1"])
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: "%1"))
+        let sock = connectRelay(path)
+        defer { Darwin.close(sock) }
+        let framed = MuxFrameCodec.encode(.winsize(cols: 100, rows: 30))
+        _ = framed.withUnsafeBytes { Darwin.write(sock, $0.baseAddress, $0.count) }
+        waitPumpingMain { !harness.sentResizes().isEmpty }
+        let resize = try XCTUnwrap(harness.sentResizes().first)
+        XCTAssertEqual(resize.streamId, stream)
+        XCTAssertEqual(resize.cols, 100)
+        XCTAssertEqual(resize.rows, 30)
+    }
+}

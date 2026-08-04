@@ -1,0 +1,127 @@
+import Foundation
+import XCTest
+import QuikTermControl
+@testable import QuikTermCore
+
+/// Shared doubles for the peer/mirror tests. Lives in its own file rather
+/// than in `RemoteTabControllerTests` because Task 15's restore tests drive
+/// the same controller through the same harness, and a `Harness` nested in
+/// one test class cannot be reached from another file.
+
+/// Stands in for `PeerClient`, recording what the controller asked the peer
+/// to send instead of putting it on a socket.
+///
+/// A class, not a struct: `PeerSending` is `AnyObject`-constrained so the
+/// controller can hold the connection weakly (a shared `PeerClient` outlives
+/// no mirrored tab, and a strong reference either way round is a cycle).
+final class RecordingPeerClient: PeerSending {
+    private let lock = NSLock()
+    private var _sent: [RemoteClientMessage] = []
+    private var _binary: [(streamId: UInt8, data: Data)] = []
+
+    /// Callbacks from a `RemotePaneSession` fire on that session's queue, so
+    /// these recorders are genuinely touched from more than one thread.
+    var sent: [RemoteClientMessage] {
+        lock.lock(); defer { lock.unlock() }; return _sent
+    }
+
+    var binary: [(streamId: UInt8, data: Data)] {
+        lock.lock(); defer { lock.unlock() }; return _binary
+    }
+
+    func send(_ message: RemoteClientMessage) {
+        lock.lock(); _sent.append(message); lock.unlock()
+    }
+
+    func sendBinary(streamId: UInt8, _ data: Data) {
+        lock.lock(); _binary.append((streamId, data)); lock.unlock()
+    }
+}
+
+/// Records what the controller asked the app layer to build, so the
+/// controller's own logic — stream allocation, attach/detach, plan
+/// application — is testable without ghostty, AppKit or a tab.
+final class FakePaneFactory: RemoteTabPaneFactory {
+    var created: [String] = []
+    var createdStyles: [String: PaneStyle] = [:]
+    var socketPaths: [String: String] = [:]
+    var removed: [String] = []
+    var layouts: [LayoutNode] = []
+    var retitledPanes: [(peerPane: String, title: String?, color: String?)] = []
+    var retitledTabs: [(title: String?, color: String?)] = []
+
+    func createPane(peerPane: String, socketPath: String,
+                    title: String?, color: String?) {
+        created.append(peerPane)
+        createdStyles[peerPane] = PaneStyle(title: title, color: color)
+        socketPaths[peerPane] = socketPath
+    }
+
+    func removePane(peerPane: String) { removed.append(peerPane) }
+
+    func reshape(layout: LayoutNode) { layouts.append(layout) }
+
+    func retitlePane(peerPane: String, title: String?, color: String?) {
+        retitledPanes.append((peerPane, title, color))
+    }
+
+    func retitleTab(title: String?, color: String?) {
+        retitledTabs.append((title, color))
+    }
+}
+
+/// One mirrored tab wired to doubles on both sides.
+final class Harness {
+    let client = RecordingPeerClient()
+    let factory = FakePaneFactory()
+    let controller: RemoteTabController
+
+    init(peerTabID: String = "@1") throws {
+        controller = RemoteTabController(client: client, peerTabID: peerTabID,
+                                         paneFactory: factory)
+    }
+
+    /// Unlinks every pane socket even when a test fails before `close()`.
+    deinit { controller.close() }
+
+    func sentAttaches() -> [RemoteClientMessage] {
+        client.sent.filter { if case .attach = $0 { return true }; return false }
+    }
+
+    func sentAttachTargets() -> [String] {
+        client.sent.compactMap {
+            if case .attach(let target, _, _, _, _) = $0 { return target }
+            return nil
+        }
+    }
+
+    func sentDetachStreams() -> [UInt8] {
+        client.sent.compactMap {
+            if case .detach(let streamId) = $0 { return streamId }
+            return nil
+        }
+    }
+
+    func sentDetachCount() -> Int { sentDetachStreams().count }
+
+    func sentCloseTabTargets() -> [String] {
+        client.sent.compactMap {
+            if case .closeTab(let target) = $0 { return target }
+            return nil
+        }
+    }
+
+    /// The assertion that keeps a mirror from destroying someone else's
+    /// running work: closing a view of a peer's shell must never close the
+    /// shell.
+    func sentCloseTabCount() -> Int { sentCloseTabTargets().count }
+
+    func sentResizes() -> [(streamId: UInt8, cols: UInt16, rows: UInt16)] {
+        client.sent.compactMap {
+            if case .resize(let streamId, let cols, let rows) = $0 {
+                return (streamId, cols, rows)
+            }
+            return nil
+        }
+    }
+}

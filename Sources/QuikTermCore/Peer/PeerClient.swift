@@ -3,11 +3,16 @@ import Network
 
 /// The write half of a peer connection.
 ///
-/// Exists so Task 11's controller can be driven by a fake in tests without
-/// standing up a socket. Deliberately *not* `AnyObject`-constrained: a test
-/// double may reasonably be a value type that records what it was asked to
-/// send.
-protocol PeerSending {
+/// Exists so `RemoteTabController` can be driven by a fake in tests without
+/// standing up a socket.
+///
+/// `AnyObject`-constrained so the controller can hold the connection
+/// **weakly**: one `PeerClient` is shared by every mirrored tab from that
+/// peer, the connection layer owns it and routes its pushes back into each
+/// controller, and a strong reference the other way closes that into a
+/// retain cycle. The cost is that a test double must be a class — which a
+/// recorder shared across threads wants to be anyway.
+protocol PeerSending: AnyObject {
     func send(_ message: RemoteClientMessage)
     func sendBinary(streamId: UInt8, _ data: Data)
 }
