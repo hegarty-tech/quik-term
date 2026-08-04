@@ -5,8 +5,8 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785464367.1917539,
-    "ast_hash": "22f2100896bec65ca1ebe6aa48aa17f7",
+    "mtime": 1785808469.757856,
+    "ast_hash": "e9f27a29fe33849bba209121b306b803",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -465,19 +465,19 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteBroker.swift": {
-    "mtime": 1785807557.8467717,
-    "ast_hash": "5e41733150cd76d53649dffc130c2bcc",
+    "mtime": 1785808620.3123128,
+    "ast_hash": "caae8b72e324080c5cc0f0a744f7d711",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteMessages.swift": {
-    "mtime": 1785807440.4079337,
-    "ast_hash": "6b9ebd7277ebb7948130118cafd1e2df",
+    "mtime": 1785809148.3127158,
+    "ast_hash": "047db44a37818ad745728fbf8ee7f212",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteServer.swift": {
-    "mtime": 1785333742.623033,
-    "ast_hash": "b8e1dc67f3fde11e0b4239156d46378c",
-    "semantic_hash": "b8e1dc67f3fde11e0b4239156d46378c"
+    "mtime": 1785808466.4414868,
+    "ast_hash": "a4700eead5dc4a5232d6b38ec8defaeb",
+    "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/WebSocketCodec.swift": {
     "mtime": 1785224382.730712,
@@ -590,9 +590,9 @@
     "semantic_hash": "38008366c54d5ffa86ba37f4aa41ef3c"
   },
   "Tests/QuikTermTests/RemoteMessagesTests.swift": {
-    "mtime": 1785264745.7293105,
-    "ast_hash": "9c04644300d8115a39f4f5ddedeafa64",
-    "semantic_hash": "9c04644300d8115a39f4f5ddedeafa64"
+    "mtime": 1785808520.8832822,
+    "ast_hash": "dfe611841431edb053aa2520e6ce9d9a",
+    "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteServerTests.swift": {
     "mtime": 1785807474.121739,
@@ -1010,8 +1010,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteMessageCodecTests.swift": {
-    "mtime": 1785807524.2754073,
-    "ast_hash": "4d70ec740b98068b90ecf16b15ca10ae",
+    "mtime": 1785808504.060334,
+    "ast_hash": "9b89198b549a1ff53f586cd6b6140d1d",
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
@@ -1037,6 +1037,21 @@
   "Tests/QuikTermTests/RemoteMutationTests.swift": {
     "mtime": 1785807513.3980958,
     "ast_hash": "0b715986c444735bc8d88707a843d713",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteGridPriorityTests.swift": {
+    "mtime": 1785809124.6635346,
+    "ast_hash": "50180e3c6b6fb13297c48948f6772c09",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Peer/WebSocketClientCodec.swift": {
+    "mtime": 1785809579.0337129,
+    "ast_hash": "46870fbfca2e4e915442c3b5f9672d75",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/WebSocketClientCodecTests.swift": {
+    "mtime": 1785809566.395314,
+    "ast_hash": "88f0c0650ebf50de0a994124d3516ad7",
     "semantic_hash": ""
   }
 }

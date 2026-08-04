@@ -158,9 +158,14 @@
   "156": ".remoteVisibleTabs",
   "157": ".withSockaddr",
   "158": "v1.1.0",
+  "159": "TabChordTests",
   "160": "v1.1.0.md",
+  "161": "BrowserToolbarTests",
   "162": ".decode",
+  "163": "RemoteServer.swift",
+  "164": "Int",
+  "165": ".parse",
+  "166": ".closeTab",
   "167": "CodingKeys",
-  "169": "TabCustomNameTests",
-  "170": "NotificationPoster.swift"
+  "168": ".testHideOnAttachCanBeTurnedOff"
 }
