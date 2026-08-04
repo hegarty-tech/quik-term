@@ -437,6 +437,28 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         return true
     }
 
+    /// Whether this mirror still holds a peer stream for `pane`.
+    ///
+    /// Deliberately **not** folded into `requestClose`: ⌘W and `quikterm
+    /// close` name a pane the user is pointing at, and a pane whose relay has
+    /// already died is still a pane they can point at and still want gone on
+    /// the peer. This is a separate question, asked by the one caller that
+    /// cannot tell whose intent it is carrying —
+    /// `AppDelegate.surfaceCloseRequested`, which ghostty fires both for its
+    /// own close binding (the user) and for the surface's process exiting (a
+    /// dead `quikterm-relay`, which is not a shell and not the user).
+    ///
+    /// A relay's death goes through `RemotePaneSession.detachRelay(notify:
+    /// true)` → `RemoteTabController.relayClosed` → `detach` — the single
+    /// per-pane teardown path, which sends the `detach` and drops the stream.
+    /// So no stream means this machine has already let the pane's peer end
+    /// go, and a `close-tab` from here would kill a shell nobody asked to
+    /// end.
+    func isPaneAttached(_ pane: NSView) -> Bool {
+        guard !closed, let id = peerPaneID(for: pane) else { return false }
+        return controller.streamID(forPeerPane: id) != nil
+    }
+
     /// `name` is nil for "back to the working directory", which the wire
     /// spells as the empty string — `paneDisplayTitle` falls back to the cwd
     /// for a blank custom title, so the peer renders it the same way the

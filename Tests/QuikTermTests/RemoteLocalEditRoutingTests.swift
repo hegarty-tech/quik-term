@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 import QuikTermControl
+import QuikTermMuxShared
 @testable import QuikTermCore
 
 /// Task 14: the local UI driving the peer.
@@ -248,6 +249,111 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertEqual(sentCloseTabs(), ["%p2"])
         XCTAssertEqual(mirroredTab.panes.count, 2,
                        "the pane goes when the peer pushes it gone, not on the request")
+    }
+
+    /// The one-pane mirror, which the two-pane case above cannot pin. The
+    /// guard has to `return` before `TabManager.closePane` is reached at all:
+    /// with a single pane that call falls through to `closeTab(at:)`, which
+    /// runs `mirror.close()` and tears the user's whole view of the peer's
+    /// tab down on what may be nothing more than a close binding aimed at one
+    /// pane. Correct by construction today; untested until now.
+    func testASurfaceCloseRequestOnTheONLYMirroredPaneAsksThePeerAndKeepsTheTab() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+
+        delegate.surfaceCloseRequested(surface, processAlive: false)
+
+        XCTAssertEqual(sentCloseTabs(), ["%p1"])
+        XCTAssertEqual(delegate.tabManager.tabs.count, 2,
+                       "the local mirror is not torn down behind the user's back")
+        XCTAssertEqual(mirroredTab.panes.count, 1,
+                       "the pane goes when the peer pushes it gone, not on the request")
+        XCTAssertTrue(client.sentDetachStreams().isEmpty,
+                      "and nothing detached, because nothing closed the mirror")
+    }
+
+    /// **The invariant that matters most in the whole feature.** A mirrored
+    /// pane's local process is `quikterm-relay`, not a shell, and it can die
+    /// entirely on its own — `RemotePaneSession`'s 4 MB pending-write cap, an
+    /// unrecoverable write, a crashed helper. Ghostty then fires the very
+    /// same `close_surface` callback the user's close binding fires, so
+    /// routing that unconditionally to the peer turns a local helper falling
+    /// over into a `close-tab` that destroys someone else's running work on
+    /// another machine, silently.
+    ///
+    /// Travels the real path: a relay connects to the pane's mux socket and
+    /// then goes away, which is what drives `detachRelay(notify: true)` →
+    /// `RemoteTabController.relayClosed` → `detach`.
+    func testARelayDyingOnItsOwnDetachesAndNeverAsksThePeerToClose() throws {
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        let surface = try XCTUnwrap(mirroredTab.panes[1].paneSurface)
+        let stream = try XCTUnwrap(host.controller.streamID(forPeerPane: "%p2"))
+        let session = try XCTUnwrap(host.controller.sessionForTesting(streamId: stream))
+
+        let sock = connectRelay(session.socketPath)
+        waitPumpingMain { session.isRelayConnectedForTesting }
+        Darwin.close(sock) // the helper died; nobody asked for this
+        waitPumpingMain { host.controller.streamID(forPeerPane: "%p2") == nil }
+        XCTAssertNil(host.controller.streamID(forPeerPane: "%p2"),
+                     "precondition: the relay's death already detached the stream")
+
+        // Ghostty notices its child is gone and asks for the surface to close.
+        delegate.surfaceCloseRequested(surface, processAlive: false)
+
+        XCTAssertTrue(sentCloseTabs().isEmpty,
+                      "a dead local relay must never kill the peer's shell")
+        XCTAssertEqual(client.sentDetachStreams(), [stream],
+                       "the detach the relay's death already sent, and nothing more")
+    }
+
+    /// The other half of the same guard: user intent still reaches the peer.
+    /// A pane whose relay is alive is one the user pointed at, so ghostty's
+    /// close binding on it is a `close-tab` exactly as ⌘W is.
+    func testASurfaceCloseRequestOnAPaneWithALiveRelayStillAsksThePeer() throws {
+        showMirror(["%p1", "%p2"], layout: splitLayout("%p1", "%p2"))
+        let surface = try XCTUnwrap(mirroredTab.panes[1].paneSurface)
+        let stream = try XCTUnwrap(host.controller.streamID(forPeerPane: "%p2"))
+        let session = try XCTUnwrap(host.controller.sessionForTesting(streamId: stream))
+
+        let sock = connectRelay(session.socketPath)
+        defer { Darwin.close(sock) }
+        waitPumpingMain { session.isRelayConnectedForTesting }
+        XCTAssertTrue(session.isRelayConnectedForTesting, "precondition: the relay is alive")
+
+        delegate.surfaceCloseRequested(surface, processAlive: true)
+
+        XCTAssertEqual(sentCloseTabs(), ["%p2"])
+        XCTAssertTrue(client.sentDetachStreams().isEmpty,
+                      "asked, not taken: the pane goes when the peer says so")
+    }
+
+    /// Connects to a pane's mux socket the way `quikterm-relay` would.
+    private func connectRelay(_ path: String) -> Int32 {
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard var addr = UnixSocketAddress.make(path: path) else {
+            XCTFail("socket path too long: \(path)")
+            return sock
+        }
+        let rc = UnixSocketAddress.withSockaddr(&addr) {
+            Darwin.connect(sock, $0, UnixSocketAddress.size)
+        }
+        XCTAssertEqual(rc, 0, "connect to \(path)")
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        return sock
+    }
+
+    /// Spins the main run loop until `condition` holds or the deadline
+    /// passes. Pumping rather than sleeping is load-bearing: the session's
+    /// callbacks fire on its own queue and hop to main, so a test that
+    /// blocked main would time out on work it was itself preventing. Always
+    /// deadline-bounded — no wait here may hang the suite.
+    private func waitPumpingMain(_ timeout: TimeInterval = 3,
+                                 until condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
     }
 
     func testASurfaceCloseRequestOnAnOrdinaryPaneStaysLocal() throws {

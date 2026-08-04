@@ -2506,20 +2506,41 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         remoteServer?.tabsChanged()
     }
 
-    /// The surface asked to go away (the shell exited, or ghostty's own close
-    /// binding fired). The third door onto `closePane`, alongside ⌘W and
-    /// `AppControlFacade.close`, and it obeys the same rule they do: a
-    /// mirrored pane belongs to the peer, so it is asked, never taken.
+    /// The surface asked to go away. The third door onto `closePane`,
+    /// alongside ⌘W and `AppControlFacade.close` — and the only one that
+    /// cannot tell whose intent it is carrying, because ghostty fires it for
+    /// two unrelated reasons:
     ///
-    /// Closing it here would mutate a tree the peer alone writes — leaving
-    /// the view in `RemoteTabHost.panesByPeerID`, so the next `reshape`
-    /// re-adds it — and the teardown would run `remoteSession?.close()`,
-    /// which detaches without notifying, stranding the stream and its id on
-    /// the peer for the life of the socket.
+    /// * the user (its own `close_surface` binding, or a shell that exited);
+    /// * the surface's process dying on its own — and for a mirrored pane
+    ///   that process is `quikterm-relay`, **not** a shell.
+    ///
+    /// **User intent is routed.** A mirrored pane belongs to the peer, so it
+    /// is asked, never taken. Closing it here would mutate a tree the peer
+    /// alone writes — leaving the view in `RemoteTabHost.panesByPeerID`, so
+    /// the next `reshape` re-adds it — and the teardown would run
+    /// `remoteSession?.close()`, which detaches without notifying, stranding
+    /// the stream and its id on the peer for the life of the socket.
+    ///
+    /// **A dead relay is not user intent, and must not become a `close-tab`.**
+    /// The relay can die entirely on its own — `RemotePaneSession`'s 4 MB
+    /// pending-write cap, an unrecoverable write, a crashed helper — and a
+    /// `close-tab` in answer to that would end a shell running on someone
+    /// else's machine because a helper on THIS one fell over: silent,
+    /// destructive, and a straight contradiction of `RemoteTabController`'s
+    /// detach-never-close rule. Such a pane has already been through
+    /// `RemoteTabController.relayClosed` → `detach`, which sent the `detach`
+    /// and gave the stream back, so `isPaneAttached` is false and there is
+    /// nothing left here to ask the peer for.
+    ///
+    /// `processAlive` cannot make this distinction: libghostty derives it
+    /// from `Surface.needsConfirmQuit`, which is false for a perfectly live
+    /// process whenever `confirm-close-surface` is off or the cursor sits at
+    /// a prompt.
     public func surfaceCloseRequested(_ view: GhosttySurfaceView, processAlive: Bool) {
         let pane = tabManager.tab(for: view)?.panes.first { $0.paneSurface === view } ?? view
         if let host = tabManager.tab(for: view)?.mirror {
-            host.requestClose(pane: pane)
+            if host.isPaneAttached(pane) { host.requestClose(pane: pane) }
             return
         }
         tabManager.closePane(view)
