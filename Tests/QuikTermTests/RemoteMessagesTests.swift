@@ -119,8 +119,15 @@ final class RemoteMessagesTests: XCTestCase {
     }
 
     func testEncodeServerMessages() {
-        XCTAssertEqual(RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b").encoded(),
-                       #"{"leaderKey":"ctrl+b","type":"hello","version":2}"#)
+        // No features: byte-identical to every build before the feature list
+        // existed, which is what makes adding it additive.
+        XCTAssertEqual(
+            RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b", features: []).encoded(),
+            #"{"leaderKey":"ctrl+b","type":"hello","version":2}"#)
+        XCTAssertEqual(
+            RemoteServerMessage.hello(version: 2, leaderKey: "ctrl+b",
+                                      features: ["fs-read"]).encoded(),
+            #"{"features":["fs-read"],"leaderKey":"ctrl+b","type":"hello","version":2}"#)
         XCTAssertEqual(RemoteServerMessage.authed.encoded(), #"{"type":"authed"}"#)
         XCTAssertEqual(RemoteServerMessage.attached(target: "%1", streamId: 3).encoded(),
                        #"{"streamId":3,"target":"%1","type":"attached"}"#)

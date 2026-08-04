@@ -2,8 +2,10 @@ import Foundation
 import QuikTermControl
 
 /// JSON text frames on the remote WebSocket. Binary frames are terminal
-/// data — a one-byte stream-id prefix followed by raw bytes, in both
-/// directions — and never appear here.
+/// data — a one-byte *channel* prefix followed by raw bytes, in both
+/// directions — and never appear here. See `RemoteBinaryChannel`: channel
+/// bytes `0...15` are pane streams, and the file-transfer channel is a
+/// reserved byte outside that range.
 enum RemoteClientMessage: Equatable {
     case auth(token: String)
     case list
@@ -22,6 +24,18 @@ enum RemoteClientMessage: Equatable {
     case fsList(path: String?)
     case fsCd(streamId: UInt8, path: String)
     case fsOpen(path: String)
+    /// Fetch a file's bytes from the machine at the other end. The answer is
+    /// `fs-begin`, then chunks on `RemoteBinaryChannel.file`, then `fs-end` —
+    /// or `fs-error` at any point. `transfer` is the requester's id for the
+    /// whole exchange; see `RemoteFileTransfer.newTransferID`.
+    case fsRead(transfer: UInt32, path: String)
+    /// "I have taken delivery of `bytes` more of `transfer`." The sender's
+    /// window is what keeps a large file from queueing ahead of the terminal
+    /// bytes sharing this socket — see `PeerFileSend`.
+    case fsAck(transfer: UInt32, bytes: Int)
+    /// Stop `transfer` now. Idempotent, and unknown ids are ignored: a cancel
+    /// racing the last chunk is ordinary, not an error.
+    case fsCancel(transfer: UInt32)
     case split(streamId: UInt8, sideBySide: Bool)
     case rename(target: String, name: String)
     case setColor(target: String, color: String?)
@@ -94,6 +108,15 @@ enum RemoteClientMessage: Equatable {
         var sideBySide: Bool?
         var color: String?
         var ratio: Double?
+        /// A file transfer's id. Deliberately `Int`, not `UInt32`, and
+        /// deliberately not reusing `id` (which is a palette entry's string):
+        /// the same reasoning as `streamId` above — a peer-supplied `-1` or
+        /// `1e30` must be rejected as "that is not a transfer id", not take
+        /// the whole message down as malformed JSON.
+        var transfer: Int?
+        /// Bytes acknowledged. `Int` for the same reason, and range-checked in
+        /// `byteCount(_:)`.
+        var bytes: Int?
     }
 
     /// Grid dimensions arrive from an authenticated but still remote peer
@@ -116,6 +139,22 @@ enum RemoteClientMessage: Equatable {
     static func streamId(_ raw: Int?) -> UInt8? {
         guard let raw, raw >= 0, raw < RemoteBroker.maxStreams else { return nil }
         return UInt8(raw)
+    }
+
+    /// A transfer id is any 32-bit value except 0, which is reserved for "no
+    /// transfer" so a field left at its zero default can never name one.
+    /// Out-of-range is nil here, which the caller turns into
+    /// `error{code:"protocol"}` — exactly like `streamId`, and for the same
+    /// reason: the two ends no longer agree on what the message means.
+    static func transferId(_ raw: Int?) -> UInt32? {
+        guard let raw, raw > 0, raw <= Int(UInt32.max) else { return nil }
+        return UInt32(raw)
+    }
+
+    /// A non-negative byte count that cannot overflow anything downstream.
+    static func byteCount(_ raw: Int?) -> Int? {
+        guard let raw, raw >= 0, raw <= RemoteFileTransfer.maxFileBytes else { return nil }
+        return raw
     }
 
     static func decode(_ text: String) -> RemoteClientMessage? {
@@ -164,6 +203,17 @@ enum RemoteClientMessage: Equatable {
         case "fs-open":
             guard let path = raw.path else { return nil }
             return .fsOpen(path: path)
+        case "fs-read":
+            guard let transfer = transferId(raw.transfer),
+                  let path = raw.path else { return nil }
+            return .fsRead(transfer: transfer, path: path)
+        case "fs-ack":
+            guard let transfer = transferId(raw.transfer),
+                  let bytes = byteCount(raw.bytes) else { return nil }
+            return .fsAck(transfer: transfer, bytes: bytes)
+        case "fs-cancel":
+            guard let transfer = transferId(raw.transfer) else { return nil }
+            return .fsCancel(transfer: transfer)
         case "split":
             guard let streamId = streamId(raw.streamId),
                   let sideBySide = raw.sideBySide else { return nil }
@@ -218,6 +268,12 @@ enum RemoteClientMessage: Equatable {
             raw.type = "fs-cd"; raw.streamId = Int(streamId); raw.path = path
         case .fsOpen(let path):
             raw.type = "fs-open"; raw.path = path
+        case .fsRead(let transfer, let path):
+            raw.type = "fs-read"; raw.transfer = Int(transfer); raw.path = path
+        case .fsAck(let transfer, let bytes):
+            raw.type = "fs-ack"; raw.transfer = Int(transfer); raw.bytes = bytes
+        case .fsCancel(let transfer):
+            raw.type = "fs-cancel"; raw.transfer = Int(transfer)
         case .split(let streamId, let sideBySide):
             raw.type = "split"; raw.streamId = Int(streamId)
             raw.sideBySide = sideBySide
@@ -277,7 +333,21 @@ enum RemoteServerMessage: Equatable {
     /// `leaderKey` is the client's configured prefix key (`[remote]
     /// leader_key`), shipped in the first frame so the browser binds the
     /// same chord the desktop's config names.
-    case hello(version: Int, leaderKey: String)
+    ///
+    /// `features` names the optional verbs this build answers (see
+    /// `RemoteFeature`). It is how a verb is added **additively**: an older
+    /// peer's `decode` answers `nil` for a message type it has never heard of,
+    /// and `RemoteBroker.Connection.handleText` treats that as a protocol
+    /// violation and *closes the socket* — so a new verb must never be sent
+    /// speculatively. The client asks only for what this list advertises, and
+    /// an older peer (which sends no list at all) degrades to a visible "that
+    /// Mac's QuikTerm is too old" rather than a dropped connection.
+    ///
+    /// Deliberately a list rather than a bumped `version`: the browser client
+    /// (`Resources/remote/protocol.js`) refuses any version that is not
+    /// exactly its own, so bumping it would turn every page left open across
+    /// an app update into a fatal error for a feature browsers do not have.
+    case hello(version: Int, leaderKey: String, features: [String])
     case authed
     /// `edge` is the desktop panel's screen edge, so the client can place
     /// its tab strip the way the desktop does.
@@ -286,6 +356,19 @@ enum RemoteServerMessage: Equatable {
     case exited(streamId: UInt8)
     case palette(PalettePayload)
     case fsListing(FsListing)
+    /// A file transfer is starting: `size` bytes of `path` follow, as chunks
+    /// on `RemoteBinaryChannel.file`.
+    case fsBegin(transfer: UInt32, path: String, size: Int)
+    /// Every byte of `transfer` has been sent. The receiver checks the count
+    /// against `fs-begin`'s `size` before it presents the file as complete.
+    case fsEnd(transfer: UInt32)
+    /// `transfer` failed, and no further bytes will arrive for it.
+    ///
+    /// Deliberately **not** `error{code:"fs"}`: that message carries no
+    /// transfer id, and `RemoteTabHost` already consumes a `code:"fs"` error
+    /// as the answer to an in-flight `fs-list` — so a failed fetch would
+    /// silently fail whatever directory listing happened to be pending.
+    case fsError(transfer: UInt32, message: String)
     case error(code: String, message: String)
 
     /// Every payload is flattened onto the message rather than nested under
@@ -297,6 +380,9 @@ enum RemoteServerMessage: Equatable {
         var type: String
         var version: Int?
         var leaderKey: String?
+        var features: [String]?
+        var transfer: Int?
+        var size: Int?
         var edge: String?
         var tabs: [TabInfo]?
         var target: String?
@@ -320,7 +406,11 @@ enum RemoteServerMessage: Equatable {
             .decode(Raw.self, from: Data(text.utf8)) else { return nil }
         switch raw.type {
         case "hello":
-            return .hello(version: raw.version ?? 0, leaderKey: raw.leaderKey ?? "")
+            // A missing `features` is an older peer, not a malformed message:
+            // absent means "nothing optional", which is exactly what every
+            // build before this one could do.
+            return .hello(version: raw.version ?? 0, leaderKey: raw.leaderKey ?? "",
+                          features: raw.features ?? [])
         case "authed": return .authed
         case "sessions": return .sessions(raw.tabs ?? [], edge: raw.edge)
         case "attached":
@@ -337,6 +427,17 @@ enum RemoteServerMessage: Equatable {
             guard let path = raw.path else { return nil }
             return .fsListing(FsListing(path: path, parent: raw.parent,
                                         entries: raw.entries ?? []))
+        case "fs-begin":
+            guard let transfer = RemoteClientMessage.transferId(raw.transfer),
+                  let path = raw.path,
+                  let size = RemoteClientMessage.byteCount(raw.size) else { return nil }
+            return .fsBegin(transfer: transfer, path: path, size: size)
+        case "fs-end":
+            guard let transfer = RemoteClientMessage.transferId(raw.transfer) else { return nil }
+            return .fsEnd(transfer: transfer)
+        case "fs-error":
+            guard let transfer = RemoteClientMessage.transferId(raw.transfer) else { return nil }
+            return .fsError(transfer: transfer, message: raw.message ?? "")
         case "error":
             return .error(code: raw.code ?? "", message: raw.message ?? "")
         default: return nil
@@ -346,8 +447,11 @@ enum RemoteServerMessage: Equatable {
     func encoded() -> String {
         let raw: Raw
         switch self {
-        case .hello(let version, let leaderKey):
-            raw = Raw(type: "hello", version: version, leaderKey: leaderKey)
+        case .hello(let version, let leaderKey, let features):
+            // Omitted when empty, so a build with nothing optional to offer
+            // stays byte-identical to every build before this one.
+            raw = Raw(type: "hello", version: version, leaderKey: leaderKey,
+                      features: features.isEmpty ? nil : features)
         case .authed: raw = Raw(type: "authed")
         case .sessions(let tabs, let edge):
             raw = Raw(type: "sessions", edge: edge, tabs: tabs)
@@ -360,6 +464,12 @@ enum RemoteServerMessage: Equatable {
         case .fsListing(let listing):
             raw = Raw(type: "fs-listing", path: listing.path,
                       parent: listing.parent, entries: listing.entries)
+        case .fsBegin(let transfer, let path, let size):
+            raw = Raw(type: "fs-begin", transfer: Int(transfer), size: size, path: path)
+        case .fsEnd(let transfer):
+            raw = Raw(type: "fs-end", transfer: Int(transfer))
+        case .fsError(let transfer, let message):
+            raw = Raw(type: "fs-error", transfer: Int(transfer), message: message)
         case .error(let code, let message):
             raw = Raw(type: "error", code: code, message: message)
         }

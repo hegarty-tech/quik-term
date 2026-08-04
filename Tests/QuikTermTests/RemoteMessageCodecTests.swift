@@ -78,7 +78,8 @@ final class RemoteMessageCodecTests: XCTestCase {
     }
 
     func testServerHelloDecode() {
-        let message = RemoteServerMessage.hello(version: 3, leaderKey: "ctrl-a")
+        let message = RemoteServerMessage.hello(version: 3, leaderKey: "ctrl-a",
+                                                features: ["fs-read"])
         XCTAssertEqual(RemoteServerMessage.decode(message.encoded()), message)
     }
 
