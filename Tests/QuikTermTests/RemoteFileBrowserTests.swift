@@ -522,6 +522,9 @@ final class MirroredFileBrowsingTests: XCTestCase {
     func testAnAnswerAfterTheDeadlineIsDropped() {
         host.peerListingTimeout = 0.05
         let answered = expectation(description: "the browser is told")
+        // Over-fulfilment is exactly the failure under test, and an XCTest
+        // API violation is a worse report of it than the count below.
+        answered.assertForOverFulfill = false
         var answers: [PeerListingResult] = []
         host.listPeerDirectory(path: "/peer/src") {
             answers.append($0)
