@@ -428,23 +428,41 @@ final class RemoteTabRestoreTests: XCTestCase {
     }
 
     /// A peer whose last mirror closed and which is later mirrored again is a
-    /// FRESH connection: its first `.live` must not be read as a reconnect and
-    /// re-attach streams that no longer exist.
-    func testAReMirroredPeerDoesNotTreatItsFirstLiveAsAReconnect() throws {
+    /// FRESH connection. Everything the registry remembered about the old one
+    /// has to go with it, or the new one inherits two wrong answers: its first
+    /// `.live` reads as a *re*connection and re-attaches a stream it just
+    /// attached, and it opens showing the dead connection's last status.
+    ///
+    /// The panes have to exist BEFORE the `.live` here — a spurious
+    /// `reattachAll` over an empty stream map sends nothing, and would make
+    /// this test pass against the bug it is for.
+    func testAReMirroredPeerInheritsNothingFromTheOldConnection() throws {
         let delegate = makeDelegate()
         let peer = pairPeer(delegate)
         delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
         try client(0).fire(.live)
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")],
+                                     edge: nil))
+        // The old connection ends DOWN, so an inherited status is visible.
+        try client(0).fire(.retrying(after: 30))
         drainMain()
         delegate.tabManager.closeTab(at: 0)
         XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
 
-        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        let second = delegate.openMirroredTab(peer: peer, peerTabID: "@7",
+                                              peerTabTitle: "build")
         XCTAssertEqual(clients.count, 2, "a new socket, not the stopped one")
+        XCTAssertNil(statusText(of: second.tab),
+                     "the new mirror opened wearing the dead connection's status")
+
+        try client(1).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")],
+                                     edge: nil))
+        drainMain()
+        XCTAssertEqual(try client(1).sentAttachTargets(), ["%1"])
         try client(1).fire(.live)
         drainMain()
-        XCTAssertTrue(try client(1).sentAttaches().isEmpty,
-                      "a fresh connection re-attached streams it never had")
+        XCTAssertEqual(try client(1).sentAttachTargets(), ["%1"],
+                       "a fresh connection re-attached a stream it had just attached")
     }
 
     // MARK: - Two tabs on one socket
