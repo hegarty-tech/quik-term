@@ -27,6 +27,40 @@ enum RemoteClientMessage: Equatable {
     case setColor(target: String, color: String?)
     case setRatio(target: String, ratio: Double)
 
+    /// A JSON value that is kept only if it is a string, and shrugged off
+    /// otherwise. Deliberately scoped to `attach.gridPriority` and nothing
+    /// else.
+    ///
+    /// A plain `String?` field would make `JSONDecoder` throw on
+    /// `"gridPriority": true`, which takes the WHOLE `Raw` decode down;
+    /// `decode` then returns nil and `handleText` answers
+    /// `error{code:"protocol"}` and closes the connection. That breaks the
+    /// protocol's additive contract — an unknown or mis-typed optional field
+    /// must be ignorable, so a mixed-version peer pair degrades rather than
+    /// dies. And `gridPriority` is exactly the field another implementation
+    /// is most likely to guess as a boolean, because semantically that is
+    /// what it is.
+    ///
+    /// NOT applied to `cols`/`rows`/`streamId`: those are required fields
+    /// whose type has never moved, and rejecting the message is the right
+    /// answer for them. A brand-new optional field is a different case, and
+    /// this type exists so the two can differ without hand-writing
+    /// `init(from:)` for all of `Raw`.
+    private struct LenientJSONString: Codable, Equatable {
+        let value: String?
+        init(_ value: String?) { self.value = value }
+        init(from decoder: Decoder) throws {
+            // `try?` covers the container too: a JSON array or object under
+            // this key must be shrugged off exactly like a bool, and nothing
+            // here may throw for any input.
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            if let value { try container.encode(value) } else { try container.encodeNil() }
+        }
+    }
+
     private struct Raw: Codable {
         var type: String
         var token: String?
@@ -48,7 +82,10 @@ enum RemoteClientMessage: Equatable {
         /// decodes as non-priority, which is today's behaviour. That is what
         /// keeps the addition additive: an older client that never sends it
         /// keeps working against a newer peer.
-        var gridPriority: String?
+        ///
+        /// `LenientJSONString`, not a plain `String?`, so a *wrong-typed*
+        /// value degrades instead of breaking — see that type.
+        var gridPriority: LenientJSONString?
         var cwd: String?
         var kind: String?
         var id: String?
@@ -94,7 +131,7 @@ enum RemoteClientMessage: Equatable {
                   let cols = raw.cols, let rows = raw.rows else { return nil }
             return .attach(target: raw.target, streamId: streamId,
                            cols: clampGrid(cols), rows: clampGrid(rows),
-                           gridPriority: raw.gridPriority == Self.gridPriorityClient)
+                           gridPriority: raw.gridPriority?.value == Self.gridPriorityClient)
         case "detach":
             guard let streamId = streamId(raw.streamId) else { return nil }
             return .detach(streamId: streamId)
@@ -160,7 +197,7 @@ enum RemoteClientMessage: Equatable {
             // Omitted, not `"none"`, when there is no claim: a non-priority
             // attach stays byte-identical to what every build before this
             // one put on the wire.
-            raw.gridPriority = gridPriority ? Self.gridPriorityClient : nil
+            raw.gridPriority = gridPriority ? LenientJSONString(Self.gridPriorityClient) : nil
         case .detach(let streamId):
             raw.type = "detach"; raw.streamId = Int(streamId)
         case .resize(let streamId, let cols, let rows):

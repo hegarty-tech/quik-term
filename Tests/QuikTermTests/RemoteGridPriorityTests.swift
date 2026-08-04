@@ -76,10 +76,28 @@ private final class GridPriorityFakeFacade: AppFacade {
 final class RemoteGridPriorityTests: XCTestCase {
     private var auth: RemoteAuth!
 
+    /// Frames the broker sent, and close requests it made. Locked because
+    /// `PtySession` sinks fire on the session's own private queue while the
+    /// test thread reads these.
+    private let logLock = NSLock()
+    private var textLog: [String] = []
+    private var closeRequests = 0
+
+    private var texts: [String] {
+        logLock.lock(); defer { logLock.unlock() }
+        return textLog
+    }
+    private var closes: Int {
+        logLock.lock(); defer { logLock.unlock() }
+        return closeRequests
+    }
+
     override func setUpWithError() throws {
         let tokenURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qt-gridprio-\(UUID().uuidString)")
         auth = RemoteAuth(tokenURL: tokenURL)
+        textLog = []
+        closeRequests = 0
         addTeardownBlock { try? FileManager.default.removeItem(at: tokenURL) }
     }
 
@@ -95,7 +113,15 @@ final class RemoteGridPriorityTests: XCTestCase {
         let facade = GridPriorityFakeFacade(session: session)
         let broker = RemoteBroker(facade: facade, auth: auth, main: { $0() },
                                   resizePolicy: policy)
-        let client = broker.open(host: "test", sendText: { _ in }, sendBinary: { _, _ in })
+        let client = broker.open(
+            host: "test",
+            sendText: { [logLock] text in
+                logLock.lock(); self.textLog.append(text); logLock.unlock()
+            },
+            sendBinary: { _, _ in },
+            close: { [logLock] in
+                logLock.lock(); self.closeRequests += 1; logLock.unlock()
+            })
         client.handleText(RemoteClientMessage.auth(token: try auth.token()).encoded())
         return (broker, session, client)
     }
@@ -209,6 +235,57 @@ final class RemoteGridPriorityTests: XCTestCase {
                    "the plain stream that remains must not keep the exemption")
     }
 
+    /// DOCUMENTS EXISTING BEHAVIOUR — the exemption is per-PANE, not per-
+    /// connection, and this test exists so the next person meets that as a
+    /// decision rather than a surprise.
+    ///
+    /// While a priority client holds a pane, a *plain* client attaching to
+    /// the same pane also gets its grid applied, even with the panel up. It
+    /// is riding the exemption the priority client earned.
+    ///
+    /// That is inherent, not an oversight: a pty has exactly one winsize, so
+    /// "this pane is exempt" is the only granularity available — there is no
+    /// second grid to give the plain client. The alternative (suppress on
+    /// behalf of the plain client) would be strictly worse: it would evict
+    /// the priority client that legitimately owns the pane.
+    ///
+    /// It is also bounded. It requires an authenticated client to attach to
+    /// the very pane a priority client already holds; it cannot reach any
+    /// other pane; and `local_wins` still refuses everyone (asserted below),
+    /// so the setting that promises "the desktop always wins" is unaffected.
+    func testAPlainClientSharingAPaneRidesThePriorityExemption() throws {
+        let (broker, session, priorityClient) = try brokerWithSession(policy: .hiddenOnly)
+        let plain = broker.open(host: "plain", sendText: { _ in }, sendBinary: { _, _ in })
+        plain.handleText(RemoteClientMessage.auth(token: try auth.token()).encoded())
+        broker.setRemoteGridSuppressed(true)
+
+        attach(priorityClient, priority: true)
+        assertGrid(session, cols: 200, rows: 60)
+
+        // The pane is exempt, so the plain client's grid lands too.
+        attach(plain, cols: 90, rows: 25, priority: false)
+        assertGrid(session, cols: 90, rows: 25,
+                   "a plain client on an exempt pane shares the exemption")
+
+        // Scope check: it does NOT extend past the pane the priority client
+        // holds. Once that client leaves, the plain one is suppressed again.
+        priorityClient.handleText(RemoteClientMessage.detach(streamId: 0).encoded())
+        assertGrid(session, cols: 100, rows: 30)
+    }
+
+    /// …and the same sharing under `local_wins` gets nobody anything, which
+    /// is what bounds the behaviour above.
+    func testLocalWinsRefusesBothClientsOnASharedPane() throws {
+        let (broker, session, priorityClient) = try brokerWithSession(policy: .localWins)
+        let plain = broker.open(host: "plain", sendText: { _ in }, sendBinary: { _, _ in })
+        plain.handleText(RemoteClientMessage.auth(token: try auth.token()).encoded())
+        broker.setRemoteGridSuppressed(true)
+
+        attach(priorityClient, priority: true)
+        attach(plain, cols: 90, rows: 25, priority: false)
+        assertGrid(session, cols: 100, rows: 30, "local_wins means the desktop always wins")
+    }
+
     // MARK: - local_wins
 
     /// `local_wins` means the desktop always wins, and must keep meaning it.
@@ -261,33 +338,89 @@ final class RemoteGridPriorityTests: XCTestCase {
                                         rows: 24, gridPriority: false))
     }
 
-    /// The field is a string, not a bool, so a later build can add priority
-    /// tiers without another field. Anything this build does not recognise —
-    /// a future tier, junk, an explicit null — must mean non-priority, never
-    /// "priority by accident". Case-sensitive: `"Client"` is not `"client"`.
-    func testUnrecognisedValuesDecodeAsNonPriority() {
-        for value in [#""tier2""#, #""""#, #""Client""#, #""none""#, "null"] {
+    /// Every JSON value a peer could put under this key — of ANY type —
+    /// that is not the exact string `"client"`.
+    ///
+    /// The field is a string so a later build can add priority tiers without
+    /// another field, but that must not make a wrong-typed value fatal: an
+    /// optional protocol addition has to be ignorable, or a mixed-version
+    /// peer pair breaks instead of degrading. A bool is the likely mistake,
+    /// since semantically that is what the field is.
+    ///
+    /// Every one of these must produce a valid non-priority `.attach` — not
+    /// nil, which `handleText` would turn into `error{code:"protocol"}` and
+    /// a closed connection. Case-sensitive: `"Client"` is not `"client"`.
+    private static let nonPriorityValues = [
+        // Wrong types — the additive-protocol cases.
+        "true", "false", "1", "0", "3.5", "null", "[]", #"["client"]"#,
+        #"{"tier":"client"}"#,
+        // Right type, unrecognised value.
+        #""tier2""#, #""""#, #""Client""#, #""none""#, #""CLIENT""#,
+    ]
+
+    func testEveryUnrecognisedValueDecodesAsNonPriority() {
+        for value in Self.nonPriorityValues {
             let json = #"{"cols":80,"rows":24,"streamId":0,"target":"%1","#
                 + #""type":"attach","gridPriority":"# + value + "}"
             XCTAssertEqual(RemoteClientMessage.decode(json),
                            .attach(target: "%1", streamId: 0, cols: 80, rows: 24,
                                    gridPriority: false),
-                           "gridPriority:\(value) must not grant priority")
+                           "gridPriority:\(value) must decode as a plain attach")
         }
     }
 
-    /// A wrong *type* is a malformed message, not a quietly-ignored field —
-    /// the same treatment `cols`/`rows` get, and the caller turns a nil
-    /// decode into `error{code:"protocol"}`. Documented by a test because
-    /// it is the one unrecognised value that does NOT simply decode as
-    /// non-priority.
-    func testWronglyTypedGridPriorityRejectsTheMessage() {
-        for value in ["true", "1", "[]"] {
-            let json = #"{"cols":80,"rows":24,"streamId":0,"target":"%1","#
-                + #""type":"attach","gridPriority":"# + value + "}"
-            XCTAssertNil(RemoteClientMessage.decode(json),
-                         "gridPriority:\(value) is not a string")
+    /// Leniency is scoped to `gridPriority` alone. The required fields keep
+    /// failing closed on a wrong type exactly as they always have — this is
+    /// the guard against the fix widening to the rest of the message.
+    func testTheOtherFieldsStillFailClosed() {
+        XCTAssertNil(RemoteClientMessage.decode(
+            #"{"type":"attach","target":"%1","streamId":0,"cols":"80","rows":24}"#))
+        XCTAssertNil(RemoteClientMessage.decode(
+            #"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":true}"#))
+        XCTAssertNil(RemoteClientMessage.decode(
+            #"{"type":"attach","target":"%1","streamId":"0","cols":80,"rows":24}"#))
+        XCTAssertNil(RemoteClientMessage.decode(
+            #"{"type":"attach","target":7,"streamId":0,"cols":80,"rows":24}"#))
+    }
+
+    /// Decoding to non-nil is only half of it: the requirement is that the
+    /// CONNECTION survives. A rejected message reaches the client as
+    /// `error{code:"protocol"}` and a close request, so this asserts on the
+    /// broker's actual output — no error frame, no close, an `attached` ack,
+    /// and the attach honoured as non-priority (suppressed, since the panel
+    /// is up under `hidden_only`).
+    func testAWrongTypedGridPriorityDoesNotCloseTheConnection() throws {
+        for value in Self.nonPriorityValues {
+            let (broker, session, client) = try brokerWithSession(policy: .hiddenOnly)
+            broker.setRemoteGridSuppressed(true)
+            logLock.lock(); textLog = []; closeRequests = 0; logLock.unlock()
+
+            client.handleText(#"{"type":"attach","target":"%1","streamId":0,"#
+                + #""cols":200,"rows":60,"gridPriority":"# + value + "}")
+
+            XCTAssertEqual(closes, 0, "gridPriority:\(value) closed the connection")
+            XCTAssertFalse(texts.contains { $0.contains(#""type":"error""#) },
+                           "gridPriority:\(value) produced \(texts)")
+            XCTAssertTrue(texts.contains { $0.contains(#""type":"attached""#) },
+                          "gridPriority:\(value) never attached: \(texts)")
+            assertGrid(session, cols: 100, rows: 30,
+                       "gridPriority:\(value) must attach as non-priority")
         }
+    }
+
+    /// The other side of the same coin: `"client"` still grants priority and
+    /// an absent field still doesn't, both over a live connection.
+    func testTheRecognisedAndAbsentFormsStillBehaveOverTheWire() throws {
+        let (brokerA, sessionA, clientA) = try brokerWithSession(policy: .hiddenOnly)
+        brokerA.setRemoteGridSuppressed(true)
+        clientA.handleText(#"{"type":"attach","target":"%1","streamId":0,"#
+            + #""cols":200,"rows":60,"gridPriority":"client"}"#)
+        assertGrid(sessionA, cols: 200, rows: 60, #""client" must still grant priority"#)
+
+        let (brokerB, sessionB, clientB) = try brokerWithSession(policy: .hiddenOnly)
+        brokerB.setRemoteGridSuppressed(true)
+        clientB.handleText(#"{"type":"attach","target":"%1","streamId":0,"cols":200,"rows":60}"#)
+        assertGrid(sessionB, cols: 100, rows: 30, "an absent field must still be non-priority")
     }
 
     /// A priority attach is on the wire as `"client"`, and a plain one omits
