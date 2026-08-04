@@ -656,6 +656,8 @@ final class RemoteBroker {
                 handleSplit(streamId: streamId, sideBySide: sideBySide)
             case .rename(let target, let name):
                 handleRename(target: target, name: name)
+            case .setColor(let target, let color):
+                handleSetColor(target: target, color: color)
             }
         }
 
@@ -708,6 +710,24 @@ final class RemoteBroker {
             let failure = target.hasPrefix("@")
                 ? broker.facade.titleTab(target, title: name)
                 : broker.facade.namePane(target, name: name)
+            if let failure {
+                send(.error(code: failure.code.rawValue, message: failure.message))
+            } else {
+                broker.broadcastSessions()
+            }
+        }
+
+        /// Colour validation lives in the facade (one rule for CLI, browser
+        /// and peer alike), so this only guards addressability and reports.
+        private func handleSetColor(target: String, color: String?) {
+            guard let broker else { return }
+            guard broker.isRemotelyAddressable(target) else {
+                send(.error(code: "not_found", message: "no such tab or pane"))
+                return
+            }
+            let failure = target.hasPrefix("@")
+                ? broker.facade.colorTab(target, color: color)
+                : broker.facade.colorPane(target, color: color)
             if let failure {
                 send(.error(code: failure.code.rawValue, message: failure.message))
             } else {

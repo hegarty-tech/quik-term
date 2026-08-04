@@ -9,6 +9,8 @@ import QuikTermControl
 private final class RenameFakeFacade: AppFacade {
     var namedPanes: [(pane: String?, name: String)] = []
     var titledTabs: [(tab: String, title: String)] = []
+    var coloredPanes: [(pane: String?, color: String?)] = []
+    var coloredTabs: [(tab: String, color: String?)] = []
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
@@ -33,6 +35,24 @@ private final class RenameFakeFacade: AppFacade {
     }
     func titleTab(_ tab: String, title: String) -> ControlFailure? {
         titledTabs.append((tab: tab, title: title))
+        return nil
+    }
+    /// Mirrors `AppControlFacade.colorPane`'s validation (an unrecognised
+    /// name is `notFound`), so `testUnknownColorIsRefused` exercises real
+    /// rejection instead of trivially passing because this fake records
+    /// everything unconditionally.
+    func colorPane(_ pane: String?, color: String?) -> ControlFailure? {
+        if let color, TabColor(rawValue: color) == nil {
+            return ControlFailure(code: .notFound, message: "no colour \(color)")
+        }
+        coloredPanes.append((pane: pane, color: color))
+        return nil
+    }
+    func colorTab(_ tab: String, color: String?) -> ControlFailure? {
+        if let color, TabColor(rawValue: color) == nil {
+            return ControlFailure(code: .notFound, message: "no colour \(color)")
+        }
+        coloredTabs.append((tab: tab, color: color))
         return nil
     }
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> { .success(false) }
@@ -138,6 +158,64 @@ final class RemoteMutationTests: XCTestCase {
         client.sendText(RemoteClientMessage.rename(target: "@browser", name: "x").encoded())
         XCTAssertTrue(facade.namedPanes.isEmpty)
         XCTAssertTrue(facade.titledTabs.isEmpty)
+        XCTAssertTrue(client.isOpen, "a bad target is recoverable, not a close")
+        _ = broker
+    }
+
+    // MARK: - set-color
+
+    func testSetColorRoundTrips() {
+        let message = RemoteClientMessage.setColor(target: "%1", color: "teal")
+        XCTAssertEqual(RemoteClientMessage.decode(message.encoded()), message)
+    }
+
+    /// A null colour clears it — that is how the desktop's colour menu
+    /// offers "none", so the wire must be able to say it.
+    func testSetColorAcceptsNull() {
+        XCTAssertEqual(
+            RemoteClientMessage.decode(#"{"target":"%1","type":"set-color"}"#),
+            .setColor(target: "%1", color: nil))
+    }
+
+    func testSetColorReachesTheFacade() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setColor(target: "%1", color: "teal").encoded())
+        XCTAssertEqual(facade.coloredPanes.last?.color, "teal")
+        _ = broker
+    }
+
+    /// A null colour reaching the facade for a tab exercises `colorTab`,
+    /// not just `colorPane` — the two dispatch on `target`'s prefix and a
+    /// test that only ever sends a `%`-target would leave `colorTab` dead
+    /// code as far as this suite can tell.
+    func testSetColorOnATabReachesColorTab() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setColor(target: "@1", color: nil).encoded())
+        XCTAssertEqual(facade.coloredTabs.last?.tab, "@1")
+        XCTAssertNil(facade.coloredTabs.last?.color)
+        _ = broker
+    }
+
+    /// An unknown colour name is a stale/bogus value, not a wire violation:
+    /// not_found, connection stays open, facade untouched.
+    func testUnknownColorIsRefused() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setColor(target: "%1", color: "octarine").encoded())
+        XCTAssertTrue(facade.coloredPanes.isEmpty)
+        XCTAssertTrue(client.isOpen)
+        _ = broker
+    }
+
+    /// Same trap as rename's refusal test: `isRemotelyAddressable` treats a
+    /// merely-nonexistent target as addressable by design, so this must hit
+    /// the real browser-kind `TabInfo` `listTabs()` seeds — a target that
+    /// simply doesn't exist would pass this test even with the guard
+    /// deleted.
+    func testSetColorOnAnUnaddressableTargetIsRefused() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setColor(target: "@browser", color: "teal").encoded())
+        XCTAssertTrue(facade.coloredPanes.isEmpty)
+        XCTAssertTrue(facade.coloredTabs.isEmpty)
         XCTAssertTrue(client.isOpen, "a bad target is recoverable, not a close")
         _ = broker
     }

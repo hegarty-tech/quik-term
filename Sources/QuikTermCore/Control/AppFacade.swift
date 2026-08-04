@@ -19,6 +19,12 @@ protocol AppFacade: AnyObject {
     func close(target: String) -> ControlFailure?
     func namePane(_ pane: String?, name: String) -> ControlFailure?
     func titleTab(_ tab: String, title: String) -> ControlFailure?
+    /// Sets or clears a pane's accent colour. `color` is a `TabColor` raw
+    /// value; nil clears. An unrecognised name is `notFound` — validated at
+    /// the facade so every caller (CLI, remote, peer) gets one rule.
+    func colorPane(_ pane: String?, color: String?) -> ControlFailure?
+    /// The same for a tab.
+    func colorTab(_ tab: String, color: String?) -> ControlFailure?
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure>
     func run(pane: String?, command: String) -> ControlFailure?
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure>

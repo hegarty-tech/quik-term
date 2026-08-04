@@ -253,6 +253,41 @@ final class AppControlFacade: AppFacade {
         return nil
     }
 
+    func colorPane(_ pane: String?, color: String?) -> ControlFailure? {
+        guard let resolved = Self.parseColor(color) else {
+            return ControlFailure(code: .notFound, message: "no colour \(color ?? "")")
+        }
+        switch resolvePane(pane) {
+        case .failure(let failure): return failure
+        case .success(let target):
+            guard let container = target as? PaneContainer else {
+                return ControlFailure(code: .notFound, message: "pane has no title bar")
+            }
+            container.color = resolved
+            persist()
+            return nil
+        }
+    }
+
+    func colorTab(_ tab: String, color: String?) -> ControlFailure? {
+        guard let resolved = Self.parseColor(color) else {
+            return ControlFailure(code: .notFound, message: "no colour \(color ?? "")")
+        }
+        guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
+        target.color = resolved
+        persist()
+        return nil
+    }
+
+    /// `.some(nil)` means "clear it"; `nil` means the name was not a
+    /// `TabColor`. Two different nils, so the callers above can tell an
+    /// intentional clear from a bad value.
+    private static func parseColor(_ name: String?) -> TabColor?? {
+        guard let name else { return .some(nil) }
+        guard let color = TabColor(rawValue: name) else { return nil }
+        return .some(color)
+    }
+
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> {
         resolvePane(pane).map { $0.paneSurface.map(isBusy) ?? false }
     }

@@ -35,6 +35,8 @@ final class FakeFacade: AppFacade {
     func titleTab(_ tab: String, title: String) -> ControlFailure? {
         titled.append((tab, title)); return failEverythingWith
     }
+    func colorPane(_ pane: String?, color: String?) -> ControlFailure? { nil }
+    func colorTab(_ tab: String, color: String?) -> ControlFailure? { nil }
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> {
         if let e = busyError { return .failure(e) }
         if !busyAnswers.isEmpty { return .success(busyAnswers.removeFirst()) }

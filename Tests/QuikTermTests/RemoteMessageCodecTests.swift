@@ -27,6 +27,11 @@ final class RemoteMessageCodecTests: XCTestCase {
             .fsCd(streamId: 1, path: "/tmp/sub"),
             .fsOpen(path: "/tmp/file.txt"),
             .rename(target: "%1", name: "build"),
+            .setColor(target: "%1", color: "teal"),
+            // Nil color takes a different path than a non-nil one on both
+            // encode (the field is simply omitted) and decode (`raw.color`
+            // stays nil) — one case cannot cover both.
+            .setColor(target: "@1", color: nil),
         ]
         for message in cases {
             XCTAssertEqual(RemoteClientMessage.decode(message.encoded()), message,

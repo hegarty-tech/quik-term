@@ -21,6 +21,8 @@ private final class PaletteFakeFacade: AppFacade {
     func close(target: String) -> ControlFailure? { nil }
     func namePane(_ pane: String?, name: String) -> ControlFailure? { nil }
     func titleTab(_ tab: String, title: String) -> ControlFailure? { nil }
+    func colorPane(_ pane: String?, color: String?) -> ControlFailure? { nil }
+    func colorTab(_ tab: String, color: String?) -> ControlFailure? { nil }
     func paneBusy(_ pane: String?) -> Result<Bool, ControlFailure> { .success(false) }
     func run(pane: String?, command: String) -> ControlFailure? { nil }
     func readText(pane: String?, history: Int?) -> Result<String, ControlFailure> { .success("") }
