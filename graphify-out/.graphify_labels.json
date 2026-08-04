@@ -194,5 +194,14 @@
   "192": "TabCustomNameTests",
   "193": "Key",
   "194": "ForegroundSource",
-  "195": "AppControlFacade.swift"
+  "195": "AppControlFacade.swift",
+  "196": "CodingKeys",
+  "197": "ShortcutTests",
+  "198": "BrowserToolbarTests",
+  "199": "Mode",
+  "200": "NewPeerTab",
+  "201": ".syncSurfaceSize",
+  "202": "FakeTokenStore",
+  "203": "PeerListingResult",
+  "204": "UnbuiltReason"
 }

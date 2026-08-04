@@ -1,16 +1,16 @@
 # Graph Report - quik-term  (2026-08-04)
 
 ## Corpus Check
-- 241 files · ~367,413 words
+- 242 files · ~371,385 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 5006 nodes · 13778 edges · 196 communities (177 shown, 19 thin omitted)
-- Extraction: 85% EXTRACTED · 15% INFERRED · 0% AMBIGUOUS · INFERRED: 2024 edges (avg confidence: 0.8)
+- 5059 nodes · 13854 edges · 205 communities (186 shown, 19 thin omitted)
+- Extraction: 86% EXTRACTED · 14% INFERRED · 0% AMBIGUOUS · INFERRED: 1985 edges (avg confidence: 0.8)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `fb91f202`
+- Built from commit: `1086bb5f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -194,6 +194,7 @@
 - Raw
 - TabCustomNameTests
 - .makeFacade
+- .buildMenu
 - Remote tabs — manual verification checklist
 - SmokeTests.swift
 - .performDragOperation
@@ -210,18 +211,27 @@
 - Key
 - ForegroundSource
 - AppControlFacade.swift
+- CodingKeys
+- ShortcutTests
+- BrowserToolbarTests
+- Mode
+- NewPeerTab
+- .syncSurfaceSize
+- FakeTokenStore
+- PeerListingResult
+- UnbuiltReason
 
 ## God Nodes (most connected - your core abstractions)
-1. `AppDelegate` - 247 edges
-2. `ControlFailure` - 231 edges
-3. `RemoteBroker` - 132 edges
+1. `AppDelegate` - 251 edges
+2. `ControlFailure` - 232 edges
+3. `RemoteBroker` - 133 edges
 4. `PtySession` - 126 edges
-5. `TabManager` - 117 edges
-6. `GhosttySurfaceView` - 98 edges
-7. `XCTest` - 92 edges
-8. `RemoteTabHost` - 90 edges
-9. `TabInfo` - 89 edges
-10. `QuikTermCore` - 87 edges
+5. `TabManager` - 118 edges
+6. `GhosttySurfaceView` - 99 edges
+7. `XCTest` - 93 edges
+8. `TabInfo` - 90 edges
+9. `QuikTermCore` - 88 edges
+10. `RemoteClientMessage` - 83 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `RemoteMirroredWriteGuardTests` --calls--> `PaletteCommand`  [INFERRED]
@@ -238,23 +248,23 @@
 ## Import Cycles
 - None detected.
 
-## Communities (196 total, 19 thin omitted)
+## Communities (205 total, 19 thin omitted)
 
 ### Community 0 - "ConnectionHandler"
 Cohesion: 0.14
-Nodes (16): ConnectionHandler, RemoteServer, RemoteServerError, badBindAddress, bind, AnyObject, DispatchQueue, Int (+8 more)
+Nodes (17): Network, ConnectionHandler, RemoteServer, RemoteServerError, badBindAddress, bind, AnyObject, DispatchQueue (+9 more)
 
 ### Community 1 - "ControlServer"
-Cohesion: 0.13
-Nodes (16): ControlServer, ControlServerError, bind, chmod, listen, pathTooLong, socket, DispatchSourceRead (+8 more)
+Cohesion: 0.12
+Nodes (18): ControlServer, ControlServerError, bind, chmod, listen, pathTooLong, socket, DispatchSourceRead (+10 more)
 
 ### Community 2 - "RemoteServerTests"
 Cohesion: 0.08
 Nodes (21): maskedClientFrame(), RawSocketClient, RemoteServerTests, ServerFakeFacade, Bool, Data, Double, Int (+13 more)
 
 ### Community 3 - "PtySession"
-Cohesion: 0.05
-Nodes (28): DispatchSourceProcess, PtySession, PtySessionError, forkpty, listener, socketPathTooLong, Bool, Data (+20 more)
+Cohesion: 0.06
+Nodes (24): DispatchSourceProcess, PtySession, PtySessionError, forkpty, Bool, Data, DispatchSourceRead, DispatchSourceWrite (+16 more)
 
 ### Community 4 - "remote-e2e.py"
 Cohesion: 0.06
@@ -265,20 +275,20 @@ Cohesion: 0.21
 Nodes (8): mach_timebase_info_data_t, AIProcess, Info, pid_t, Set, String, UInt64, AIProcessNameTests
 
 ### Community 6 - "RemoteBroker"
-Cohesion: 0.13
-Nodes (12): PeerFileOpening, RemoteBroker, Frame, binary, text, RemoteBrokerTests, Data, StaticString (+4 more)
+Cohesion: 0.11
+Nodes (11): UInt16, Frame, binary, text, RemoteBrokerTests, Data, StaticString, TimeInterval (+3 more)
 
 ### Community 7 - "PaneLayoutSession"
-Cohesion: 0.10
-Nodes (16): PeerFetchProgress, PeerFetchResult, cancelled, failed, file, PeerFileFetch, Data, Double (+8 more)
+Cohesion: 0.12
+Nodes (17): PeerFetchProgress, PeerFetchResult, cancelled, failed, file, PeerFileFetch, Data, Double (+9 more)
 
 ### Community 8 - "RemoteServerMessage"
-Cohesion: 0.08
-Nodes (24): RemoteClientMessage, attach, auth, closeTab, createTab, detach, fsAck, fsCancel (+16 more)
+Cohesion: 0.06
+Nodes (25): Data, UInt8, UnpairedPeerSender, RemoteClientMessage, attach, auth, closeTab, createTab (+17 more)
 
 ### Community 9 - ".parse"
 Cohesion: 0.06
-Nodes (24): CaseIterable, CustomStringConvertible, ConfigError, invalidValue, Edge, bottom, left, right (+16 more)
+Nodes (26): CaseIterable, CustomStringConvertible, Equatable, CLIInvocation, ConfigError, invalidValue, Edge, bottom (+18 more)
 
 ### Community 10 - "FileBrowserView"
 Cohesion: 0.22
@@ -286,11 +296,11 @@ Nodes (4): CGRect, PanelGeometry, CGFloat, PanelGeometryTests
 
 ### Community 11 - "QuikPathsTests"
 Cohesion: 0.15
-Nodes (5): FakeTokenStore, MirroredFileBrowsingTests, NSEvent, String, Tab
+Nodes (6): FakeTokenStore, MirroredFileBrowsingTests, String, Tab, UInt8, URL
 
 ### Community 12 - "TabInfo"
-Cohesion: 0.09
-Nodes (24): Codable, ControlErrorCode, ambiguous, badRequest, notFound, paneBusy, waitTimeout, ControlRequest (+16 more)
+Cohesion: 0.13
+Nodes (4): PaneInfo, TabInfo, RemoteMirroredAddressabilityTests, RemoteVisibilityTests
 
 ### Community 13 - "TabItemView"
 Cohesion: 0.13
@@ -305,16 +315,16 @@ Cohesion: 0.06
 Nodes (4): AppKit, QuikTermControl, QuikTermCore, XCTest
 
 ### Community 16 - "Connection"
-Cohesion: 0.09
-Nodes (20): Connection, main, AppFacade, Connection, ReplayGate, SessionAttachment, Stream, Bool (+12 more)
+Cohesion: 0.14
+Nodes (12): Connection, ReplayGate, Stream, Bool, Data, Double, String, UInt32 (+4 more)
 
 ### Community 17 - "CommandPaletteView"
-Cohesion: 0.12
-Nodes (22): NSTextFieldDelegate, NSVisualEffectView, CommandPaletteView, FlippedContentView, FlippedEffectView, PaletteAction, PaletteEntry, action (+14 more)
+Cohesion: 0.14
+Nodes (12): PaletteAction, PaletteEntry, action, bookmark, command, openTab, saveTab, NSCoder (+4 more)
 
 ### Community 18 - "AppControlFacade"
 Cohesion: 0.10
-Nodes (11): AppControlFacade, Bool, Double, NSView, ObjectIdentifier, Result, Set, String (+3 more)
+Nodes (12): AppControlFacade, Bool, Double, NSView, ObjectIdentifier, RemoteTabHost, Result, Set (+4 more)
 
 ### Community 20 - "CLICommandTests"
 Cohesion: 0.10
@@ -325,24 +335,24 @@ Cohesion: 0.13
 Nodes (5): FocusView, Bool, NSView, String, TabManagerTests
 
 ### Community 22 - "AppDelegate"
-Cohesion: 0.09
-Nodes (19): PeerStatusLineView, PendingListing, PlaceholderPaneView, RemoteTabHost, Bool, CGFloat, Double, Int (+11 more)
+Cohesion: 0.11
+Nodes (14): PendingListing, PlaceholderPaneView, RemoteTabHost, Bool, CGFloat, Double, Int, NSSize (+6 more)
 
 ### Community 23 - "HelpView"
 Cohesion: 0.24
 Nodes (12): Frame, Bool, Data, WebSocketFrameDecoder, WSOpcode, binary, close, ping (+4 more)
 
 ### Community 24 - "RemoteAuth"
-Cohesion: 0.12
-Nodes (10): RemoteAuth, Bool, Date, Int, String, TimeInterval, URL, RemoteAuthTests (+2 more)
+Cohesion: 0.14
+Nodes (9): RemoteAuth, Bool, Date, Int, String, TimeInterval, URL, RemoteAuthTests (+1 more)
 
 ### Community 25 - "PanelController"
 Cohesion: 0.11
 Nodes (16): S, MirrorOperation, createPane, removePane, reshape, retitlePane, retitleTab, MirrorState (+8 more)
 
 ### Community 26 - "XCTestCase"
-Cohesion: 0.10
-Nodes (15): CLIOutput, Bool, Int32, String, ControlCodec, ControlData, ControlResponse, ControlScheduling (+7 more)
+Cohesion: 0.07
+Nodes (32): Codable, CLIOutput, Bool, Int32, String, CandidateInfo, ControlCodec, ControlData (+24 more)
 
 ### Community 27 - "CommandPaletteViewTests"
 Cohesion: 0.11
@@ -353,24 +363,24 @@ Cohesion: 0.12
 Nodes (15): Outcome, alreadyServed, disabled, failed, noCLI, registered, RemoteServeRegistrar, Bool (+7 more)
 
 ### Community 29 - "ControlFailure"
-Cohesion: 0.15
-Nodes (8): ControlFailure, String, PaletteFakeFacade, Bool, Double, Int, Result, String
+Cohesion: 0.10
+Nodes (8): PaletteFakeFacade, RemotePaletteEntriesDestructiveActionsTests, Bool, Double, Int, Result, String, URL
 
 ### Community 30 - "RemoteFakeFacade"
-Cohesion: 0.12
-Nodes (7): RemoteFakeFacade, Bool, Double, Int, Result, String, Void
+Cohesion: 0.14
+Nodes (9): ControlFailure, String, RemoteFakeFacade, Bool, Double, Int, Result, String (+1 more)
 
 ### Community 32 - "GhosttySurfaceView"
-Cohesion: 0.10
-Nodes (13): ghostty_surface_t, NSTextInputClient, GhosttySurfaceView, Bool, Int, NSPasteboard, NSPoint, NSSize (+5 more)
+Cohesion: 0.09
+Nodes (17): ghostty_surface_t, NSDraggingInfo, NSDragOperation, NSTextInputClient, GhosttySurfaceView, Bool, Int, NSCoder (+9 more)
 
 ### Community 33 - "NSView"
 Cohesion: 0.08
 Nodes (23): File Structure, Global Constraints, Phase A — Peer-side protocol, Phase B — Client side, Remote Tab Implementation Plan, Self-review notes, Task 10: `PeerStore`, and moving `PeerTokenStore`, Task 11: `RemoteTabController` — wiring a mirrored tab together (+15 more)
 
 ### Community 34 - "Edge"
-Cohesion: 0.11
-Nodes (13): NSApplication, NSPanel, NSRunningApplication, NSScreen, NSWindowDelegate, PanelController, Bool, CGFloat (+5 more)
+Cohesion: 0.06
+Nodes (21): NSLayoutConstraint, NSPanel, NSRunningApplication, NSScreen, NSWindowDelegate, PaneContainer, CGFloat, NSView (+13 more)
 
 ### Community 35 - "render"
 Cohesion: 0.23
@@ -389,16 +399,16 @@ Cohesion: 0.05
 Nodes (27): LinkDestination, browserTab, external, LinkRouting, Bool, String, URL, RemotePublicURL (+19 more)
 
 ### Community 39 - ".parameters"
-Cohesion: 0.15
-Nodes (7): CommandFilter, CommandParameter, CommandTemplate, Bool, String, CommandFilterTests, CommandTemplateTests
+Cohesion: 0.14
+Nodes (9): CommandFilter, CommandParameter, CommandTemplate, PaletteCommand, Bool, String, UUID, CommandFilterTests (+1 more)
 
 ### Community 40 - "SystemDefaultsTests"
-Cohesion: 0.10
-Nodes (10): CryptoKit, Bool, Data, Int, String, UInt8, WebSocketClientCodec, String (+2 more)
+Cohesion: 0.15
+Nodes (6): Data, Int, String, UInt8, WebSocketClientCodec, WebSocketClientCodecTests
 
 ### Community 41 - "SSHDestination"
-Cohesion: 0.15
-Nodes (9): Error, Failure, RemoteTransfer, Bool, Int32, String, URL, Void (+1 more)
+Cohesion: 0.13
+Nodes (8): PeerCapabilityGatingTests, NSMenu, RemoteTabHost, StaticString, String, Tab, UInt, URL
 
 ### Community 42 - "FilesFakeFacade"
 Cohesion: 0.09
@@ -409,12 +419,12 @@ Cohesion: 0.19
 Nodes (18): renderHelp(), focusOverlayRoot(), createShortcuts(), CTRL_PUNCTUATION, isModifierOnly(), KEY_CODES, leaderBytes(), leaderLabel() (+10 more)
 
 ### Community 44 - "Foundation"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (6): Darwin, Foundation, Never, Security, fail(), String
 
 ### Community 45 - "Equatable"
-Cohesion: 0.16
-Nodes (17): Equatable, CLIInvocation, CandidateInfo, ControlNameResolver, ResolvedTarget, pane, tab, ResolveFailure (+9 more)
+Cohesion: 0.19
+Nodes (14): ControlNameResolver, ResolvedTarget, pane, tab, ResolveFailure, ambiguous, badRequest, notFound (+6 more)
 
 ### Community 46 - "HotkeySpec"
 Cohesion: 0.12
@@ -429,8 +439,8 @@ Cohesion: 0.15
 Nodes (7): ghostty_input_action_e, ghostty_input_mouse_button_e, ghostty_input_mouse_state_e, ghostty_input_scroll_mods_t, ghostty_input_mods_e, Int32, NSEvent
 
 ### Community 49 - "ClipboardPasteTests"
-Cohesion: 0.19
-Nodes (6): ClipboardPaste, Item, Data, NSPasteboard, String, ClipboardPasteRemoteHelpersTests
+Cohesion: 0.13
+Nodes (9): ClipboardPaste, Item, Data, NSPasteboard, String, ClipboardPasteRemoteHelpersTests, ClipboardPasteTests, Data (+1 more)
 
 ### Community 50 - "PaneSplitView"
 Cohesion: 0.12
@@ -445,15 +455,15 @@ Cohesion: 0.14
 Nodes (9): createPaneManager(), createStreamPool(), FakeDocument, makeElement(), fakeClient(), fakeTerminals(), setup(), tabA() (+1 more)
 
 ### Community 53 - "TabManager"
-Cohesion: 0.11
-Nodes (18): AnyObject, PeerSending, PeerStreamPool, Set, UInt8, RemoteTabController, RemoteTabPaneFactory, Bool (+10 more)
+Cohesion: 0.12
+Nodes (14): PeerSending, PeerStreamPool, Set, UInt8, RemoteTabController, RemoteTabPaneFactory, Bool, Data (+6 more)
 
 ### Community 54 - "overlay-focus.test.js"
 Cohesion: 0.23
 Nodes (12): caretOf(), focusField(), buildSections(), clampIndex(), filterEntries(), flattenSections(), paletteRunMessage(), renderPalette() (+4 more)
 
 ### Community 55 - "CommandPaletteSavedTabTests"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (15): RemotePaneSession, RemotePaneSessionError, listener, socketPathTooLong, Bool, Data, DispatchSourceRead, DispatchSourceWrite (+7 more)
 
 ### Community 56 - "AppOpenerTests"
@@ -461,8 +471,8 @@ Cohesion: 0.11
 Nodes (18): Architecture, Deferred, Error handling, Goal, `gridPriority`, Hiding from this Mac's own remotes, Mirror model, `muxSession` stays nil (+10 more)
 
 ### Community 57 - ".handleShortcut"
-Cohesion: 0.21
-Nodes (10): MuxFrame, data, MuxFrameCodec, MuxFrameDecoder, Data, UInt16, UInt32, MuxFrameTests (+2 more)
+Cohesion: 0.16
+Nodes (13): MuxFrame, data, MuxFrameCodec, MuxFrameDecoder, Data, UInt16, UInt32, RelayLoop (+5 more)
 
 ### Community 58 - ".handle"
 Cohesion: 0.24
@@ -480,12 +490,16 @@ Nodes (5): PeerTokenURL, Bool, String, URL, PeerTokenURLTests
 Cohesion: 0.13
 Nodes (11): PaneTitleBar, Bool, CGFloat, NSAttributedString, NSCoder, NSEvent, NSMenu, NSRect (+3 more)
 
+### Community 62 - "NSRange"
+Cohesion: 0.18
+Nodes (5): RemoteFileBrowserViewTests, NSEvent, StaticString, UInt, UInt16
+
 ### Community 63 - ".upload"
-Cohesion: 0.24
-Nodes (7): Runner, Result, FakeRunner, RemoteTransferUploadTests, Int32, String, Void
+Cohesion: 0.12
+Nodes (14): Error, Runner, Failure, RemoteTransfer, Int32, Result, String, URL (+6 more)
 
 ### Community 64 - ".setUpAIWatch"
-Cohesion: 0.15
+Cohesion: 0.14
 Nodes (11): Broke, PeerFileReadBrokerTests, ScriptedFile, Sent, binary, text, Data, Int (+3 more)
 
 ### Community 65 - "AppControlFacade.swift"
@@ -497,12 +511,12 @@ Cohesion: 0.11
 Nodes (18): Global Constraints, Remote UI Parity Implementation Plan, Self-Review, Task 10: Multi-pane terminals, Task 11: Shortcuts and iOS accessory row, Task 12: Help overlay, Task 13: Command palette overlay, Task 14: File browser overlay (+10 more)
 
 ### Community 67 - ".parse"
-Cohesion: 0.23
-Nodes (5): SSHDestination, pid_t, Set, String, SSHDestinationTests
+Cohesion: 0.14
+Nodes (7): Bool, SSHDestination, pid_t, Set, String, RemoteTransferArgsTests, SSHDestinationTests
 
 ### Community 68 - ".resolve"
-Cohesion: 0.19
-Nodes (9): Locked, RemotePaneSessionTests, Bool, Data, Int32, String, T, TimeInterval (+1 more)
+Cohesion: 0.14
+Nodes (10): PtySessionTests, Locked, RemotePaneSessionTests, Bool, Data, Int32, String, T (+2 more)
 
 ### Community 69 - ".menu"
 Cohesion: 0.14
@@ -513,36 +527,32 @@ Cohesion: 0.13
 Nodes (14): Browser Tab Implementation Plan, Deviation from the spec (deliberate, please note), File Structure, Global Constraints, Self-Review, Task 1: Bookmark model and store, Task 2: Split a peer token out of a URL, Task 3: Keychain store for peer tokens (+6 more)
 
 ### Community 71 - "SavedTabStore"
-Cohesion: 0.08
-Nodes (29): CodingKey, FileManager, CodingKeys, color, detail, id, name, Key (+21 more)
+Cohesion: 0.10
+Nodes (20): FileManager, Leaf, PaneLayoutSession, leaf, split, SessionState, SessionStore, Split (+12 more)
 
 ### Community 72 - ".makeFacade"
-Cohesion: 0.12
-Nodes (11): AddPeerOutcome, added, alreadyPaired, unreachableAddress, PeerStore, String, URL, UUID (+3 more)
+Cohesion: 0.10
+Nodes (13): AddPeerOutcome, added, alreadyPaired, unreachableAddress, DispatchWorkItem, Peer, PeerStore, String (+5 more)
 
 ### Community 73 - "SavedTab"
 Cohesion: 0.11
 Nodes (9): RemoteServeBaseCache, String, URL, AppDelegateOwnRemoteTests, OwnRemoteServeBaseSeedTests, RemoteServeBaseCacheTests, String, Tab (+1 more)
 
-### Community 74 - ".refilter"
-Cohesion: 0.17
-Nodes (8): Mode, edit, list, params, saveTab, UUID, PaletteCommand, UUID
-
 ### Community 75 - ".build"
 Cohesion: 0.05
-Nodes (24): NSApplicationDelegate, NSMenuItemValidation, NSStatusItem, PaneContainer, AppDelegate, MainQueueScheduler, PaneLaunch, Any (+16 more)
+Nodes (21): NSApplication, NSApplicationDelegate, NSMenuItemValidation, NSStatusItem, AppDelegate, MainQueueScheduler, PaneLaunch, Any (+13 more)
 
 ### Community 76 - "PtySessionLifecycleTests"
 Cohesion: 0.11
 Nodes (17): 1. `PaneContainer` (new) — the pane wrapper, 2. `PaneTitleBar` (new) — the strip, 3. `paneDisplayTitle` (new) — pure title resolution, 4. `TabColorMenu` (new, small refactor) — shared color menu, 5. Focus, visibility, and dimming, 6. Live directory updates, 7. Persistence, Architecture (+9 more)
 
 ### Community 77 - "String"
-Cohesion: 0.11
-Nodes (7): GridPriorityFakeFacade, Bool, Double, Int, Result, String, Void
+Cohesion: 0.12
+Nodes (6): GridPriorityFakeFacade, Bool, Double, Result, String, Void
 
 ### Community 78 - "QuikTermControl"
-Cohesion: 0.06
-Nodes (44): Network, NWPath, Endpoint, NetworkPathWatching, PeerClient, QueueScheduler, State, connecting (+36 more)
+Cohesion: 0.20
+Nodes (9): FakePathWatcher, PeerClientTests, PeerManualScheduler, Double, StaticString, TimeInterval, UInt, URL (+1 more)
 
 ### Community 79 - "files.js"
 Cohesion: 0.40
@@ -601,32 +611,32 @@ Cohesion: 0.22
 Nodes (4): String, URL, URLBarInput, URLBarInputTests
 
 ### Community 95 - "ResizeHandleView"
-Cohesion: 0.06
-Nodes (30): DispatchWorkItem, Entry, addPeer, newTab, peer, peerTab, Mode, addPeer (+22 more)
+Cohesion: 0.07
+Nodes (30): NSVisualEffectView, FlippedContentView, FlippedEffectView, PaletteHeaderView, PaletteRowView, Bool, Int, Entry (+22 more)
 
 ### Community 96 - "paneDisplayTitle"
 Cohesion: 0.31
 Nodes (3): paneDisplayTitle(), String, PaneTitleTests
 
 ### Community 97 - ".testDragReordersTabs"
-Cohesion: 0.10
-Nodes (10): RemoteBinaryChannel, RemoteFeature, RemoteFileTransfer, Bool, Data, Int, String, UInt32 (+2 more)
+Cohesion: 0.17
+Nodes (4): RemoteFileTransfer, Data, UInt32, RemoteFileTransferWireTests
 
 ### Community 98 - ".openTab"
-Cohesion: 0.13
-Nodes (8): RecordingPeerClient, PeerFsRoutingTests, ScriptedPeerFs, Bool, Int, UInt8, URL, Void
+Cohesion: 0.16
+Nodes (7): RecordingPeerClient, PeerFsRoutingTests, ScriptedPeerFs, Bool, Int, RemoteTabHost, Void
 
 ### Community 99 - "Mode"
 Cohesion: 0.11
 Nodes (18): NSColor, TabColor, blue, green, orange, pink, purple, red (+10 more)
 
 ### Community 100 - ".update"
-Cohesion: 0.26
-Nodes (5): RemoteGridPriorityTests, StaticString, UInt, UInt16, UInt8
+Cohesion: 0.25
+Nodes (6): RemoteGridPriorityTests, Int, StaticString, UInt, UInt16, UInt8
 
 ### Community 101 - "ControlIDsTests"
-Cohesion: 0.23
-Nodes (3): RemoteTabHostTests, String, Tab
+Cohesion: 0.15
+Nodes (4): RemoteTabHostTests, RemoteTabHost, String, Tab
 
 ### Community 103 - "remote/package.json"
 Cohesion: 0.40
@@ -685,23 +695,23 @@ Cohesion: 0.22
 Nodes (8): Global Constraints, Remote UX Fixes Implementation Plan, Task 1: `resize_policy` config, Task 2: Enforce the resize policy, Task 3: Ship edge, pane titles and leader key to the client, Task 4: Leader-key shortcuts, Task 5: Vertical tab strip and pane headers, Task 6: Docs and end-to-end
 
 ### Community 119 - "Edge"
-Cohesion: 0.08
-Nodes (24): NSSplitView, NSSplitViewDelegate, PaneDirection, down, left, right, up, PaneSplitView (+16 more)
+Cohesion: 0.07
+Nodes (25): NSSplitView, NSSplitViewDelegate, PaneDirection, down, left, right, up, PaneSplitView (+17 more)
 
 ### Community 120 - "XCTestCase"
-Cohesion: 0.12
-Nodes (4): Notification, CommandPaletteActionTests, CommandPaletteBookmarkTests, String
+Cohesion: 0.16
+Nodes (11): PeerClient, State, connecting, live, refused, retrying, Data, Int (+3 more)
 
 ### Community 121 - "TabBarPlacement"
-Cohesion: 0.15
-Nodes (8): NSView, paneCustomTitle(), Void, TabManager, RemoteMuxSessionRefusalTests, FakeTitledView, RemoteSessionsPayloadTests, String
+Cohesion: 0.14
+Nodes (9): NSView, CustomTitledPane, PaneContainer, paneCustomTitle(), Void, TabManager, FakeTitledView, RemoteSessionsPayloadTests (+1 more)
 
 ### Community 122 - "Global Constraints"
 Cohesion: 0.33
 Nodes (5): Global Constraints, Remote Keybind Refit + Remote Splits Implementation Plan, Task 1 (Swift): `split` protocol message, Task 2 (client): rebind + split keys, Task 3: docs + verify
 
 ### Community 123 - ".draw"
-Cohesion: 0.16
+Cohesion: 0.17
 Nodes (10): NSBitmapImageRep, Int, write(), AppIcon, CGFloat, NSImage, NSRect, AppIconTests (+2 more)
 
 ### Community 124 - "Remote Access — Known Limitations and Follow-Ups"
@@ -714,22 +724,22 @@ Nodes (6): Clipboard and Refresh Button Implementation Plan, Global Constraints,
 
 ### Community 126 - ".after"
 Cohesion: 0.08
-Nodes (12): Bool, Double, Int, NSEvent, BrowserTabWiringTests, NSEvent, String, Tab (+4 more)
+Nodes (8): Bool, Int, NSEvent, BrowserTabWiringTests, NSEvent, String, Tab, UInt16
 
 ### Community 129 - ".handleKeyEquivalent"
-Cohesion: 0.15
-Nodes (5): RemoteTabPickerTests, Int, String, TimeInterval, URL
+Cohesion: 0.20
+Nodes (4): RemoteTabPickerTests, Int, String, TimeInterval
 
 ### Community 130 - ".encode"
-Cohesion: 0.10
-Nodes (22): LenientJSONString, Raw, RemoteServerMessage, attached, authed, error, exited, fsBegin (+14 more)
+Cohesion: 0.11
+Nodes (22): FsEntry, FsListing, LenientJSONString, Raw, RemoteServerMessage, attached, authed, error (+14 more)
 
 ### Community 131 - "PaneSplitView"
-Cohesion: 0.24
-Nodes (7): NSWindow, Bool, NSResponder, Tab, NSEvent, NSPoint, TabBarDragTests
+Cohesion: 0.29
+Nodes (6): NSWindow, Bool, NSResponder, NSEvent, NSPoint, TabBarDragTests
 
 ### Community 132 - ".connect"
-Cohesion: 0.36
+Cohesion: 0.48
 Nodes (3): MenuPaletteParityTests, Bool, String
 
 ### Community 133 - "QuikConfig.swift"
@@ -737,44 +747,48 @@ Cohesion: 0.54
 Nodes (3): KeychainPeerTokenStore, Any, String
 
 ### Community 134 - ".finalText"
-Cohesion: 0.09
-Nodes (18): PeerConnecting, Connection, PeerBrowse, PeerConnections, Bool, ObjectIdentifier, Set, String (+10 more)
+Cohesion: 0.10
+Nodes (18): PeerConnecting, Connection, PeerBrowse, PeerConnections, Bool, ObjectIdentifier, RemoteTabHost, Set (+10 more)
 
 ### Community 135 - "ClipboardPasteTests"
 Cohesion: 0.08
-Nodes (11): RemoteLocalEditRoutingTests, Bool, Double, Int32, NSEvent, NSMenu, String, Tab (+3 more)
+Nodes (12): RemoteLocalEditRoutingTests, Bool, Double, Int32, NSEvent, NSMenu, RemoteTabHost, String (+4 more)
 
 ### Community 136 - "PtySessionLifecycleTests"
 Cohesion: 0.22
 Nodes (8): Discoverability and Link Routing Implementation Plan, File Structure, Global Constraints, Self-Review, Task 1: Tab-switch chords in the tab label, Task 2: Menu and palette parity, Task 3: CLI browser verbs, Task 4: Terminal link routing
 
 ### Community 137 - ".webView"
-Cohesion: 0.07
+Cohesion: 0.08
 Nodes (20): NSKeyValueObservation, BrowserPaneView, Bool, CGFloat, Int, NSCoder, URL, Void (+12 more)
 
 ### Community 138 - ".run"
 Cohesion: 0.22
 Nodes (8): 1. Tab-switch chords in the tab label, 2. Menu and palette parity, 3. CLI browser verbs, 4. Terminal link routing, Discoverability and Link Routing — Design, Goal, Out of scope, Problem
 
+### Community 139 - ".snapshotSession"
+Cohesion: 0.11
+Nodes (13): Bool, TabBarPlacement, bottom, left, right, top, Bool, Int (+5 more)
+
 ### Community 140 - ".remoteVisibleTabs"
-Cohesion: 0.17
-Nodes (7): Data, UInt32, UInt8, MirroredFileFetchTests, Int, String, UInt32
+Cohesion: 0.19
+Nodes (5): MirroredFileFetchTests, Int, RemoteTabHost, String, UInt32
 
 ### Community 141 - ".split"
 Cohesion: 0.19
 Nodes (11): Handle, PeerDiskFile, PeerFileReading, PeerFileSend, Data, FileHandle, Int, Result (+3 more)
 
 ### Community 142 - ".menu"
-Cohesion: 0.33
-Nodes (5): GhosttyDefaultsTests, Bool, ghostty_config_t, ghostty_input_mods_e, UInt32
+Cohesion: 0.26
+Nodes (6): ghostty_input_key_s, GhosttyDefaultsTests, Bool, ghostty_config_t, ghostty_input_mods_e, UInt32
 
 ### Community 143 - ".buildMenu"
 Cohesion: 0.20
 Nodes (6): PaneContainer, Bool, NSCoder, NSMenu, String, Void
 
 ### Community 144 - "PaneContainer"
-Cohesion: 0.10
-Nodes (8): NSControl, NSEvent, NSTextView, Selector, CommandPaletteViewTests, NSEvent, Selector, UInt16
+Cohesion: 0.08
+Nodes (8): Notification, CommandPaletteActionTests, CommandPaletteBookmarkTests, CommandPaletteViewTests, NSEvent, Selector, String, UInt16
 
 ### Community 145 - "PaneBrowserAccessor.swift"
 Cohesion: 0.50
@@ -797,80 +811,80 @@ Cohesion: 0.14
 Nodes (10): RemotePaste, Bool, pid_t, Result, String, Void, RemotePasteTests, Result (+2 more)
 
 ### Community 152 - "String"
-Cohesion: 0.06
-Nodes (34): NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableCellView, NSTableColumn, NSUserInterfaceItemIdentifier, FileBrowserOutlineView, FileBrowserView (+26 more)
+Cohesion: 0.11
+Nodes (19): NSOutlineView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableCellView, NSTableColumn, NSUserInterfaceItemIdentifier, FileBrowserOutlineView, FileBrowserView (+11 more)
 
 ### Community 153 - "Error"
-Cohesion: 0.22
-Nodes (6): AIActivity, AIPaneState, Step, AIActivityStateTests, Bool, Int
+Cohesion: 0.16
+Nodes (10): AIActivity, AIPaneState, Phase, busy, idle, waiting, Step, AIActivityStateTests (+2 more)
 
 ### Community 154 - "HotkeyManager"
-Cohesion: 0.15
-Nodes (4): NSAttributedString, NSColor, RemoteIndicatorTests, String
+Cohesion: 0.13
+Nodes (5): NSAttributedString, NSColor, RemoteIndicatorTests, RemoteTabHost, String
 
 ### Community 155 - ".testHideOnAttachCanBeTurnedOff"
-Cohesion: 0.20
-Nodes (6): CommandStore, URL, CommandStoreTests, URL, RemotePaletteEntriesDestructiveActionsTests, URL
+Cohesion: 0.23
+Nodes (5): CommandStore, URL, CommandStoreTests, URL, RemoteMuxSessionRefusalTests
 
 ### Community 156 - ".remoteVisibleTabs"
-Cohesion: 0.10
-Nodes (9): Int, GuardTestClient, RemoteMirroredWriteGuardTests, Bool, Result, String, T, Tab (+1 more)
+Cohesion: 0.11
+Nodes (10): Int, GuardTestClient, RemoteMirroredWriteGuardTests, Bool, RemoteTabHost, Result, String, T (+2 more)
 
 ### Community 157 - ".withSockaddr"
-Cohesion: 0.14
-Nodes (3): FakePaneFactory, Double, String
+Cohesion: 0.16
+Nodes (3): sessions, FakePaneFactory, String
 
 ### Community 158 - "v1.1.0"
 Cohesion: 0.18
 Nodes (10): Browser tabs, Changelog, Everywhere else, Links, Notable fixes, Remote access, Remote tabs, Unreleased (+2 more)
 
 ### Community 159 - "TabChordTests"
-Cohesion: 0.17
-Nodes (3): ghostty_input_key_s, Any, String
+Cohesion: 0.15
+Nodes (7): NSTextFieldDelegate, CommandPaletteView, CGFloat, NSControl, NSEvent, NSTextView, Selector
 
 ### Community 160 - "v1.1.0.md"
 Cohesion: 0.25
 Nodes (7): Browser tabs, Cut, copy and paste everywhere, Fixes worth calling out, Links open where you want them, Reach your session from a browser, Smaller things, Upgrading
 
 ### Community 161 - "BrowserToolbarTests"
-Cohesion: 0.27
-Nodes (3): ClipboardPasteTests, Data, NSPasteboard
+Cohesion: 0.18
+Nodes (11): NWPath, Endpoint, NetworkPathWatching, QueueScheduler, Bool, DispatchQueue, Double, String (+3 more)
 
 ### Community 162 - ".decode"
-Cohesion: 0.28
-Nodes (3): CallbackCounter, RemotePaneSurfaceTests, Int
+Cohesion: 0.21
+Nodes (5): CallbackCounter, RemotePaneSurfaceTests, Int, Int32, String
 
 ### Community 163 - "RemoteServer.swift"
 Cohesion: 0.22
 Nodes (6): ForegroundCommand, pid_t, Set, String, UInt64, ForegroundCommandTests
 
 ### Community 164 - "Int"
-Cohesion: 0.19
-Nodes (7): Tab, RemoteTabRestoreTests, Bool, Int, String, Tab, URL
+Cohesion: 0.17
+Nodes (9): RemoteTabHost, Tab, RemoteTabRestoreTests, Bool, Int, RemoteTabHost, String, Tab (+1 more)
 
 ### Community 165 - ".parse"
-Cohesion: 0.25
-Nodes (4): NSRange, NSRangePointer, NSAttributedString, NSRect
+Cohesion: 0.14
+Nodes (5): NSRange, NSRangePointer, Any, NSAttributedString, NSRect
 
 ### Community 166 - ".closeTab"
 Cohesion: 0.21
 Nodes (4): Bool, Int32, String, TimeInterval
 
 ### Community 167 - "CodingKeys"
-Cohesion: 0.12
-Nodes (9): DataFileReader, FakePeerConnection, Bool, Data, Int, UInt16, UInt32, UInt8 (+1 more)
+Cohesion: 0.11
+Nodes (10): DataFileReader, FakePeerConnection, Bool, Data, Double, Int, UInt16, UInt32 (+2 more)
 
 ### Community 168 - ".testHideOnAttachCanBeTurnedOff"
-Cohesion: 0.22
-Nodes (5): PeerPickerTests, NSEvent, String, UInt16, URL
+Cohesion: 0.15
+Nodes (6): PeerPickerTests, NSEvent, String, UInt16, URL, URL
 
 ### Community 169 - "SmokeTests.swift"
-Cohesion: 0.15
-Nodes (13): NSLayoutConstraint, NSCoder, Bool, CGFloat, Int, NSCoder, NSEvent, NSMenu (+5 more)
+Cohesion: 0.18
+Nodes (7): CGFloat, NSEvent, NSMenu, NSPoint, NSRect, Void, TabItemView
 
 ### Community 170 - ".openSavedTab"
-Cohesion: 0.21
-Nodes (8): SavedTab, SavedTabStore, String, URL, UUID, SavedBrowserTabPaletteEndsTests, SavedTabStoreTests, URL
+Cohesion: 0.13
+Nodes (9): SavedTab, SavedTabStore, String, URL, UUID, tabs, SavedTabIntegrationTests, SavedTabStoreTests (+1 more)
 
 ### Community 171 - "TabBarPlacement"
 Cohesion: 0.21
@@ -885,19 +899,19 @@ Cohesion: 0.14
 Nodes (12): NSObject, NotificationPoster, Bool, String, UUID, Void, UNNotification, UNNotificationPresentationOptions (+4 more)
 
 ### Community 175 - ".draw"
-Cohesion: 0.16
-Nodes (3): PaletteEntryInfo, Bool, RemotePaletteTests
+Cohesion: 0.10
+Nodes (12): Connection, PeerFileOpening, main, RemoteBroker, SessionAttachment, ObjectIdentifier, Set, UInt16 (+4 more)
 
 ### Community 176 - "Raw"
-Cohesion: 0.33
-Nodes (3): Data, UInt8, UnpairedPeerSender
+Cohesion: 0.23
+Nodes (3): FakeRenameClient, RemoteMutationTests, URL
 
 ### Community 177 - "TabCustomNameTests"
 Cohesion: 0.38
 Nodes (5): AIActivityMonitor, Bool, NSView, ObjectIdentifier, Void
 
 ### Community 178 - ".makeFacade"
-Cohesion: 0.16
+Cohesion: 0.19
 Nodes (5): CommandPaletteSavedTabTests, NSEvent, Selector, String, UInt16
 
 ### Community 180 - "Remote tabs — manual verification checklist"
@@ -905,64 +919,100 @@ Cohesion: 0.15
 Nodes (12): 1. Pairing (never once exercised against the real Keychain), 2. Picker layout and keyboard (hand-rolled frames, never once drawn), 3. The "New tab" race (the one branch built to refuse guessing), 4. The mirror itself, 5. Connection state (the status strip has never been drawn), 6. Restore, 7. The sizing trade-off (affects the person at the other desk), 8. Both security boundaries, end to end (+4 more)
 
 ### Community 182 - ".performDragOperation"
-Cohesion: 0.25
-Nodes (4): NSDraggingInfo, NSDragOperation, NSCoder, Void
+Cohesion: 0.18
+Nodes (6): FileBrowserTests, Int, NSEvent, String, UInt16, URL
 
 ### Community 183 - ".clipboardAction"
 Cohesion: 0.38
 Nodes (3): Selector, ClipboardShortcutTests, String
 
+### Community 184 - ".handle"
+Cohesion: 0.30
+Nodes (8): AnyObject, AppFacade, ControlScheduling, ControlRouter, Double, Result, String, Void
+
 ### Community 185 - ".run"
-Cohesion: 0.57
-Nodes (3): RelayLoop, Data, Int32
+Cohesion: 0.19
+Nodes (12): Behaviour, coalescedFrames, emptyBinaryFrame, malformedFrame, oversizeButTerminatedHandshake, unauthorized, StubPeer, DispatchQueue (+4 more)
 
 ### Community 186 - "StubPeer"
 Cohesion: 0.15
-Nodes (7): InMemoryPeerTokenStore, BrowserTabModelTests, BrowserPaneResponderTests, FocusableView, Bool, URL, InMemoryPeerTokenStoreTests
+Nodes (6): InMemoryPeerTokenStore, BrowserTabModelTests, BrowserPaneResponderTests, FocusableView, Bool, InMemoryPeerTokenStoreTests
 
 ### Community 188 - "Phase"
-Cohesion: 0.50
-Nodes (4): Phase, busy, idle, waiting
+Cohesion: 0.22
+Nodes (5): PeerStatusLineView, NSCoder, NSEvent, NSPoint, NSRect
 
 ### Community 189 - "TabBarPlacement"
-Cohesion: 0.29
-Nodes (6): Bool, TabBarPlacement, bottom, left, right, top
+Cohesion: 0.21
+Nodes (4): CryptoKit, Bool, String, WebSocketCodec
 
 ### Community 190 - ".resizeActiveDivider"
 Cohesion: 0.18
 Nodes (6): HTTPRequest, Data, String, Bool, Data, HTTPRequestTests
 
 ### Community 191 - "SmokeTests.swift"
-Cohesion: 0.14
-Nodes (13): sockaddr, sockaddr_un, socklen_t, String, T, UnixSocketAddress, PtySessionRelayTests, Data (+5 more)
+Cohesion: 0.17
+Nodes (11): sockaddr, sockaddr_un, socklen_t, String, T, UnixSocketAddress, PtySessionRelayTests, Data (+3 more)
 
 ### Community 193 - "Key"
-Cohesion: 0.16
-Nodes (8): NSButton, BrowserToolbarTests, String, CommandPaletteIntegrationTests, ControlIDsTests, Thing, SmokeTests, XCTestCase
+Cohesion: 0.32
+Nodes (4): ControlIDsTests, Thing, SmokeTests, XCTestCase
 
 ### Community 194 - "ForegroundSource"
 Cohesion: 0.50
 Nodes (4): ForegroundSource, mirror, mux, surface
 
+### Community 195 - "AppControlFacade.swift"
+Cohesion: 0.21
+Nodes (6): RemoteBinaryChannel, RemoteFeature, Bool, Int, String, UInt8
+
+### Community 196 - "CodingKeys"
+Cohesion: 0.22
+Nodes (9): CodingKey, CodingKeys, color, detail, id, name, Key, leaf (+1 more)
+
+### Community 197 - "ShortcutTests"
+Cohesion: 0.46
+Nodes (3): ShortcutTests, NSEvent, UInt16
+
+### Community 198 - "BrowserToolbarTests"
+Cohesion: 0.48
+Nodes (3): NSButton, BrowserToolbarTests, String
+
+### Community 199 - "Mode"
+Cohesion: 0.33
+Nodes (6): Mode, edit, list, params, saveTab, UUID
+
+### Community 200 - "NewPeerTab"
+Cohesion: 0.33
+Nodes (4): NewPeerTab, ambiguous, identified, waiting
+
+### Community 203 - "PeerListingResult"
+Cohesion: 0.67
+Nodes (3): PeerListingResult, failed, listing
+
+### Community 204 - "UnbuiltReason"
+Cohesion: 0.67
+Nodes (3): UnbuiltReason, sessionFailure, streamCap
+
 ## Knowledge Gaps
-- **488 isolated node(s):** `PackageDescription`, `token`, `appEl`, `tabsEl`, `switcherEl` (+483 more)
+- **487 isolated node(s):** `PackageDescription`, `token`, `appEl`, `tabsEl`, `switcherEl` (+482 more)
   These have ≤1 connection - possible missing edges or undocumented components.
 - **19 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AppDelegate` connect `.build` to `ConnectionHandler`, `.handleKeyEquivalent`, `ControlServer`, `.connect`, `QuikConfig.swift`, `.finalText`, `ClipboardPasteTests`, `.parse`, `.webView`, `QuikPathsTests`, `.remoteVisibleTabs`, `CommandPaletteView`, `AppControlFacade`, `WSTestClient`, `AppControlFacade.swift`, `.newTab`, `String`, `RemoteAuth`, `XCTestCase`, `.testHideOnAttachCanBeTurnedOff`, `RemoteServeRegistrarTests`, `Edge`, `Int`, `RemotePublicURLTests`, `.testHideOnAttachCanBeTurnedOff`, `.openSavedTab`, `.tab`, `HotkeySpec`, `TabCustomNameTests`, `.makeFacade`, `.clipboardAction`, `StubPeer`, `.finalText`, `.resizeActiveDivider`, `Key`, `SavedTabStore`, `.makeFacade`, `SavedTab`, `.refilter`, `.buildMenu`, `GhosttyRuntime`, `TabColor`, `CommandStore`, `ResizeHandleView`, `.openTab`, `TabBarPlacement`, `.after`?**
-  _High betweenness centrality (0.119) - this node is a cross-community bridge._
-- **Why does `ControlFailure` connect `ControlFailure` to `RemoteServerTests`, `TabInfo`, `.split`, `Connection`, `AppControlFacade`, `ControlArgs`, `XCTestCase`, `CommandPaletteViewTests`, `.remoteVisibleTabs`, `RemoteFakeFacade`, `FakeFacade`, `SSHDestination`, `FilesFakeFacade`, `Equatable`, `.draw`, `PaneSplitView`, `.setUpAIWatch`, `.menu`, `String`, `PaneContainer`, `GhosttyDefaultsTests`?**
-  _High betweenness centrality (0.082) - this node is a cross-community bridge._
-- **Why does `PtySession` connect `PtySession` to `ConnectionHandler`, `RemoteServerTests`, `RemoteBroker`, `Connection`, `AppControlFacade`, `RemoteAuth`, `CommandPaletteViewTests`, `.remoteVisibleTabs`, `.testHideOnAttachCanBeTurnedOff`, `RemoteFakeFacade`, `ControlFailure`, `GhosttySurfaceView`, `.decode`, `FakeFacade`, `FilesFakeFacade`, `Foundation`, `.draw`, `PaneSplitView`, `.buildMenu`, `CommandPaletteSavedTabTests`, `.handleShortcut`, `SmokeTests.swift`, `.setUpAIWatch`, `.menu`, `.build`, `String`, `QuikTermControl`, `RingBuffer`, `.update`?**
+- **Why does `AppDelegate` connect `.build` to `ConnectionHandler`, `ControlServer`, `.handleKeyEquivalent`, `.connect`, `QuikConfig.swift`, `.finalText`, `ClipboardPasteTests`, `.parse`, `.webView`, `QuikPathsTests`, `.remoteVisibleTabs`, `AppControlFacade`, `WSTestClient`, `AppControlFacade.swift`, `String`, `RemoteAuth`, `.testHideOnAttachCanBeTurnedOff`, `RemoteServeRegistrarTests`, `TabChordTests`, `Edge`, `Int`, `RemotePublicURLTests`, `.parameters`, `.testHideOnAttachCanBeTurnedOff`, `SSHDestination`, `.openSavedTab`, `.tab`, `HotkeySpec`, `TabCustomNameTests`, `.performDragOperation`, `.clipboardAction`, `.handle`, `.finalText`, `.resizeActiveDivider`, `ShortcutTests`, `SavedTabStore`, `.makeFacade`, `SavedTab`, `.refilter`, `.buildMenu`, `GhosttyRuntime`, `TabColor`, `CommandStore`, `ResizeHandleView`, `TabBarPlacement`, `.after`?**
+  _High betweenness centrality (0.134) - this node is a cross-community bridge._
+- **Why does `ControlFailure` connect `RemoteFakeFacade` to `RemoteServerTests`, `.parse`, `.split`, `Connection`, `AppControlFacade`, `ControlArgs`, `XCTestCase`, `CommandPaletteViewTests`, `.remoteVisibleTabs`, `ControlFailure`, `FakeFacade`, `FilesFakeFacade`, `.draw`, `PaneSplitView`, `.handle`, `.upload`, `.setUpAIWatch`, `.menu`, `String`, `PaneContainer`, `GhosttyDefaultsTests`?**
+  _High betweenness centrality (0.063) - this node is a cross-community bridge._
+- **Why does `PtySession` connect `PtySession` to `ControlServer`, `RemoteServerTests`, `RemoteBroker`, `Connection`, `AppControlFacade`, `RemoteAuth`, `CommandPaletteViewTests`, `.remoteVisibleTabs`, `ControlFailure`, `RemoteFakeFacade`, `GhosttySurfaceView`, `Edge`, `.decode`, `FakeFacade`, `FilesFakeFacade`, `.draw`, `PaneSplitView`, `.handleShortcut`, `SmokeTests.swift`, `.setUpAIWatch`, `.resolve`, `.menu`, `String`, `QuikTermControl`, `RingBuffer`, `.update`?**
   _High betweenness centrality (0.052) - this node is a cross-community bridge._
-- **Are the 87 inferred relationships involving `AppDelegate` (e.g. with `NotificationPoster` and `BookmarkStore`) actually correct?**
-  _`AppDelegate` has 87 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 89 inferred relationships involving `AppDelegate` (e.g. with `NotificationPoster` and `BookmarkStore`) actually correct?**
+  _`AppDelegate` has 89 INFERRED edges - model-reasoned connections that need verification._
 - **Are the 73 inferred relationships involving `RemoteBroker` (e.g. with `.attach()` and `.handleBinary()`) actually correct?**
   _`RemoteBroker` has 73 INFERRED edges - model-reasoned connections that need verification._
 - **Are the 22 inferred relationships involving `PtySession` (e.g. with `.makeTerminalPane()` and `MuxFrameDecoder`) actually correct?**
   _`PtySession` has 22 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PackageDescription`, `token`, `appEl` to the rest of the system?**
-  _488 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _487 weakly-connected nodes found - possible documentation gaps or missing edges._
