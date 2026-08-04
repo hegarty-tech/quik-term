@@ -226,6 +226,29 @@ final class RemoteTabRestoreTests: XCTestCase {
                        "the restored mirror attaches to the peer's CURRENT pane ids")
     }
 
+    /// The tab bar must not flash the default colour on every relaunch — and
+    /// the peer, which owns the colour, overwrites it on its first push.
+    func testARestoredMirrorKeepsThePeersColourUntilItSaysOtherwise() throws {
+        let first = makeDelegate()
+        let peer = pairPeer(first)
+        let opened = first.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        opened.tab.color = .green
+        first.sessionStore.saveNow(first.snapshotSession())
+
+        let second = makeDelegate()
+        for tabSession in SessionStore(url: base.appendingPathComponent("session.json"))
+            .load().tabs { second.restoreTab(from: tabSession) }
+        let tab = second.tabManager.tabs[0]
+        XCTAssertEqual(tab.color, .green)
+        XCTAssertNil(tab.customName, "a name would mask the peer's own title for good")
+
+        var pushed = peerTab("@7", panes: ["%1"], title: "build")
+        pushed.color = "red"
+        try client(1).fire(.sessions([pushed], edge: nil))
+        drainMain()
+        XCTAssertEqual(tab.color, .red, "the peer owns the colour")
+    }
+
     /// A restored mirror must not be relayable to this Mac's own remote
     /// clients — the marker is set at construction and a restore is a
     /// construction like any other.

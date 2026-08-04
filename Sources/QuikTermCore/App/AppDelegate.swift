@@ -522,7 +522,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         // would mask the peer's own title for good — see `promptSaveTabAs`.
         // So none of the local styling below applies to one.
         if let peerID = tabSession.peerID, let peerTabID = tabSession.peerTabID {
-            return restoreMirroredTab(peerID: peerID, peerTabID: peerTabID)
+            let mirrored = restoreMirroredTab(peerID: peerID, peerTabID: peerTabID)
+            // The colour, but never the name: it is what the peer last said,
+            // repainted so the tab bar does not flash the default on every
+            // relaunch, and the peer's first push overwrites it either way.
+            // A `customName`, by contrast, would mask the peer's own title
+            // for good (`displayTitle` prefers it) — see `promptSaveTabAs`.
+            mirrored.color = tabSession.color.flatMap(TabColor.init(rawValue:))
+            return mirrored
         }
         if let string = tabSession.browserURL {
             // The *presence* of the key means "this was a browser tab"; an
