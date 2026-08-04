@@ -23,6 +23,15 @@ final class RemoteTabControllerTests: XCTestCase {
                first: .leaf(pane: first), second: .leaf(pane: second))
     }
 
+    /// A right-leaning split tree naming every pane, for the tests that need
+    /// a layout covering more panes than a single split holds.
+    private func chain(_ ids: [String]) -> LayoutNode {
+        guard let first = ids.first else { return .leaf(pane: "") }
+        guard ids.count > 1 else { return .leaf(pane: first) }
+        return .split(sideBySide: true, ratio: 0.5,
+                      first: .leaf(pane: first), second: chain(Array(ids.dropFirst())))
+    }
+
     /// Spins the main run loop until `condition` holds or the deadline
     /// passes. Pumping (rather than sleeping) is load-bearing: the
     /// controller's session-queue callbacks hop to main, and a test that
@@ -185,6 +194,98 @@ final class RemoteTabControllerTests: XCTestCase {
         XCTAssertEqual(harness.sentDetachCount(), 1)
         XCTAssertEqual(harness.sentCloseTabCount(), 0)
         XCTAssertNil(harness.controller.streamID(forPeerPane: "%1"))
+    }
+
+    /// Spins *without* touching main, so a main-queue block enqueued by a
+    /// session callback stays pending while the test drives `apply`.
+    private func waitOffMain(_ timeout: TimeInterval = 3,
+                             until condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { usleep(5_000) }
+    }
+
+    /// Runs pending main-queue work up to and including a sentinel enqueued
+    /// now — so anything enqueued *earlier* has definitely run by the time
+    /// this returns. Deadline-bounded.
+    private func drainMain(_ timeout: TimeInterval = 3) {
+        let done = Locked(false)
+        DispatchQueue.main.async { done.set(true) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !done.value, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(done.value, "main queue never drained")
+    }
+
+    /// A relay-closed callback that was already in flight when its stream id
+    /// was recycled must not detach the pane that now owns the id. The
+    /// callback fires on the session's queue and reaches main one hop later,
+    /// so the push that removes A and builds B onto A's freed id can easily
+    /// overtake it -- and an id-only lookup would then kill a healthy,
+    /// freshly built pane with no error anywhere.
+    func testAStaleRelayClosedCallbackDoesNotDetachTheRecycledStream() throws {
+        let harness = try Harness()
+        harness.controller.apply([tab(["%1"])])
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%1"), 0)
+        let sessionA = try XCTUnwrap(harness.controller.sessionForTesting(streamId: 0))
+        let path = try XCTUnwrap(harness.factory.socketPaths["%1"])
+
+        let sock = connectRelay(path)
+        waitOffMain { sessionA.isRelayConnectedForTesting }
+        Darwin.close(sock)
+        // `isRelayConnectedForTesting` syncs on the session's queue, so a
+        // false reading means the whole event block -- including its hop to
+        // main -- has already run. The hop is now queued behind this test,
+        // which is itself running on main.
+        waitOffMain { !sessionA.isRelayConnectedForTesting }
+
+        // Pane A goes (freeing id 0), then a later push builds pane C onto
+        // that id. Two pushes, because `RemoteTabMirror` creates before it
+        // removes, so nothing can inherit an id within the push that frees
+        // it. Neither push pumps main, so A's callback is still pending.
+        harness.controller.apply([tab(["%2"])])
+        harness.controller.apply([tab(["%2", "%3"], layout: sideBySide("%2", "%3"))])
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%3"), 0,
+                       "test needs the id to actually be recycled")
+        let detachesBeforeStaleCallback = harness.sentDetachStreams()
+
+        drainMain() // the stale callback runs here
+
+        XCTAssertEqual(harness.sentDetachStreams(), detachesBeforeStaleCallback,
+                       "a stale callback detached the pane that inherited the id")
+        XCTAssertEqual(harness.controller.streamID(forPeerPane: "%3"), 0)
+        XCTAssertEqual(harness.sentCloseTabCount(), 0)
+    }
+
+    /// A pane that goes from unbuilt to built must be placed in the tree,
+    /// even when the peer's layout has not changed a bit -- the mirror's
+    /// tree lacked that leaf, so `current.layout` comparing equal to the
+    /// peer's is not evidence that the factory has it.
+    func testAPaneBuiltLateIsReshapedIntoTheTreeThoughTheLayoutIsUnchanged() throws {
+        let harness = try Harness()
+        let many = (1...17).map { "%\($0)" }
+        let layout = chain(many)
+        harness.controller.apply([tab(many, layout: layout)])
+        let skipped = try XCTUnwrap(harness.controller.streamExhaustedPanes.first)
+        XCTAssertEqual(harness.factory.layouts.count, 1)
+
+        // Free a stream without changing anything the peer reports: the
+        // local relay of another pane goes away.
+        let victim = try XCTUnwrap(many.first { $0 != skipped })
+        let stream = try XCTUnwrap(harness.controller.streamID(forPeerPane: victim))
+        let session = try XCTUnwrap(harness.controller.sessionForTesting(streamId: stream))
+        let sock = connectRelay(try XCTUnwrap(harness.factory.socketPaths[victim]))
+        waitOffMain { session.isRelayConnectedForTesting }
+        Darwin.close(sock)
+        waitPumpingMain { harness.controller.streamID(forPeerPane: victim) == nil }
+        XCTAssertNil(harness.controller.streamID(forPeerPane: victim))
+
+        // The very same tab, byte for byte.
+        harness.controller.apply([tab(many, layout: layout)])
+        XCTAssertNotNil(harness.controller.streamID(forPeerPane: skipped))
+        XCTAssertEqual(harness.factory.layouts.count, 2,
+                       "the late pane was built but never placed in the tree")
+        XCTAssertEqual(harness.factory.layouts.last, layout)
     }
 
     // MARK: - The peer's tab going away

@@ -71,7 +71,9 @@ final class RemoteTabController {
     /// alternative is a pane that silently renders nothing forever. Panes
     /// leave the set when a stream frees (they are then built) or when the
     /// peer drops them.
-    private(set) var streamExhaustedPanes: Set<String> = []
+    var streamExhaustedPanes: Set<String> {
+        Set(unbuilt.filter { $0.value == .streamCap }.keys)
+    }
 
     /// Weak: a `PeerClient` is shared by every mirrored tab from that peer
     /// and is owned by the connection layer, which routes that client's
@@ -81,14 +83,35 @@ final class RemoteTabController {
     private weak var factory: RemoteTabPaneFactory?
 
     /// The local tab's shape as last reconciled. Main-thread only.
+    ///
+    /// **Invariant:** `current.layout` is a tree the factory has been *told*,
+    /// and `current.paneIDs` is exactly the set of panes the factory has
+    /// built. So a pane missing from `paneIDs` is one the next plan will try
+    /// to create again, and any push that builds a pane must re-tell the
+    /// factory the tree — even when the peer's layout has not changed by a
+    /// byte, because it is the local mirror, not the peer, that gained a
+    /// leaf. See the reshape at the end of `apply`.
     private var current = MirrorState(paneIDs: [], layout: nil, paneStyles: [:],
                                       tabTitle: nil, tabColor: nil)
     /// The grid the peer reports for each pane, used for the initial attach.
     /// Ghostty's own winsize takes over from the first `onResize`.
     private var peerGrids: [String: (cols: UInt16, rows: UInt16)] = [:]
-    /// Panes whose `RemotePaneSession` could not be created (a socket error,
-    /// not the cap). Retried on the same schedule as exhausted panes.
-    private var sessionFailedPanes: Set<String> = []
+
+    /// Why a pane the peer has could not be built here.
+    private enum UnbuiltReason {
+        /// All 16 streams of the connection are in use.
+        case streamCap
+        /// The pane's mux socket could not be opened (EMFILE, a path too
+        /// long for `sun_path`). Distinct from the cap because it is not the
+        /// user's layout that caused it, and only the cap is reported out.
+        case sessionFailure
+    }
+
+    /// One list of panes the peer has and this mirror does not, with the
+    /// reason. One list rather than two sets: prune, retry and removal are
+    /// identical for both reasons, and keeping them apart duplicated all
+    /// three with nothing to show for it.
+    private var unbuilt: [String: UnbuiltReason] = [:]
     private var reportedGone = false
 
     /// `lock` guards exactly these three, because `deliver` reads them from
@@ -128,14 +151,17 @@ final class RemoteTabController {
                      RemoteClientMessage.clampGrid(UInt16(clamping: $0.height))))
         })
 
+        var built = false
+        var reshaped = false
         for op in RemoteTabMirror.plan(current: current, desired: desired) {
             switch op {
             case .createPane(let id):
-                createPane(id, style: desired.paneStyles[id] ?? PaneStyle())
+                built = createPane(id, style: desired.paneStyles[id] ?? PaneStyle()) || built
             case .removePane(let id):
                 removePane(id)
             case .reshape(let layout):
                 factory?.reshape(layout: layout)
+                reshaped = true
             case .retitlePane(let id, let title, let color):
                 factory?.retitlePane(peerPane: id, title: title, color: color)
             case .retitleTab(let title, let color):
@@ -148,18 +174,31 @@ final class RemoteTabController {
         // `RemoteTabMirror`'s ordering, and correct for its own reasons. Retry
         // here rather than leaving the pane blank until some later push that
         // may never come.
-        retryUnbuiltPanes(desired: desired)
+        built = retryUnbuiltPanes(desired: desired) || built
 
         // A pane the peer dropped while it was still unbuilt produces no
         // `removePane` op — it was never in `current` — so prune here too.
-        // The set is what is missing *now*, not what once failed.
-        streamExhaustedPanes.formIntersection(desired.paneIDs)
-        sessionFailedPanes.formIntersection(desired.paneIDs)
+        // The list is what is missing *now*, not what once failed.
+        unbuilt = unbuilt.filter { desired.paneIDs.contains($0.key) }
+
+        // The invariant on `current.layout`: the factory has been told a tree
+        // covering every pane it has built. A pane built during this push is
+        // by definition absent from the tree the factory last received — and
+        // the peer's layout can be byte-identical to `current.layout` (a
+        // stream freed locally, nothing changed on the peer), in which case
+        // `RemoteTabMirror.plan` emits no reshape at all. Without this the
+        // pane renders and is never placed.
+        //
+        // Only builds force it. A *removal* cannot leave the factory missing
+        // a leaf, so it needs no equivalent.
+        if built, !reshaped, let layout = desired.layout {
+            factory?.reshape(layout: layout)
+        }
 
         // Panes that failed to build are deliberately left OUT of `current`,
         // so the next plan sees them as newly added and tries again.
         var settled = desired
-        settled.paneIDs.subtract(unbuiltPanes)
+        settled.paneIDs.subtract(unbuilt.keys)
         current = settled
     }
 
@@ -168,6 +207,14 @@ final class RemoteTabController {
     func streamID(forPeerPane pane: String) -> UInt8? {
         lock.lock(); defer { lock.unlock() }
         return streamsByPane[pane]
+    }
+
+    /// The session behind a stream. Exists so a test can drive the real
+    /// relay callbacks (which fire on the session's own queue) and control
+    /// their interleaving with `apply`.
+    func sessionForTesting(streamId: UInt8) -> RemotePaneSession? {
+        lock.lock(); defer { lock.unlock() }
+        return sessionsByStream[streamId]
     }
 
     /// Peer output for one stream. Called from the client's queue, in wire
@@ -201,23 +248,26 @@ final class RemoteTabController {
 
     // MARK: - Applying one operation
 
-    private func createPane(_ id: String, style: PaneStyle) {
+    /// Returns true if the pane was built, which the caller needs in order
+    /// to keep `current.layout`'s invariant.
+    @discardableResult
+    private func createPane(_ id: String, style: PaneStyle) -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard streamID(forPeerPane: id) == nil else { return }
+        guard streamID(forPeerPane: id) == nil else { return false }
         guard let streamId = allocateStream() else {
-            streamExhaustedPanes.insert(id)
+            unbuilt[id] = .streamCap
             NSLog("QuikTerm peer: no free stream for mirrored pane %@ (max %d); "
                   + "it will appear when one frees", id, RemoteBroker.maxStreams)
-            return
+            return false
         }
         let session: RemotePaneSession
         do {
             session = try RemotePaneSession(streamId: streamId)
         } catch {
-            sessionFailedPanes.insert(id)
+            unbuilt[id] = .sessionFailure
             NSLog("QuikTerm peer: could not open a mux socket for mirrored pane %@: %@",
                   id, String(describing: error))
-            return
+            return false
         }
 
         // Hot paths, fired on the session's queue and left there on purpose
@@ -230,9 +280,17 @@ final class RemoteTabController {
             self?.client?.send(.resize(streamId: streamId, cols: cols, rows: rows))
         }
         // Also on the session's queue, but this one mutates the maps and
-        // ends in a factory call, so it hops to main first.
-        session.onRelayClosed = { [weak self] in
-            DispatchQueue.main.async { self?.relayClosed(streamId: streamId) }
+        // ends in a factory call, so it hops to main first — and carries the
+        // session itself, not its stream id. Ids are recycled: between this
+        // callback firing and its hop running, a push can free this id and
+        // hand it to a different pane, and an id-only lookup would then
+        // detach that healthy pane instead. Weak, so a session already gone
+        // resolves to nil and the callback is simply dropped.
+        session.onRelayClosed = { [weak self, weak session] in
+            DispatchQueue.main.async {
+                guard let self, let session else { return }
+                self.relayClosed(session)
+            }
         }
 
         lock.lock()
@@ -241,19 +299,27 @@ final class RemoteTabController {
         guard !isClosed else {
             lock.unlock()
             session.close()
-            return
+            return false
         }
         streamsByPane[id] = streamId
         sessionsByStream[streamId] = session
         lock.unlock()
 
-        streamExhaustedPanes.remove(id)
-        sessionFailedPanes.remove(id)
+        unbuilt.removeValue(forKey: id)
         factory?.createPane(peerPane: id, socketPath: session.socketPath,
                             title: style.title, color: style.color)
         let grid = peerGrids[id] ?? (cols: 80, rows: 24)
+        if client == nil {
+            // The connection layer (Tasks 15/16) owns the `PeerClient`; this
+            // controller only borrows it. If nothing retains it, every send
+            // silently no-ops and the mirror is a dead rectangle — say so
+            // once, at the only moment that makes the cause obvious.
+            NSLog("QuikTerm peer: mirrored pane %@ has no peer connection "
+                  + "(the PeerClient was released); it will render nothing", id)
+        }
         client?.send(.attach(target: id, streamId: streamId,
                              cols: grid.cols, rows: grid.rows, gridPriority: true))
+        return true
     }
 
     private func removePane(_ id: String) {
@@ -261,8 +327,7 @@ final class RemoteTabController {
         if let streamId = streamID(forPeerPane: id) {
             detach(pane: id, streamId: streamId)
         }
-        streamExhaustedPanes.remove(id)
-        sessionFailedPanes.remove(id)
+        unbuilt.removeValue(forKey: id)
         factory?.removePane(peerPane: id)
     }
 
@@ -271,12 +336,20 @@ final class RemoteTabController {
     /// `detach` and emphatically not a `close-tab`: the peer's shell keeps
     /// running, and the pane leaves this mirror when the peer's next push
     /// says it has. Main only.
-    private func relayClosed(streamId: UInt8) {
+    ///
+    /// Takes the session, and checks **identity** before acting: this
+    /// callback crossed a queue hop, and by now its stream id may belong to
+    /// another pane entirely (see `createPane`). A stale callback is dropped
+    /// silently — the pane it spoke for has already been torn down.
+    private func relayClosed(_ session: RemotePaneSession) {
         dispatchPrecondition(condition: .onQueue(.main))
+        let streamId = session.streamId
         lock.lock()
-        let pane = streamsByPane.first(where: { $0.value == streamId })?.key
+        let current = sessionsByStream[streamId] === session
+            ? streamsByPane.first(where: { $0.value == streamId })?.key
+            : nil
         lock.unlock()
-        guard let pane else { return } // already detached
+        guard let pane = current else { return }
         detach(pane: pane, streamId: streamId)
     }
 
@@ -306,28 +379,21 @@ final class RemoteTabController {
         return nil
     }
 
-    private var unbuiltPanes: Set<String> {
-        streamExhaustedPanes.union(sessionFailedPanes)
-    }
-
     private var closedNow: Bool {
         lock.lock(); defer { lock.unlock() }
         return isClosed
     }
 
-    /// Second pass over the panes this push could not build. Anything built
-    /// here lands after the plan's `reshape`, so the tree is re-applied when
-    /// it does.
-    private func retryUnbuiltPanes(desired: MirrorState) {
-        let retryable = unbuiltPanes.intersection(desired.paneIDs).sorted()
-        guard !retryable.isEmpty else { return }
+    /// Second pass over the panes this push could not build, whatever the
+    /// reason. Returns whether anything was built; `apply` turns that into
+    /// the reshape that keeps `current.layout`'s invariant.
+    private func retryUnbuiltPanes(desired: MirrorState) -> Bool {
+        let retryable = unbuilt.keys.filter { desired.paneIDs.contains($0) }.sorted()
+        guard !retryable.isEmpty else { return false }
         var built = false
         for id in retryable {
-            createPane(id, style: desired.paneStyles[id] ?? PaneStyle())
-            if streamID(forPeerPane: id) != nil { built = true }
+            built = createPane(id, style: desired.paneStyles[id] ?? PaneStyle()) || built
         }
-        if built, let layout = desired.layout {
-            factory?.reshape(layout: layout)
-        }
+        return built
     }
 }
