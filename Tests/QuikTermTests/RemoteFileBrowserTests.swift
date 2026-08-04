@@ -122,15 +122,27 @@ final class RemoteFileBrowserViewTests: XCTestCase {
         XCTAssertTrue(browser.statusLabel.isHidden, "and stops saying it is waiting")
     }
 
-    func testARemoteDirectoryIsNotExpandableInPlace() throws {
-        browser.present(remote: peer, path: "/peer/src")
-        peer.answer(srcListing())
+    /// The row deliberately names a directory that **exists on this Mac**, so
+    /// "no children" is a real answer rather than an accident of the path
+    /// being absent: a view that fell back to `FileManager` here would find
+    /// the file below and say 1.
+    func testARemoteDirectoryIsNeverExpandedFromThisMacsDisk() throws {
+        let real = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-fb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try Data().write(to: real.appendingPathComponent("local-only.txt"))
+        defer { try? FileManager.default.removeItem(at: real) }
+
+        browser.present(remote: peer, path: real.deletingLastPathComponent().path)
+        peer.answer(ScriptedPeerFs.listing(
+            real.deletingLastPathComponent().path, parent: "/",
+            [FsEntry(name: real.lastPathComponent, dir: true)]))
         let dir = try XCTUnwrap(browser.outline.item(atRow: 0))
 
         XCTAssertFalse(browser.outlineView(browser.outline, isItemExpandable: dir),
                        "one round trip per directory, not one per row")
         XCTAssertEqual(browser.outlineView(browser.outline, numberOfChildrenOfItem: dir), 0,
-                       "and emphatically not this Mac's /peer/src/a_dir")
+                       "a peer's path must never be listed off this Mac's disk")
     }
 
     /// ↩ on a directory is the same act as locally — performed by the peer.
