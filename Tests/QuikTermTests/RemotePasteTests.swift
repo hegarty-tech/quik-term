@@ -72,9 +72,13 @@ final class RemotePasteTests: XCTestCase {
             completion: { out = $0 })
 
         XCTAssertEqual(out, "", "nothing at all is typed into the peer's shell")
-        XCTAssertNotNil(notified, "and the user is told why, rather than nothing happening")
-        XCTAssertTrue(notified!.1.contains("report.pdf"), notified!.1)
-        XCTAssertTrue(notified!.1.contains("another one"), notified!.1)
+        // Unwrapped rather than forced: when this assertion is the one that
+        // breaks, a report is worth more than a crashed suite.
+        guard let notified else {
+            return XCTFail("the user must be told why, rather than nothing happening")
+        }
+        XCTAssertTrue(notified.1.contains("report.pdf"), notified.1)
+        XCTAssertTrue(notified.1.contains("another one"), notified.1)
     }
 
     /// Text still pastes: it means the same thing on both machines, and
