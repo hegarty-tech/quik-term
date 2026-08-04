@@ -186,10 +186,18 @@
   "184": ".handle",
   "185": "HotkeyManager",
   "186": "StubPeer",
+  "187": ".ghosttyConfigURL",
+  "188": "PeerListingResult",
+  "189": "TabBarPlacement",
   "190": ".resizeActiveDivider",
   "191": "SmokeTests.swift",
+  "192": "PeerFsRoutingTests",
   "193": "Key",
   "194": "ForegroundSource",
   "195": "AppControlFacade.swift",
-  "196": ".deliver"
+  "196": ".deliver",
+  "197": ".resizeActiveDivider",
+  "198": "AIConfigTests",
+  "199": ".testHideOnAttachCanBeTurnedOff",
+  "200": "NotificationPoster.swift"
 }

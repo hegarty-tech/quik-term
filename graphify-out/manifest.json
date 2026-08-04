@@ -5,8 +5,8 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785861298.4974947,
-    "ast_hash": "2d364212b5482f1a16c4472d55fac4ad",
+    "mtime": 1785869531.0102255,
+    "ast_hash": "d75abbe8fe86335f334a6ef5a9ca4704",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -220,9 +220,9 @@
     "semantic_hash": "6baefa746346edbb5715849c787ecdb5"
   },
   "Sources/QuikTermCore/Files/FileBrowserView.swift": {
-    "mtime": 1783972674.2919,
-    "ast_hash": "1ba88fad2386f105e76c39a6cf703d3f",
-    "semantic_hash": "1ba88fad2386f105e76c39a6cf703d3f"
+    "mtime": 1785869581.4569836,
+    "ast_hash": "be99602158314b9d4e84b35bed674c1a",
+    "semantic_hash": ""
   },
   "Tests/QuikTermTests/FileBrowserTests.swift": {
     "mtime": 1783972739.853642,
@@ -1100,8 +1100,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PeerTestSupport.swift": {
-    "mtime": 1785862142.6508627,
-    "ast_hash": "b27cd8d14ba47c5a09c9eddeaa4706c6",
+    "mtime": 1785868973.5086293,
+    "ast_hash": "efeb9e49bee3edefc22d777c0db7f184",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTabControllerTests.swift": {
@@ -1110,8 +1110,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemoteTabHost.swift": {
-    "mtime": 1785861098.5287166,
-    "ast_hash": "7dcbe79cf6531fc4d0d853bfab061be2",
+    "mtime": 1785869598.925664,
+    "ast_hash": "bf9d28ec34f745088c17bf8a67d65912",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemotePaneSurfaceTests.swift": {
@@ -1135,8 +1135,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerConnections.swift": {
-    "mtime": 1785862234.6979196,
-    "ast_hash": "dbf2bbade0799cbf40743817eae784e6",
+    "mtime": 1785869458.6987607,
+    "ast_hash": "f5fc608bdd54bc92d0b1437b89de8cb8",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerStreamPool.swift": {
@@ -1177,6 +1177,11 @@
   "Tests/QuikTermTests/RemoteIndicatorTests.swift": {
     "mtime": 1785860340.8858016,
     "ast_hash": "fbba8f43618ae2618577b2cdc58c66e3",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteFileBrowserTests.swift": {
+    "mtime": 1785869609.4358397,
+    "ast_hash": "9215f4ed5829542c2126c8ff6fe03cf1",
     "semantic_hash": ""
   }
 }
