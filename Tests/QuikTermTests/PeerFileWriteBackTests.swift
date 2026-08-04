@@ -360,6 +360,38 @@ final class PeerFileWriteBackTests: XCTestCase {
                        "and the first window's work is still on disk")
     }
 
+    /// **The app quitting with an edit that never landed.** Quitting ends the
+    /// only thing that could deliver it, so the user is warned before it
+    /// happens — the warning outranks `confirm_quit`, which is about "do not
+    /// ask me every time" and not about losing work.
+    func testTheQuitWarningNamesUnpushedEditsWhateverConfirmQuitSays() throws {
+        let url = try fetchTheFile()
+        client.fsWriteRefusal = "read-only file system"
+        try save(Data("work that never reached the peer\n".utf8), to: url)
+
+        XCTAssertEqual(host.unpushedEditCount, 1)
+        for confirmQuit in [true, false] {
+            let warning = AppDelegate.quitWarning(unpushedPeerEdits: 1, confirmQuit: confirmQuit)
+            XCTAssertTrue(warning?.contains("1 edit has not reached") == true, "\(warning ?? "")")
+            XCTAssertTrue(warning?.contains("unsaved-peer-edits") == true, "\(warning ?? "")")
+        }
+        XCTAssertNil(AppDelegate.quitWarning(unpushedPeerEdits: 0, confirmQuit: false),
+                     "and nothing to lose is not worth a prompt")
+        XCTAssertEqual(AppDelegate.quitWarning(unpushedPeerEdits: 0, confirmQuit: true),
+                       "All terminal sessions will be closed.",
+                       "the existing confirmation is untouched")
+        XCTAssertTrue(AppDelegate.quitWarning(unpushedPeerEdits: 2, confirmQuit: true)?
+            .contains("2 edits have") == true)
+    }
+
+    /// And a delivered edit is not a reason to stop the user quitting.
+    func testADeliveredEditIsNotCountedAsUnpushed() throws {
+        let url = try fetchTheFile()
+        try save(Data("edited and delivered\n".utf8), to: url)
+
+        XCTAssertEqual(host.unpushedEditCount, 0)
+    }
+
     // MARK: - What the user reads
 
     func testTheSentenceAlwaysNamesWhereTheBytesAre() {

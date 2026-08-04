@@ -962,8 +962,22 @@ final class PeerFsRoutingTests: XCTestCase {
         client.fsFiles["/peer/huge"] =
             Data(repeating: 3, count: 40 * RemoteFileTransfer.chunkBytes)
         var results: [PeerFetchResult] = []
-        host.fetchPeerFile(path: "/peer/huge", progress: { _ in }) { results.append($0) }
-        drainMain()
+        var received = 0
+        host.fetchPeerFile(path: "/peer/huge",
+                           progress: { received = $0.received }) { results.append($0) }
+        // Polled to the FIRST chunk rather than drained a fixed number of
+        // times. Every chunk costs one main hop, so "drain four times" is a bet
+        // on how many hops a loaded machine gets through — and on a slow run
+        // the whole 40-chunk file went past and there was nothing left to
+        // cancel. Stopping the moment one chunk has landed is the same
+        // assertion (the peer is mid-file) without the bet, and nothing more
+        // can arrive between the loop exiting and the cancel because no run
+        // loop spins in between.
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, received == 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+        }
+        XCTAssertGreaterThan(received, 0, "the transfer is running")
         XCTAssertTrue(client.hasOpenTransfer, "the peer is mid-file")
 
         host.cancelPeerFileFetch()

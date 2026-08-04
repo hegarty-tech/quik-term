@@ -2557,14 +2557,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panelController.show()
     }
 
+    /// Edits to a peer's files that no mirrored tab has managed to deliver.
+    var unpushedPeerEditCount: Int {
+        tabManager.tabs.reduce(0) { $0 + ($1.mirror?.unpushedEditCount ?? 0) }
+    }
+
+    /// What the quit alert says, as a pure function so what the user reads is
+    /// testable without a window.
+    ///
+    /// **The unsaved-edit warning outranks `confirm_quit`.** That preference is
+    /// about "do not ask me every time"; this is about work that is about to
+    /// stop having anything that could deliver it, which is the case macOS
+    /// warns about for an unsaved document too. Nil means "nothing worth
+    /// stopping for".
+    static func quitWarning(unpushedPeerEdits: Int, confirmQuit: Bool) -> String? {
+        guard unpushedPeerEdits > 0 else {
+            return confirmQuit ? "All terminal sessions will be closed." : nil
+        }
+        let plural = unpushedPeerEdits == 1 ? "edit has" : "edits have"
+        return "\(unpushedPeerEdits) \(plural) not reached the Mac they came from. "
+            + "Quitting copies them to \(QuikPaths.rescuedPeerEdits().path), "
+            + "but nothing will push them for you."
+    }
+
     public func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
-        guard config.confirmQuit else { return .terminateNow }
+        guard let warning = Self.quitWarning(unpushedPeerEdits: unpushedPeerEditCount,
+                                             confirmQuit: config.confirmQuit)
+        else { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Quit QuikTerm?"
-        alert.informativeText = "All terminal sessions will be closed."
+        alert.informativeText = warning
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -2573,6 +2598,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     public func applicationWillTerminate(_ notification: Notification) {
         sessionStore.saveNow(snapshotSession(captureCommands: true))
+        // AFTER the snapshot, so nothing here can change what is restored.
+        //
+        // Closing every mirror is what runs the write-back sweep: an edit that
+        // never reached its peer is copied somewhere the user owns, and one
+        // that did is swept up with its temp directory. A notification would be
+        // useless at this point — the app is going away and there is nobody to
+        // show it to — so this is the *durable* half of the promise and the
+        // alert in `applicationShouldTerminate` is the half the user reads.
+        for tab in tabManager.tabs { tab.mirror?.close() }
     }
 }
 

@@ -876,6 +876,11 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// the tests assert.
     var watchedFileCount: Int { writeBacks.count }
 
+    /// How many of this tab's copies hold an edit that has not reached the
+    /// peer. What `AppDelegate` asks before it lets the app quit: this tab is
+    /// the only thing that could ever deliver them, and quitting ends it.
+    var unpushedEditCount: Int { writeBacks.filter(\.hasUnpushedEdit).count }
+
     /// Begins watching a freshly fetched copy. Called from the one place a
     /// fetch can produce a file, so no door that opens a peer's file can
     /// forget it.
