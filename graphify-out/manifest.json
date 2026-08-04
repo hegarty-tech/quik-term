@@ -5,8 +5,8 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785869531.0102255,
-    "ast_hash": "d75abbe8fe86335f334a6ef5a9ca4704",
+    "mtime": 1785871900.9430394,
+    "ast_hash": "07ef871a137c0a4169f6bce4606b09a1",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
@@ -75,13 +75,13 @@
     "semantic_hash": "7cac482d023d1b5e8dd59586c6ee2d20"
   },
   "Sources/QuikTermCore/Tabs/TabBarView.swift": {
-    "mtime": 1785860929.8622477,
-    "ast_hash": "f328a4fc11b16c9c3f84b04cc8dad19a",
+    "mtime": 1785871169.9898999,
+    "ast_hash": "ffb6b58234e76c0cf099c2652a3312ec",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabManager.swift": {
-    "mtime": 1785860844.749053,
-    "ast_hash": "362f023d20c8a09ccd402a71d8d7cb8d",
+    "mtime": 1785871151.768624,
+    "ast_hash": "e5c230d4e3c5020d70ce5c353ade907b",
     "semantic_hash": ""
   },
   "Sources/QuikTermMain/main.swift": {
@@ -365,7 +365,7 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/PaneTitleBar.swift": {
-    "mtime": 1785860226.1480856,
+    "mtime": 1785871190.526951,
     "ast_hash": "6f3d814115750340ad18d2707d31bb53",
     "semantic_hash": ""
   },
@@ -1130,8 +1130,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteLocalEditRoutingTests.swift": {
-    "mtime": 1785861254.299011,
-    "ast_hash": "ad1cd045dd2a2077aef839fadb93ed7c",
+    "mtime": 1785871792.402126,
+    "ast_hash": "b41dec20655159825c5569b647989923",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerConnections.swift": {
@@ -1175,8 +1175,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteIndicatorTests.swift": {
-    "mtime": 1785860340.8858016,
-    "ast_hash": "fbba8f43618ae2618577b2cdc58c66e3",
+    "mtime": 1785870982.8540378,
+    "ast_hash": "d998b2d5eb81a4cc90aa2a03ba7255d1",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteFileBrowserTests.swift": {
