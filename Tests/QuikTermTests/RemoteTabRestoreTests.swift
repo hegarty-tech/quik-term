@@ -423,11 +423,17 @@ final class RemoteTabRestoreTests: XCTestCase {
         XCTAssertEqual(statusText(of: tab), "reconnecting to studio… (retrying in 8s)")
         XCTAssertEqual(tab.panes.count, 1)
         XCTAssertTrue(tab.panes[0] === pane, "the pane — and its scrollback — was replaced")
+        // `tab.panes` is bookkeeping; being ON SCREEN is the claim. An
+        // overlay that took the tab's view over would leave the array intact
+        // and show the user a blank rectangle.
+        XCTAssertTrue(pane.isDescendant(of: tab.view),
+                      "the pane left the view tree; its scrollback went with it")
 
         try client(0).fire(.live)
         drainMain()
         XCTAssertNil(statusText(of: tab), "a live connection says nothing")
         XCTAssertTrue(tab.panes[0] === pane)
+        XCTAssertTrue(pane.isDescendant(of: tab.view))
     }
 
     /// `Tab.setTree` removes every subview of the tab's container, and the
@@ -449,6 +455,7 @@ final class RemoteTabRestoreTests: XCTestCase {
                                   edge: nil))
         drainMain()
         XCTAssertEqual(tab.panes.count, 2)
+        XCTAssertTrue(tab.panes.allSatisfy { $0.isDescendant(of: tab.view) })
         XCTAssertEqual(statusText(of: tab), "reconnecting to studio… (retrying in 2s)")
     }
 
