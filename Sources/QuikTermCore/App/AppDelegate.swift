@@ -585,9 +585,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if let snapshot = pendingPeerTabCreate {
             switch NewPeerTab.resolve(knownBefore: snapshot, push: tabs) {
             case .waiting:
-                // A push provoked by something else, arriving before the peer
-                // acted. The snapshot deliberately survives it: re-baselining
-                // here would make the real answer look like nothing new.
+                // A push provoked by something else — a title change, a
+                // divider move, a pane exiting — arriving before the peer got
+                // to the `create-tab`. `sessions` is broadcast for *every*
+                // change, so on a peer with anything running this is the
+                // common case, not the rare one. The create therefore stays
+                // outstanding: giving up on the first push that answers
+                // something else would abandon the wait almost every time.
                 return
             case .identified(let id):
                 pendingPeerTabCreate = nil

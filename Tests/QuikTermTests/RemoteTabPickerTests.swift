@@ -543,6 +543,46 @@ final class RemoteTabPickerTests: XCTestCase {
         XCTAssertEqual(picker.entries.map(\.name), ["New tab", "build"])
     }
 
+    // MARK: - The browse hold itself
+
+    /// One delivery loop, two browses on one peer, and the first one's
+    /// callback ends the second — which is exactly what happens when a
+    /// callback opens the mirror the user picked. A browse that has ended
+    /// must receive nothing more, or a picker that is already gone gets to
+    /// act on a push it should never have seen.
+    func testAnEndedBrowseReceivesNothingEvenMidDelivery() throws {
+        let delegate = makeDelegate()
+        let peer = delegate.peerStore.add(name: "studio", origin: Self.origin)
+        var second: PeerBrowse?
+        var secondSaw: [[String]] = []
+        let first = delegate.peerConnections.browse(
+            peer: peer,
+            onTabs: { _ in second?.end() },
+            onState: { _ in })
+        second = delegate.peerConnections.browse(
+            peer: peer,
+            onTabs: { tabs in secondSaw.append(tabs.map(\.id)) },
+            onState: { _ in })
+
+        try client(0).fire(.sessions([peerTab("@1", title: "build")], edge: nil))
+        drainMain()
+        XCTAssertEqual(secondSaw, [], "a browse ended mid-delivery still got the push")
+        first.end()
+        second?.end()
+    }
+
+    /// And it must not be able to *speak* either: a stale callback that sent
+    /// `create-tab` would make the peer open a shell nobody asked for.
+    func testAnEndedBrowseSendsNothing() throws {
+        let delegate = makeDelegate()
+        let peer = delegate.peerStore.add(name: "studio", origin: Self.origin)
+        let browse = delegate.peerConnections.browse(
+            peer: peer, onTabs: { _ in }, onState: { _ in })
+        browse.end()
+        browse.send(.createTab(cwd: nil))
+        XCTAssertFalse(try client(0).sent.contains(.createTab(cwd: nil)))
+    }
+
     // MARK: - Address parsing
 
     func testPeerAddressNormalisesToTheKeychainOriginSpelling() {
