@@ -172,5 +172,10 @@
   "170": ".openSavedTab",
   "171": "TabBarPlacement",
   "172": ".ghosttyScrollMods",
-  "173": ".tab"
+  "173": ".tab",
+  "174": ".performDragOperation",
+  "175": ".draw",
+  "176": "NSBitmapImageRep",
+  "177": "AIConfigTests",
+  "178": "TabCustomNameTests"
 }
