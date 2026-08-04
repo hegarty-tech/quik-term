@@ -341,6 +341,13 @@ public final class Tab {
         // mirrored pane's cwd because the directories are the peer's — and
         // `title` already carries
         // "<peer> · <the peer's tab title>", which is the whole point.
+        //
+        // `title` is enforced the same way, and by the same kind of guard:
+        // `surfaceTitleChanged` refuses to record a mirrored pane's OSC title,
+        // because that is the PEER's shell talking and `RemoteTabHost` is the
+        // sole writer of a mirrored tab's title. Without that guard this
+        // branch returns the peer's shell title with no peer prefix — a
+        // mirrored tab reading exactly like a local one.
         if isBrowser || isMirrored {
             return title
         }

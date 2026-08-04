@@ -415,6 +415,64 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertEqual(ordinaryTab.lastCwd, "/usr/local")
     }
 
+    // MARK: - title is the peer's, and must not be overwritten by its shell
+
+    /// The peer label, clobbered by the peer's own shell.
+    ///
+    /// `RemoteTabHost` writes "<peer> · <the peer's tab title>" into
+    /// `Tab.title`, and `Tab.displayTitle` returns it verbatim for a mirrored
+    /// tab — that string is the ONLY thing marking the tab as another
+    /// machine's. But a mirrored pane is a real ghostty surface being fed the
+    /// peer's bytes, so the peer's shell emits OSC 0/2 straight into
+    /// `surfaceTitleChanged`, which wrote `Tab.title` with no mirror guard at
+    /// all. One `cd` on the peer and the tab read "~/work", indistinguishable
+    /// from a local tab.
+    ///
+    /// The same class of defect as the two `lastCwd` writers above — a guarded
+    /// verb whose sibling entry point was left open — on the very field their
+    /// invariant is stated in terms of.
+    func testAMirroredTabsPeerLabelSurvivesThePeersShellTitle() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+        mirroredTab.activePane = mirroredTab.panes[0]
+        XCTAssertEqual(mirroredTab.displayTitle, "studio · build",
+                       "precondition: the peer label is what the tab bar shows")
+
+        delegate.surfaceTitleChanged(surface, title: "~/work")
+
+        XCTAssertEqual(mirroredTab.title, "studio · build",
+                       "a mirrored tab's title is the peer's, not its shell's")
+        XCTAssertEqual(mirroredTab.displayTitle, "studio · build",
+                       "so the tab bar still says which machine this is")
+    }
+
+    /// And the peer stays the sole writer: a push after the shell title
+    /// arrived still lands, so the guard drops the write rather than freezing
+    /// the field.
+    func testThePeerCanStillRetitleAMirroredTabAfterItsShellSpoke() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+        mirroredTab.activePane = mirroredTab.panes[0]
+        delegate.surfaceTitleChanged(surface, title: "~/work")
+
+        host.apply([peerTab(["%p1"], title: "deploy")])
+
+        XCTAssertEqual(mirroredTab.displayTitle, "studio · deploy")
+    }
+
+    /// An ordinary tab still takes its shell's title, or `displayTitle`'s
+    /// "user@host: ~/work" salvage — the fallback for shells with no OSC 7 —
+    /// would have nothing to salvage from.
+    func testAnOrdinaryTabStillTakesItsShellTitle() throws {
+        delegate.tabManager.select(index: 0)
+        let surface = try XCTUnwrap(ordinaryTab.panes[0].paneSurface)
+        ordinaryTab.activePane = ordinaryTab.panes[0]
+
+        delegate.surfaceTitleChanged(surface, title: "bill@laptop: ~/src")
+
+        XCTAssertEqual(ordinaryTab.title, "bill@laptop: ~/src")
+    }
+
     // MARK: - Rename
 
     /// The pane strip's own "Rename…" item is wired for a mirrored pane

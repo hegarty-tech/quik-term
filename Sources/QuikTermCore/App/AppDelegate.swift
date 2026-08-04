@@ -2481,6 +2481,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 extension AppDelegate: GhosttyRuntimeDelegate {
     public func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String) {
         guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
+        // The third writer guarded for the reason spelled out at
+        // `surfacePwdChanged` — and the one that matters most, because it
+        // writes the field the other two only protect.
+        //
+        // A mirrored pane is a real ghostty surface being fed the PEER's
+        // bytes, so this OSC 0/2 is the peer's shell talking. `Tab.title` on a
+        // mirrored tab is not a shell title at all: `RemoteTabHost` owns it
+        // and keeps "<peer> · <the peer's tab title>" there, which is the
+        // ONLY thing that tells the user the tab they are typing into runs on
+        // another machine — `displayTitle` returns it verbatim for exactly
+        // that reason, and `customName` is forced nil so nothing can outrank
+        // it. Letting the peer's shell overwrite it makes a mirrored tab
+        // indistinguishable from a local one the first time anything on the
+        // peer emits a title.
+        //
+        // Return, rather than fall through to `refreshTabBar`: nothing
+        // changed. `remoteServer?.tabsChanged()` is skipped too, and must be —
+        // `RemoteBroker.remoteVisibleTabs` filters mirrored tabs out of the
+        // push anyway, so the only thing a broadcast from here could do is
+        // burn a `sessions` fan-out per keystroke of the peer's title.
+        guard tab.mirror == nil else { return }
         tab.title = title
         refreshTabBar()
         // `sessions` names titles explicitly and is pushed on every change,
