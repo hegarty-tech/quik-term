@@ -23,6 +23,7 @@ final class FakeFacade: AppFacade {
         if let f = failEverythingWith { return .failure(f) }
         return .success("%8")
     }
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? { failEverythingWith }
     func focus(target: String) -> ControlFailure? {
         focused.append(target); return failEverythingWith
     }

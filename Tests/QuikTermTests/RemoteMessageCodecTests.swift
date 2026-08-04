@@ -32,6 +32,7 @@ final class RemoteMessageCodecTests: XCTestCase {
             // encode (the field is simply omitted) and decode (`raw.color`
             // stays nil) — one case cannot cover both.
             .setColor(target: "@1", color: nil),
+            .setRatio(target: "%1", ratio: 0.4),
         ]
         for message in cases {
             XCTAssertEqual(RemoteClientMessage.decode(message.encoded()), message,

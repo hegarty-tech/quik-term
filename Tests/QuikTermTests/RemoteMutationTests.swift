@@ -11,6 +11,7 @@ private final class RenameFakeFacade: AppFacade {
     var titledTabs: [(tab: String, title: String)] = []
     var coloredPanes: [(pane: String?, color: String?)] = []
     var coloredTabs: [(tab: String, color: String?)] = []
+    var ratioCalls: [(pane: String, ratio: Double)] = []
 
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
@@ -19,13 +20,23 @@ private final class RenameFakeFacade: AppFacade {
                                   focused: true, width: 80, height: 24)]),
          // A browser tab, so `isRemotelyAddressable` has something real to
          // refuse — an id that simply doesn't exist stays addressable by
-         // design (the facade already answers not_found for those).
+         // design (the facade already answers not_found for those). It also
+         // carries a real pane ("%browser"): set-ratio's tab-target refusal
+         // test below never reaches `isRemotelyAddressable` at all (an `@`
+         // target is refused earlier, before addressability matters), so a
+         // hidden *pane* is what exercises that guard genuinely for it.
          TabInfo(id: "@browser", position: 2, title: "b", active: false,
-                 panes: [], kind: TabInfo.browserKind)]
+                 panes: [PaneInfo(id: "%browser", name: nil, pwd: nil, busy: false,
+                                  focused: false, width: 80, height: 24)],
+                 kind: TabInfo.browserKind)]
     }
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String) { ("@2", "%2") }
     func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure> {
         .success("%9")
+    }
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? {
+        ratioCalls.append((pane: pane, ratio: ratio))
+        return nil
     }
     func focus(target: String) -> ControlFailure? { nil }
     func close(target: String) -> ControlFailure? { nil }
@@ -218,6 +229,50 @@ final class RemoteMutationTests: XCTestCase {
         XCTAssertTrue(facade.coloredTabs.isEmpty)
         XCTAssertTrue(client.isOpen, "a bad target is recoverable, not a close")
         _ = broker
+    }
+
+    // MARK: - set-ratio
+
+    func testSetRatioRoundTrips() {
+        let message = RemoteClientMessage.setRatio(target: "%1", ratio: 0.4)
+        XCTAssertEqual(RemoteClientMessage.decode(message.encoded()), message)
+    }
+
+    func testSetRatioReachesTheFacade() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setRatio(target: "%1", ratio: 0.4).encoded())
+        XCTAssertEqual(facade.ratioCalls.last?.pane, "%1")
+        XCTAssertEqual(facade.ratioCalls.last?.ratio ?? 0, 0.4, accuracy: 0.0001)
+        _ = broker
+    }
+
+    /// A tab target has no parent split by construction.
+    func testSetRatioOnATabTargetIsRefused() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setRatio(target: "@1", ratio: 0.4).encoded())
+        XCTAssertTrue(facade.ratioCalls.isEmpty)
+        XCTAssertTrue(client.isOpen)
+        _ = broker
+    }
+
+    /// The tab-target refusal above never reaches `isRemotelyAddressable` --
+    /// set-ratio refuses an `@` target in the broker before that guard even
+    /// runs (see `handleSetRatio`). So, per the same trap `rename`'s and
+    /// `set-color`'s refusal tests record: a genuinely hidden *pane*
+    /// (belonging to the browser-kind tab `listTabs()` seeds) is what
+    /// exercises the addressability guard for this message.
+    func testSetRatioOnAnUnaddressablePaneIsRefused() throws {
+        let (broker, facade, client) = try authedBrokerAndClient()
+        client.sendText(RemoteClientMessage.setRatio(target: "%browser", ratio: 0.4).encoded())
+        XCTAssertTrue(facade.ratioCalls.isEmpty)
+        XCTAssertTrue(client.isOpen, "a bad target is recoverable, not a close")
+        _ = broker
+    }
+
+    func testRatioIsClampedAtBothEnds() {
+        XCTAssertEqual(AppControlFacade.clampRatio(-1), 0.05, accuracy: 0.0001)
+        XCTAssertEqual(AppControlFacade.clampRatio(0.5), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(AppControlFacade.clampRatio(9), 0.95, accuracy: 0.0001)
     }
 }
 

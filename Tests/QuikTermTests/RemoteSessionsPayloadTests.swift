@@ -221,4 +221,89 @@ final class RemoteSessionsPayloadTests: XCTestCase {
         let failure = makeFacade(m).changeDirectory(pane: nil, path: NSHomeDirectory())
         XCTAssertEqual(failure?.code, .notFound)
     }
+
+    // MARK: - setSplitRatio
+
+    /// Builds the same nested layout `testNestedSplitLayoutTreeAndRatios`
+    /// reads, against a *real* `TabManager`/`PaneSplitView` tree (not a
+    /// fake), so `setSplitRatio`'s divider arithmetic is exercised against
+    /// the actual view hierarchy rather than a canned return value.
+    private func makeNestedSplitFacade() -> (facade: AppControlFacade, panes: [String]) {
+        let layout = PaneLayoutSession.split(
+            sideBySide: true, ratio: 0.4,
+            first: .leaf(cwd: "/a", command: nil, zoom: nil, title: nil, color: nil),
+            second: .split(
+                sideBySide: false, ratio: 0.5,
+                first: .leaf(cwd: "/b", command: nil, zoom: nil, title: nil, color: nil),
+                second: .leaf(cwd: "/c", command: nil, zoom: nil, title: nil, color: nil)))
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(layout: layout)
+        let facade = makeFacade(m)
+        let panes = facade.listTabs()[0].panes.map(\.id)
+        return (facade, panes)
+    }
+
+    /// Naming the LEADING pane of a split stores its ratio directly.
+    func testSetSplitRatioAppliesDirectlyToTheLeadingPane() {
+        let (facade, panes) = makeNestedSplitFacade()
+        XCTAssertNil(facade.setSplitRatio(pane: panes[0], ratio: 0.3))
+
+        guard case .split(_, let outerRatio, _, _)? = facade.listTabs()[0].layout else {
+            return XCTFail("expected a split layout")
+        }
+        XCTAssertEqual(outerRatio, 0.3, accuracy: 0.01)
+    }
+
+    /// Naming the TRAILING pane of a split stores the complement, because
+    /// `LayoutNode.ratio` is always the leading child's share.
+    func testSetSplitRatioOnTheTrailingPaneStoresTheComplement() {
+        let (facade, panes) = makeNestedSplitFacade()
+        // panes[2] is "/c", the trailing (second) leaf of the inner split.
+        XCTAssertNil(facade.setSplitRatio(pane: panes[2], ratio: 0.3))
+
+        guard case .split(_, _, _, let second)? = facade.listTabs()[0].layout,
+              case .split(_, let innerRatio, _, _) = second else {
+            return XCTFail("expected a nested split layout")
+        }
+        XCTAssertEqual(innerRatio, 0.7, accuracy: 0.01)
+    }
+
+    /// Matches `TabManager.buildLayout`'s own `0.05...0.95` clamp: a divider
+    /// outside that range hides a pane entirely, which no wire message
+    /// should be able to do.
+    ///
+    /// The observed share lands at 0.9, not 0.95: `PaneSplitView`'s own
+    /// `NSSplitViewDelegate` (`constrainMaxCoordinate`) additionally floors
+    /// each side at `minPaneSize` (80pt), and this tab's nominal 800pt
+    /// container makes `(800-80)/800 == 0.9` the tighter of the two limits.
+    /// `setPosition(_:ofDividerAt:)` clamps to whatever the delegate allows,
+    /// same as a live user drag would -- `clampRatio`'s own 0.95 is a floor
+    /// under that, not a guarantee of exactly 0.95 in every container size.
+    func testSetSplitRatioClampsAnOutOfRangeRequest() {
+        let (facade, panes) = makeNestedSplitFacade()
+        XCTAssertNil(facade.setSplitRatio(pane: panes[0], ratio: 5.0))
+
+        guard case .split(_, let outerRatio, _, _)? = facade.listTabs()[0].layout else {
+            return XCTFail("expected a split layout")
+        }
+        XCTAssertEqual(outerRatio, 0.9, accuracy: 0.01)
+    }
+
+    /// A pane with no parent split (a single-pane tab) answers not_found.
+    func testSetSplitRatioOnAnUnsplitPaneIsNotFound() {
+        let m = TabManager(viewFactory: { _ in NSView() })
+        _ = m.newTab(cwd: nil)
+        let facade = makeFacade(m)
+        let pane = facade.listTabs()[0].panes[0].id
+
+        let failure = facade.setSplitRatio(pane: pane, ratio: 0.4)
+        XCTAssertEqual(failure?.code, .notFound)
+    }
+
+    /// An unknown pane id answers not_found, same as every other verb.
+    func testSetSplitRatioOnAnUnknownPaneIsNotFound() {
+        let (facade, _) = makeNestedSplitFacade()
+        let failure = facade.setSplitRatio(pane: "%does-not-exist", ratio: 0.4)
+        XCTAssertEqual(failure?.code, .notFound)
+    }
 }

@@ -658,6 +658,8 @@ final class RemoteBroker {
                 handleRename(target: target, name: name)
             case .setColor(let target, let color):
                 handleSetColor(target: target, color: color)
+            case .setRatio(let target, let ratio):
+                handleSetRatio(target: target, ratio: ratio)
             }
         }
 
@@ -729,6 +731,26 @@ final class RemoteBroker {
                 ? broker.facade.colorTab(target, color: color)
                 : broker.facade.colorPane(target, color: color)
             if let failure {
+                send(.error(code: failure.code.rawValue, message: failure.message))
+            } else {
+                broker.broadcastSessions()
+            }
+        }
+
+        /// Pane targets only — a tab has no parent split, so an `@` target
+        /// is refused here rather than reaching a facade that would have to
+        /// invent a meaning for it.
+        private func handleSetRatio(target: String, ratio: Double) {
+            guard let broker else { return }
+            guard !target.hasPrefix("@") else {
+                send(.error(code: "not_found", message: "set-ratio needs a pane"))
+                return
+            }
+            guard broker.isRemotelyAddressable(target) else {
+                send(.error(code: "not_found", message: "no such tab or pane"))
+                return
+            }
+            if let failure = broker.facade.setSplitRatio(pane: target, ratio: ratio) {
                 send(.error(code: failure.code.rawValue, message: failure.message))
             } else {
                 broker.broadcastSessions()

@@ -20,6 +20,7 @@ enum RemoteClientMessage: Equatable {
     case split(streamId: UInt8, sideBySide: Bool)
     case rename(target: String, name: String)
     case setColor(target: String, color: String?)
+    case setRatio(target: String, ratio: Double)
 
     private struct Raw: Codable {
         var type: String
@@ -42,6 +43,7 @@ enum RemoteClientMessage: Equatable {
         var path: String?
         var sideBySide: Bool?
         var color: String?
+        var ratio: Double?
     }
 
     /// Grid dimensions arrive from an authenticated but still remote peer
@@ -116,6 +118,9 @@ enum RemoteClientMessage: Equatable {
         case "set-color":
             guard let target = raw.target else { return nil }
             return .setColor(target: target, color: raw.color)
+        case "set-ratio":
+            guard let target = raw.target, let ratio = raw.ratio else { return nil }
+            return .setRatio(target: target, ratio: ratio)
         default: return nil
         }
     }
@@ -160,6 +165,8 @@ enum RemoteClientMessage: Equatable {
             raw.type = "rename"; raw.target = target; raw.name = name
         case .setColor(let target, let color):
             raw.type = "set-color"; raw.target = target; raw.color = color
+        case .setRatio(let target, let ratio):
+            raw.type = "set-ratio"; raw.target = target; raw.ratio = ratio
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

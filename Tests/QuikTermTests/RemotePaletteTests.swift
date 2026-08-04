@@ -17,6 +17,7 @@ private final class PaletteFakeFacade: AppFacade {
     func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure> {
         .failure(.init(code: .badRequest, message: "unused"))
     }
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? { nil }
     func focus(target: String) -> ControlFailure? { nil }
     func close(target: String) -> ControlFailure? { nil }
     func namePane(_ pane: String?, name: String) -> ControlFailure? { nil }

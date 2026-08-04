@@ -15,6 +15,12 @@ protocol AppFacade: AnyObject {
     func listTabs() -> [TabInfo]
     func newTab(cwd: String?, title: String?) -> (tab: String, pane: String)
     func split(pane: String?, sideBySide: Bool, name: String?) -> Result<String, ControlFailure>
+    /// Sets the split ratio of the split that *directly contains* `pane`,
+    /// where `ratio` is that pane's own share. A split node has no id, so a
+    /// pane it contains is how the wire names it; every pane has at most one
+    /// parent split, so this is unambiguous even when nested. A pane with no
+    /// parent split answers `notFound`.
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure?
     func focus(target: String) -> ControlFailure?
     func close(target: String) -> ControlFailure?
     func namePane(_ pane: String?, name: String) -> ControlFailure?

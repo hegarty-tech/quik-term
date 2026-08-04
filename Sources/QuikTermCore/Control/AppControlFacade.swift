@@ -200,6 +200,35 @@ final class AppControlFacade: AppFacade {
         }
     }
 
+    /// Shared with the read path's clamp at `TabManager.swift:351`: a
+    /// divider outside this range hides a pane entirely, which no wire
+    /// message should be able to do.
+    static func clampRatio(_ ratio: Double) -> Double { min(max(ratio, 0.05), 0.95) }
+
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? {
+        guard let view = paneIDs.object(for: pane) else { return notFound(pane) }
+        guard let split = view.superview as? PaneSplitView else {
+            return ControlFailure(code: .notFound, message: "pane \(pane) is not split")
+        }
+        // `LayoutNode.ratio` is the LEADING child's share, so a request
+        // naming the trailing pane is the complement of what gets stored.
+        let leading = split.arrangedSubviews.first === view
+        let share = Self.clampRatio(leading ? ratio : 1 - ratio)
+        let extent = split.totalExtent
+        guard extent > 0 else {
+            return ControlFailure(code: .notFound, message: "pane \(pane) has no size yet")
+        }
+        // `dividerPosition` is a read-only computed property (derived from
+        // the leading arranged subview's frame) -- NSSplitView has no
+        // settable position property. `setPosition(_:ofDividerAt:)`,
+        // inherited from NSSplitView, is the real setter; it is exactly
+        // what `TabManager.resizeActivePane`/`equalizeSplits`/`buildLayout`
+        // already use to move a divider at runtime.
+        split.setPosition(CGFloat(share) * extent, ofDividerAt: 0)
+        persist()
+        return nil
+    }
+
     func focus(target: String) -> ControlFailure? {
         if target.hasPrefix("@") {
             guard let tab = tabIDs.object(for: target),

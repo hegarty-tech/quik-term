@@ -40,6 +40,7 @@ private final class RemoteFakeFacade: AppFacade {
         splitCalls.append((pane: pane, sideBySide: sideBySide))
         return splitResult
     }
+    func setSplitRatio(pane: String, ratio: Double) -> ControlFailure? { nil }
     func focus(target: String) -> ControlFailure? { nil }
     func close(target: String) -> ControlFailure? {
         closedTargets.append(target)

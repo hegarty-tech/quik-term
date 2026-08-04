@@ -150,10 +150,17 @@
   "148": "AppControlFacade.swift",
   "149": ".makeDelegate",
   "150": "SystemDefaultsTests",
-  "151": ".load",
+  "151": ".connect",
   "152": "String",
-  "153": ".update",
-  "154": "ClipboardShortcutTests",
+  "153": "Error",
+  "154": "HotkeyManager",
   "155": ".testHideOnAttachCanBeTurnedOff",
-  "156": ".init"
+  "156": ".remoteVisibleTabs",
+  "157": ".withSockaddr",
+  "158": "v1.1.0",
+  "160": "v1.1.0.md",
+  "162": ".decode",
+  "167": "CodingKeys",
+  "169": "TabCustomNameTests",
+  "170": "NotificationPoster.swift"
 }

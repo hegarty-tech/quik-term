@@ -5,7 +5,7 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785463751.1709335,
+    "mtime": 1785464367.1917539,
     "ast_hash": "22f2100896bec65ca1ebe6aa48aa17f7",
     "semantic_hash": ""
   },
@@ -255,8 +255,8 @@
     "semantic_hash": "58ddf93e18b8b4c31716120a8b2ab5cb"
   },
   ".github/workflows/release.yml": {
-    "mtime": 1784914081.2938023,
-    "ast_hash": "da01e5f2ae8e7e906f26aa66a155f446",
+    "mtime": 1785465654.410724,
+    "ast_hash": "1cab98487a6c9c30fe3bb1e0c7da69a8",
     "semantic_hash": ""
   },
   "THIRD-PARTY-LICENSES.md": {
@@ -410,13 +410,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/AppControlFacade.swift": {
-    "mtime": 1785436672.2669575,
-    "ast_hash": "c9342d29edb308964ac13d256bc738d6",
+    "mtime": 1785807453.7744637,
+    "ast_hash": "0cbc60046c7fa4d83492706533134dcc",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/AppFacade.swift": {
-    "mtime": 1785436672.2670953,
-    "ast_hash": "417c093227e67a8816c24f6d27915e8f",
+    "mtime": 1785807445.0324845,
+    "ast_hash": "a2ea82e507fd559dddde16217cf486db",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Control/ControlIDs.swift": {
@@ -465,13 +465,13 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteBroker.swift": {
-    "mtime": 1785427552.1050189,
-    "ast_hash": "e1bda3db1e79551168993fdd4ddcd52e",
+    "mtime": 1785807557.8467717,
+    "ast_hash": "5e41733150cd76d53649dffc130c2bcc",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteMessages.swift": {
-    "mtime": 1785427552.1069515,
-    "ast_hash": "a0b51bd23f3479ce2d7c2ce4c0cfda51",
+    "mtime": 1785807440.4079337,
+    "ast_hash": "6b9ebd7277ebb7948130118cafd1e2df",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteServer.swift": {
@@ -530,8 +530,8 @@
     "semantic_hash": "10c3619cb6f30f502af97e574c42cc6d"
   },
   "Tests/QuikTermTests/ControlRouterTests.swift": {
-    "mtime": 1785436672.268249,
-    "ast_hash": "30e6d1ee1ab4dac9943364870433bf88",
+    "mtime": 1785807467.0644329,
+    "ast_hash": "d9138081642f537b175f42c2d2c4f5f6",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/ControlServerTests.swift": {
@@ -580,8 +580,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteBrokerTests.swift": {
-    "mtime": 1785436672.2689412,
-    "ast_hash": "def436396b7aefbbffc7e672cc13e031",
+    "mtime": 1785807480.745588,
+    "ast_hash": "e4ff4581df5bae57618356ad1ab78e01",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteMenuTests.swift": {
@@ -595,13 +595,13 @@
     "semantic_hash": "9c04644300d8115a39f4f5ddedeafa64"
   },
   "Tests/QuikTermTests/RemoteServerTests.swift": {
-    "mtime": 1785436672.26944,
-    "ast_hash": "f89d3f6755af176859dc8d1d489022a9",
+    "mtime": 1785807474.121739,
+    "ast_hash": "41aeb2301f0ee2fb0d15e685ff41126b",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteSessionsPayloadTests.swift": {
-    "mtime": 1785436672.2696052,
-    "ast_hash": "ddfa9e2aaf42a1110cbd2a6e3a4e8dd1",
+    "mtime": 1785807642.0853903,
+    "ast_hash": "f510adbe74f62a1bd9c73491c3623d24",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RingBufferTests.swift": {
@@ -705,13 +705,13 @@
     "semantic_hash": "1cef3cbcb32cc8513b233cb79952451e"
   },
   "Tests/QuikTermTests/RemoteFilesTests.swift": {
-    "mtime": 1785436672.2690847,
-    "ast_hash": "07843ffc4cec7ec3133eab140df17c44",
+    "mtime": 1785807488.8982975,
+    "ast_hash": "fdef38f1f65733f7c82ce2b2308b7864",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemotePaletteTests.swift": {
-    "mtime": 1785436672.269237,
-    "ast_hash": "e6f04d0e0a4851c16651c519d2c956a6",
+    "mtime": 1785807492.810351,
+    "ast_hash": "ca1358bef358d568b8dcb13e12d73142",
     "semantic_hash": ""
   },
   "Tests/client/fakedom.js": {
@@ -865,7 +865,7 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Browser/BrowserPaneView.swift": {
-    "mtime": 1785462667.6181693,
+    "mtime": 1785464367.1922455,
     "ast_hash": "a03e0f3c4d2a6330c4a654bc47bffca6",
     "semantic_hash": ""
   },
@@ -990,23 +990,53 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/BrowserToolbarTests.swift": {
-    "mtime": 1785462639.517444,
+    "mtime": 1785464367.1927106,
     "ast_hash": "f0ad160ed7d31091527124dc70b4b2f7",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-30-browser-clipboard-and-refresh.md": {
-    "mtime": 1785463866.9785578,
+    "mtime": 1785464367.1934977,
     "ast_hash": "f553a46debe7e598a3d43368a0c0f908",
     "semantic_hash": ""
   },
   "docs/superpowers/specs/2026-07-30-browser-clipboard-and-refresh-design.md": {
-    "mtime": 1785463809.5499723,
+    "mtime": 1785464367.1937919,
     "ast_hash": "6ffa4b140d9f63bdb64e2f10a3c3dfbb",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/ClipboardShortcutTests.swift": {
-    "mtime": 1785463762.672304,
+    "mtime": 1785464367.1929502,
     "ast_hash": "afc6bd451ada3b841d15005f286db4e6",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteMessageCodecTests.swift": {
+    "mtime": 1785807524.2754073,
+    "ast_hash": "4d70ec740b98068b90ecf16b15ca10ae",
+    "semantic_hash": ""
+  },
+  "CHANGELOG.md": {
+    "mtime": 1785465248.4546518,
+    "ast_hash": "647cee922b86bf507b4c0b21b1a44f99",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v1.1.0.md": {
+    "mtime": 1785466040.0820475,
+    "ast_hash": "3c0703dfaa9e1858ae98fd8b2cde8890",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-08-03-remote-tab.md": {
+    "mtime": 1785805449.215015,
+    "ast_hash": "7188a77e59e9815b41f1ca1a58053537",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/specs/2026-08-03-remote-tab-design.md": {
+    "mtime": 1785804612.4596536,
+    "ast_hash": "9e39e84b541f6386669b5db52a590cda",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteMutationTests.swift": {
+    "mtime": 1785807513.3980958,
+    "ast_hash": "0b715986c444735bc8d88707a843d713",
     "semantic_hash": ""
   }
 }
