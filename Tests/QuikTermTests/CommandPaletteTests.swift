@@ -453,9 +453,12 @@ final class PaletteActionCoverageTests: XCTestCase {
         XCTAssertTrue(names.contains { $0.hasPrefix("Confirm Before Quit:") })
         XCTAssertTrue(names.contains("Help"))
         XCTAssertTrue(names.contains("Quit QuikTerm"))
-        // 16 with remote disabled (the default here); Copy Remote URL joins
+        // Desktop-only, and deliberately absent from the remote payload --
+        // see RemoteTabPickerTests and MenuPaletteParityTests.
+        XCTAssertTrue(names.contains("Add Remote Tab"))
+        // 17 with remote disabled (the default here); Copy Remote URL joins
         // only while config.remote.enabled -- see MenuPaletteParityTests.
-        XCTAssertEqual(names.count, 16)
+        XCTAssertEqual(names.count, 17)
     }
 
     func testCurrentEdgeIsMarked() {

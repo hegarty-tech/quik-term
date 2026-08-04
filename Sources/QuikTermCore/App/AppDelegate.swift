@@ -31,6 +31,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     var commandPalette: CommandPaletteView?
     var fileBrowser: FileBrowserView?
     var helpView: HelpView?
+    /// The "Add Remote Tab" overlay. Built on first use, like every other
+    /// overlay here.
+    var peerPicker: PeerPickerView?
+    /// The connection hold behind an open picker — see `PeerBrowse`. Non-nil
+    /// only while the picker is looking at a peer, and released by
+    /// `endPeerBrowse`, which is what lets `prune` collect a socket the user
+    /// looked at and walked away from.
+    var peerBrowse: PeerBrowse?
+    /// The peer tab ids as of the last `sessions` push the picker saw. The
+    /// snapshot a `create-tab` is diffed against — see `NewPeerTab`.
+    var knownPeerTabIDs: Set<String>?
+    /// Non-nil while a `create-tab` is outstanding: the ids that existed at
+    /// the moment it was sent.
+    var pendingPeerTabCreate: Set<String>?
+    private var peerTabCreateTimeoutWork: DispatchWorkItem?
     var tabManager: TabManager!
     var contentView: PanelContentView!
     var keyMonitor: Any?
@@ -174,6 +189,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 self.commandPalette?.dismiss()
                 self.fileBrowser?.dismiss()
                 self.helpView?.dismiss()
+                self.peerPicker?.dismiss()
             }
             guard let tab = self.tabManager.activeTab else { return }
             // Showing the panel means the user is now looking at the
@@ -419,6 +435,250 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         opened.host.showPermanentProblem(
             "this tab mirrored a peer that is no longer paired — pair it again to reconnect")
         return opened.tab
+    }
+
+    // MARK: - Adding a remote tab (the picker)
+
+    /// How long the picker waits for the `sessions` push that answers a
+    /// `create-tab` before saying so. `static var` purely so the timeout
+    /// itself is testable without a ten-second test.
+    static var peerTabCreateTimeout: TimeInterval = 10
+
+    /// The "Add Remote Tab" palette action: pick a peer, then pick one of its
+    /// tabs. Desktop only — see `paletteActions`.
+    func addRemoteTab() {
+        // No `panelController.show()`, unlike `toggleHelp`: the only way in is
+        // the command palette, which is itself only reachable over a visible
+        // panel — the same reason `toggleFileBrowser` does not show either.
+        endPeerBrowse()
+        ensurePeerPicker().presentPeers(peerStore.load())
+    }
+
+    func ensurePeerPicker() -> PeerPickerView {
+        if let picker = peerPicker { return picker }
+        let picker = PeerPickerView()
+        picker.frame = panelController.contentContainer.bounds
+        picker.autoresizingMask = [.width, .height]
+        panelController.contentContainer.addSubview(
+            picker, positioned: .above, relativeTo: nil)
+        picker.onPickPeer = { [weak self] peer in self?.startPeerBrowse(peer) }
+        picker.onAddPeer = { [weak self] name, address, token in
+            guard let self, let peer = self.addPeer(name: name, origin: address,
+                                                    token: token)
+            else { return false }
+            // Straight into that peer's tab list: pairing is a means, not an
+            // end, and making the user pick the row they just created would
+            // be a step with no decision in it.
+            self.startPeerBrowse(peer)
+            return true
+        }
+        picker.onPickTab = { [weak self] tab in
+            guard let self, let peer = self.peerBrowse?.peer else { return }
+            self.mirrorPeerTab(id: tab.id, title: tab.title, peer: peer)
+        }
+        picker.onNewTab = { [weak self] in self?.createPeerTab() }
+        picker.onDismiss = { [weak self] in
+            guard let self else { return }
+            self.endPeerBrowse()
+            self.focusPane(self.tabManager.activeTab?.activePane)
+        }
+        peerPicker = picker
+        return picker
+    }
+
+    /// Stores a peer the user typed in, and puts its token in the Keychain.
+    ///
+    /// **The token never touches peers.json.** `PeerStore` writes plain JSON
+    /// next to the user's config, and `Peer` has no field to put a token in
+    /// (see that type) — the split is enforced by the model, not by care
+    /// here. `KeychainPeerTokenStore` is where it goes, `ThisDeviceOnly`, so
+    /// it is not synced to devices the user was not thinking about.
+    ///
+    /// A pasted `#token` fragment counts as the token, so the URL "Copy
+    /// Remote URL" produces on the *peer* can be pasted whole into the
+    /// address field with nothing typed in the token field — and the
+    /// fragment is stripped before the origin is stored, which is the same
+    /// scrubbing `presentBookmarkSheet` does for a bookmark.
+    ///
+    /// Returns nil for an address `PeerClient` could never connect to, which
+    /// leaves the form up rather than storing a peer that can only fail.
+    @discardableResult
+    func addPeer(name: String, origin: String, token: String) -> Peer? {
+        guard let address = Self.peerAddress(origin) else { return nil }
+        let typed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The typed field wins over a pasted fragment: someone who filled in
+        // both means the one they typed.
+        let secret = typed.isEmpty ? (address.token ?? "") : typed
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let peer = peerStore.add(
+            name: trimmedName.isEmpty
+                ? (URL(string: address.origin)?.host ?? address.origin)
+                : trimmedName,
+            origin: address.origin)
+        if !secret.isEmpty {
+            peerTokens.setToken(secret, for: address.origin)
+        }
+        return peer
+    }
+
+    /// What the user typed, split into the origin to store and the token to
+    /// move to the Keychain, or nil when it is not an address at all.
+    ///
+    /// The origin is normalised to `scheme://host:port` — the *same* spelling
+    /// `PeerTokenURL.origin(of:)` produces — so a peer paired here and a
+    /// bookmark of that peer's web UI share one Keychain item instead of
+    /// silently needing the token pasted twice. A non-root path is kept
+    /// (a peer behind a reverse proxy at `/quikterm/ws` is a real address,
+    /// and `PeerClient.Endpoint` honours it); dropping it would fail in the
+    /// most confusing way there is, by connecting to the wrong place.
+    static func peerAddress(_ typed: String) -> (origin: String, token: String?)? {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed) else { return nil }
+        let (bare, token) = PeerTokenURL.split(url)
+        let path = bare.path
+        let origin = path.isEmpty || path == "/"
+            ? PeerTokenURL.origin(of: bare)
+            : PeerTokenURL.origin(of: bare) + path
+        // Validated as what will actually be *stored*, not as what was typed:
+        // a string that parses one way and is saved another is how an address
+        // that "worked in the box" ends up unusable.
+        guard PeerClient.Endpoint(origin: origin) != nil else { return nil }
+        return (origin, token)
+    }
+
+    /// Connects to `peer` and asks for its tabs.
+    func startPeerBrowse(_ peer: Peer) {
+        endPeerBrowse()
+        let picker = ensurePeerPicker()
+        picker.presentConnecting(peer: peer)
+        let browse = peerConnections.browse(
+            peer: peer,
+            onTabs: { [weak self] tabs in self?.peerBrowseDidList(tabs, peer: peer) },
+            onState: { [weak self] state in
+                self?.peerBrowseDidChangeState(state, peer: peer)
+            })
+        peerBrowse = browse
+        // Sent twice, on purpose. This one answers the case where the socket
+        // is *already* live because a mirrored tab from this peer is open, in
+        // which case there is no `.live` transition left to trigger the one
+        // below; `PeerClient` drops it silently when the socket is not up
+        // yet, which is exactly when the `.live` handler will send it.
+        browse.send(.list)
+    }
+
+    /// Releases the picker's hold on a peer socket. Idempotent, and the only
+    /// place that hold is dropped — `prune` can then collect the connection
+    /// unless a mirrored tab is still on it.
+    func endPeerBrowse() {
+        cancelPeerTabCreateTimeout()
+        pendingPeerTabCreate = nil
+        knownPeerTabIDs = nil
+        peerBrowse?.end()
+        peerBrowse = nil
+        peerConnections.prune()
+    }
+
+    /// A `sessions` push while the picker is open. Main thread.
+    func peerBrowseDidList(_ tabs: [TabInfo], peer: Peer) {
+        guard let picker = peerPicker, picker.isActive,
+              peerBrowse?.peer.id == peer.id else { return }
+        if let snapshot = pendingPeerTabCreate {
+            switch NewPeerTab.resolve(knownBefore: snapshot, push: tabs) {
+            case .waiting:
+                // A push provoked by something else, arriving before the peer
+                // acted. The snapshot deliberately survives it: re-baselining
+                // here would make the real answer look like nothing new.
+                return
+            case .identified(let id):
+                pendingPeerTabCreate = nil
+                cancelPeerTabCreateTimeout()
+                mirrorPeerTab(id: id, title: tabs.first { $0.id == id }?.title,
+                              peer: peer)
+                return
+            case .ambiguous(let ids):
+                // Someone else created a tab in the same instant. Nothing on
+                // the wire says which is which (see `NewPeerTab`), so this
+                // asks instead of flipping a coin whose losing side mirrors a
+                // stranger's shell.
+                pendingPeerTabCreate = nil
+                cancelPeerTabCreateTimeout()
+                knownPeerTabIDs = Set(tabs.map(\.id))
+                picker.presentTabs(
+                    peer: peer, tabs: tabs, newIDs: Set(ids),
+                    status: "\(ids.count) tabs appeared on \(peer.name) at once — "
+                        + "pick the one you meant")
+                return
+            }
+        }
+        knownPeerTabIDs = Set(tabs.map(\.id))
+        picker.presentTabs(peer: peer, tabs: tabs)
+    }
+
+    /// The connection's state, rendered in the picker in the same words the
+    /// mirror's own status line uses (`RemoteTabHost.statusLine`).
+    func peerBrowseDidChangeState(_ state: PeerClient.State, peer: Peer) {
+        guard let picker = peerPicker, picker.isActive,
+              peerBrowse?.peer.id == peer.id else { return }
+        switch state {
+        case .connecting:
+            picker.showStatus("connecting to \(peer.name)…")
+        case .live:
+            picker.showStatus(picker.hasListed ? "" : "listing \(peer.name)'s tabs…")
+            peerBrowse?.send(.list)
+        case .retrying(let after):
+            picker.showStatus(
+                "reconnecting to \(peer.name)… (retrying in \(Int(after.rounded()))s)")
+        case .refused(let reason):
+            picker.showStatus("\(peer.name) refused the connection — \(reason)")
+        }
+    }
+
+    /// "New tab": ask the peer to make one, then mirror whichever tab the
+    /// following `sessions` push added. See `NewPeerTab` for why "whichever"
+    /// is the hard part.
+    func createPeerTab() {
+        guard let picker = peerPicker, let peer = peerBrowse?.peer,
+              let browse = peerBrowse,
+              // No snapshot means no push has arrived, and a diff against an
+              // empty set would call every tab the peer has "new". The picker
+              // does not offer the row before then; this is the second lock.
+              let known = knownPeerTabIDs
+        else { return }
+        pendingPeerTabCreate = known
+        browse.send(.createTab(cwd: nil))
+        picker.showStatus("creating a tab on \(peer.name)…")
+        schedulePeerTabCreateTimeout(peer: peer)
+    }
+
+    /// Opens the mirror and closes the picker.
+    ///
+    /// **Open first, dismiss second.** Dismissing runs `endPeerBrowse`, and
+    /// the browse is the second thing (after `openMirror`'s own `opening`
+    /// mark) keeping `prune` off this peer's socket while the new tab is
+    /// being built — and building it re-enters `tabsDidChange`, which prunes.
+    func mirrorPeerTab(id: String, title: String?, peer: Peer) {
+        openMirroredTab(peer: peer, peerTabID: id, peerTabTitle: title)
+        peerPicker?.dismiss()
+    }
+
+    private func schedulePeerTabCreateTimeout(peer: Peer) {
+        cancelPeerTabCreateTimeout()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingPeerTabCreate != nil else { return }
+            // The rows are still the list from before the create, so the user
+            // has something to act on rather than a spinner that never stops.
+            self.pendingPeerTabCreate = nil
+            self.peerPicker?.showStatus(
+                "\(peer.name) has not reported a new tab — pick one below, or try again")
+        }
+        peerTabCreateTimeoutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.peerTabCreateTimeout,
+                                      execute: work)
+    }
+
+    private func cancelPeerTabCreateTimeout() {
+        peerTabCreateTimeoutWork?.cancel()
+        peerTabCreateTimeoutWork = nil
     }
 
     /// Watches panes for AI CLIs going quiet (finished / waiting for
@@ -984,6 +1244,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if let browser = fileBrowser, browser.isActive {
             return browser.handleKeyEquivalent(event)
         }
+        if let picker = peerPicker, picker.isActive {
+            return picker.handleKeyEquivalent(event)
+        }
         if let palette = commandPalette, palette.isActive {
             return palette.handleKeyEquivalent(event)
         }
@@ -1162,6 +1425,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             name: "New Browser Tab",
             detail: "open a browser tab (cmd+shift+t)",
             run: { [weak self] in self?.newBrowserTab(url: nil) }))
+        // **Desktop only, deliberately.** This is not added to
+        // `AppControlFacade.paletteEntries()`, the allowlist a *remote*
+        // client may run. A remote client is a different trust domain from
+        // someone sitting at this Mac, and this action makes this Mac dial a
+        // third machine using a Keychain credential the caller can neither
+        // see nor supply — which is precisely the class of thing that list is
+        // short for. Quit, Hide Panel and Edit Config are off it for the same
+        // reason.
+        actions.append(PaletteAction(
+            name: "Add Remote Tab",
+            detail: "mirror a tab from another QuikTerm",
+            run: { [weak self] in self?.addRemoteTab() }))
         for edge in Edge.allCases {
             let current = edge == config.edge ? " ✓" : ""
             actions.append(PaletteAction(

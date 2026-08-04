@@ -36,16 +36,30 @@ final class PeerConnections {
         /// closed tab's mirror — and its peer sockets — alive forever.
         private var hosts: [WeakHost] = []
 
+        /// Weak for the same reason `hosts` is: the picker owns its browse,
+        /// and closing the picker must be able to release the socket.
+        private var browses: [WeakBrowse] = []
+
         init(client: PeerConnecting) { self.client = client }
 
         func add(_ host: RemoteTabHost) {
             hosts.append(WeakHost(host))
         }
 
+        func add(_ browse: PeerBrowse) {
+            browses.append(WeakBrowse(browse))
+        }
+
         /// Drops a host that has closed, without waiting for ARC. See
         /// `RemoteTabHost.onClose`.
-        func remove(_ id: ObjectIdentifier) {
+        func remove(host id: ObjectIdentifier) {
             hosts.removeAll { $0.host.map(ObjectIdentifier.init) == id }
+        }
+
+        /// Drops a browse the picker has finished with, without waiting for
+        /// ARC. See `PeerBrowse.end`.
+        func remove(browse id: ObjectIdentifier) {
+            browses.removeAll { $0.browse.map(ObjectIdentifier.init) == id }
         }
 
         /// Live hosts, compacting the dead entries as it goes.
@@ -53,11 +67,29 @@ final class PeerConnections {
             hosts.removeAll { $0.host == nil }
             return hosts.compactMap { $0.host }
         }
+
+        func liveBrowses() -> [PeerBrowse] {
+            browses.removeAll { $0.browse == nil }
+            return browses.compactMap { $0.browse }
+        }
+
+        /// Whether anything still needs this socket. A browse counts: the
+        /// picker is looking at this peer's tab list right now, and pruning
+        /// the connection under it would leave it staring at a list that can
+        /// never refresh and a "New tab" that goes nowhere.
+        func isInUse() -> Bool {
+            !liveHosts().isEmpty || !liveBrowses().isEmpty
+        }
     }
 
     private struct WeakHost {
         weak var host: RemoteTabHost?
         init(_ host: RemoteTabHost) { self.host = host }
+    }
+
+    private struct WeakBrowse {
+        weak var browse: PeerBrowse?
+        init(_ browse: PeerBrowse) { self.browse = browse }
     }
 
     private let peers: PeerStore
@@ -133,7 +165,7 @@ final class PeerConnections {
         made.host.onClose = { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            self.connections[key]?.remove(hostID)
+            self.connections[key]?.remove(host: hostID)
             self.lock.unlock()
         }
         lock.lock()
@@ -153,17 +185,88 @@ final class PeerConnections {
         return made
     }
 
-    /// Drops connections whose every mirrored tab has closed. Called from
-    /// `AppDelegate.tabsDidChange`, which is the one place a tab closing is
-    /// observable — a peer that has gone silent would otherwise hold its
-    /// socket open for the life of the app.
+    /// Opens a **browse** on `peer`: the same shared connection a mirror
+    /// would use, held open for something that is not (yet) a mirrored tab.
+    ///
+    /// The picker needs this because it must `list` a peer's tabs *before*
+    /// any tab exists to mirror, and `openMirror` cannot express that — it
+    /// builds a host, and a host builds a tab. The alternative was for the
+    /// picker to mint its own `PeerClient`, which is the ownership mistake
+    /// this whole type exists to prevent: the picker's client would be the
+    /// only strong reference to a *second* socket to a peer that already has
+    /// one, with its own stream-id space, and it would die the moment the
+    /// picker was dismissed — including in the middle of opening the very
+    /// mirror the user just chose.
+    ///
+    /// The token is read from the Keychain by `connection(for:)`, exactly as
+    /// it is for a mirror, and the connection is keyed by the same
+    /// `Peer.id.uuidString` — so picking a tab afterwards reuses this socket
+    /// rather than opening another.
+    ///
+    /// **Callbacks are parameters, not properties, on purpose.** The last
+    /// known state is replayed here (a picker opened onto a peer that is
+    /// already retrying should say so at once rather than after the next
+    /// transition), and a property assigned by the caller *after* this
+    /// returns would miss it.
+    ///
+    /// Both callbacks arrive on **main**, always — including the replay,
+    /// which is hopped rather than delivered inline so a caller can finish
+    /// wiring itself up before the first one lands. `openMirror` replays
+    /// inline because its host is fully built by then; a browse's owner is
+    /// still mid-assignment.
+    func browse(peer: Peer,
+                onTabs: @escaping ([TabInfo]) -> Void,
+                onState: @escaping (PeerClient.State) -> Void) -> PeerBrowse {
+        let key = peer.id.uuidString
+        // The same mark `openMirror` takes, for the same reason: nothing may
+        // prune this connection between building it and registering the
+        // browse on it.
+        lock.lock()
+        opening.insert(key)
+        lock.unlock()
+        defer {
+            lock.lock()
+            opening.remove(key)
+            lock.unlock()
+        }
+
+        let connection = self.connection(for: peer)
+        let browse = PeerBrowse(peer: peer, client: connection.client,
+                                onTabs: onTabs, onState: onState)
+        // `ObjectIdentifier`, never the browse itself — the same cycle
+        // `openMirror` avoids with its host.
+        let browseID = ObjectIdentifier(browse)
+        browse.onEnd = { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.connections[key]?.remove(browse: browseID)
+            self.lock.unlock()
+        }
+        lock.lock()
+        connection.add(browse)
+        let state = lastState[key]
+        lock.unlock()
+        if let state {
+            DispatchQueue.main.async { [weak browse] in browse?.deliver(state) }
+        }
+        // After registration, for the same reason as in `openMirror`: the
+        // `sessions` push that follows `start()` must find the browse already
+        // listening.
+        connection.client.start()
+        return browse
+    }
+
+    /// Drops connections nothing needs any more — no mirrored tab, and no
+    /// open picker. Called from `AppDelegate.tabsDidChange`, which is the one
+    /// place a tab closing is observable — a peer that has gone silent would
+    /// otherwise hold its socket open for the life of the app.
     ///
     /// Re-entrant from inside `openMirror`; see the invariant there for why
     /// `opening` is skipped rather than counted.
     func prune() {
         lock.lock()
         let dead = connections.filter {
-            !opening.contains($0.key) && $0.value.liveHosts().isEmpty
+            !opening.contains($0.key) && !$0.value.isInUse()
         }
         for key in dead.keys {
             connections.removeValue(forKey: key)
@@ -225,6 +328,12 @@ final class PeerConnections {
             DispatchQueue.main.async {
                 guard let self else { return }
                 for host in self.hosts(key: key) { host.apply(tabs) }
+                // The picker, when one is open on this peer. **After** the
+                // hosts: one push can both drive an existing mirror and
+                // answer the picker's `list`, and the mirror's own view of
+                // the peer should be up to date before the picker is allowed
+                // to open another tab off the same push.
+                for browse in self.browses(key: key) { browse.deliver(tabs) }
             }
         }
         client.onBinary = { [weak self] streamId, data in
@@ -245,6 +354,11 @@ final class PeerConnections {
                     // `sessions` push builds them.
                     if reconnected { host.reattach() }
                 }
+                // The picker renders the same states the mirror's status line
+                // does — a peer that is refusing this token must say so while
+                // the user is staring at an empty tab list, not only after
+                // they have picked something.
+                for browse in self.browses(key: key) { browse.deliver(state) }
             }
         }
     }
@@ -262,6 +376,78 @@ final class PeerConnections {
     private func hosts(key: String) -> [RemoteTabHost] {
         lock.lock(); defer { lock.unlock() }
         return connections[key]?.liveHosts() ?? []
+    }
+
+    /// Deliberately returns a snapshot with the lock already released: a
+    /// browse's callback opens the mirror the user picked, which re-enters
+    /// `openMirror` and takes this same lock.
+    private func browses(key: String) -> [PeerBrowse] {
+        lock.lock(); defer { lock.unlock() }
+        return connections[key]?.liveBrowses() ?? []
+    }
+}
+
+/// A hold on a peer's connection taken by something that is not a mirrored
+/// tab — today, the tab picker. See `PeerConnections.browse`.
+///
+/// **Ownership mirrors a host's exactly.** The caller owns this, the
+/// connection holds it weakly, and dropping it (or calling `end`) is what
+/// lets `prune` collect the connection once no mirrored tab is left either.
+final class PeerBrowse {
+    let peer: Peer
+
+    /// **Strong, and for the same reason `RemoteTabHost.client` is.** Every
+    /// other reference to a peer client in this feature is weak (the
+    /// controller's, so the push routing is not a cycle), so something has to
+    /// hold it. `PeerConnections` does too, per peer — this reference is what
+    /// makes a `list` sent from the picker impossible to lose to a connection
+    /// that was collected between the picker opening and the user reading it.
+    private let client: PeerSending
+
+    private let onTabs: ([TabInfo]) -> Void
+    private let onState: (PeerClient.State) -> Void
+
+    /// Set by `PeerConnections.browse`. Must not capture this object, or the
+    /// browse retains itself and the connection outlives the picker.
+    var onEnd: (() -> Void)?
+
+    private var ended = false
+
+    fileprivate init(peer: Peer, client: PeerSending,
+                     onTabs: @escaping ([TabInfo]) -> Void,
+                     onState: @escaping (PeerClient.State) -> Void) {
+        self.peer = peer
+        self.client = client
+        self.onTabs = onTabs
+        self.onState = onState
+    }
+
+    deinit { end() }
+
+    /// `list`, `create-tab` — the two the picker sends. Dropped after `end`,
+    /// so a stale callback cannot make a peer create a tab nobody asked for.
+    func send(_ message: RemoteClientMessage) {
+        guard !ended else { return }
+        client.send(message)
+    }
+
+    /// The picker is done with this peer. Idempotent, and called from `deinit`
+    /// so a picker that is simply released still releases the socket.
+    func end() {
+        guard !ended else { return }
+        ended = true
+        onEnd?()
+        onEnd = nil
+    }
+
+    fileprivate func deliver(_ tabs: [TabInfo]) {
+        guard !ended else { return }
+        onTabs(tabs)
+    }
+
+    fileprivate func deliver(_ state: PeerClient.State) {
+        guard !ended else { return }
+        onState(state)
     }
 }
 

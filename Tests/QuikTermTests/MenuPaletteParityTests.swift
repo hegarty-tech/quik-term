@@ -82,6 +82,10 @@ final class MenuPaletteParityTests: XCTestCase {
         XCTAssertFalse(remote.contains("New Browser Tab"))
         XCTAssertFalse(remote.contains("Copy Remote URL"))
         XCTAssertFalse(remote.contains("Install CLI"))
+        // The sharpest of them: a remote client that could run this would make
+        // this Mac dial a *third* machine with a Keychain credential it can
+        // neither see nor supply. See `PeerPickerView`.
+        XCTAssertFalse(remote.contains("Add Remote Tab"))
     }
 
     private func makeFacade(_ tabManager: TabManager) -> AppControlFacade {
