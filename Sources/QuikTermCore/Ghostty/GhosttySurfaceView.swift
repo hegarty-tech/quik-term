@@ -792,6 +792,11 @@ extension GhosttySurfaceView {
             items: items,
             localText: localText,
             foregroundPid: foregroundProcessID,
+            // `foregroundSource`, not `foregroundProcessID == nil`: a pane
+            // with an idle shell has no foreground pid either, and refusing
+            // *its* pastes would break the ordinary local case. The source is
+            // the fact about what kind of pane this is.
+            isMirroredPane: foregroundSource == .mirror,
             notify: { [weak self] title, body in
                 guard let self else { return }
                 self.runtime?.delegate?.surfaceNotification(
