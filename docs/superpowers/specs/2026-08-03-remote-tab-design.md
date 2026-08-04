@@ -43,8 +43,10 @@ Decisions taken during brainstorming:
 - **Both "attach to an existing tab" and "make a new tab there"** are
   offered, from one picker.
 - **Full parity, not a read-only view.** Rename, colour and split-ratio
-  changes propagate to the peer, which requires three additive protocol
-  messages (see "Protocol additions").
+  changes propagate to the peer, which requires three new protocol
+  messages. New *messages*, unlike new *fields*, are not additive — they
+  are advertised in `hello.features` and sent only to a peer that named
+  them (see "Protocol additions").
 - **The mirror follows the peer live.** A pane created or closed at the
   peer's own desk appears or disappears here.
 - **The local pane always requests its own size** (`gridPriority`),
@@ -188,10 +190,36 @@ broadcast that reconciles the divider out from under the cursor.
 
 ## Protocol additions
 
-One new field on an existing message, and three new messages. All
-additive: a peer running an older build ignores unknown JSON fields and
-unknown `type` values, degrading to today's behaviour, so a mixed-version
-pair still works with reduced parity.
+One new field on an existing message, and three new messages. **The field
+is additive; the messages are not** — this design said all four were, and
+that was wrong about half of it:
+
+- An unknown **field** is genuinely ignored. `RemoteClientMessage.Raw` is
+  `Codable`, and `JSONDecoder` discards a key the struct does not
+  declare, so an older peer reads the `attach` and simply does not grant
+  priority. `gridPriority` degrades exactly as described below.
+- An unknown **`type`** is not ignored. `RemoteClientMessage.decode`
+  falls to `default: return nil`, and `RemoteBroker.Connection
+  .handleText` reads a nil decode as a protocol violation: it answers
+  `error{code:"protocol"}` and calls `requestClose()`. The peer hangs up.
+  The client then reconnects and the mirrored tab flaps — silently, and
+  in response to an ordinary rename or divider drag.
+
+**So the three verbs are gated behind capability advertisement**, using
+the mechanism the file-transfer work introduced for the same reason: the
+peer's `hello` carries `features: [...]` naming the optional verbs it
+answers (`RemoteFeature`, `RemoteBroker.features`), and a mirror sends one
+of them only if its peer advertised it. A peer that advertises none — or,
+being older than the list, sends no `features` key at all, which reads as
+*none* rather than *all* — gets nothing on the wire; the edit is refused
+locally and the mirror's status strip says that Mac's QuikTerm is too old.
+
+The protocol **version is deliberately not bumped** for any of this.
+`Resources/remote/protocol.js` requires exact version equality, so a bump
+is a fatal error on every browser page left open across an app update,
+for a feature browsers do not have. A feature list is also the honest
+shape: verbs land one at a time, and a client wants to know which ones
+exist rather than how many releases have happened.
 
 ```
 attach    { ..., gridPriority: "client" }   // new field

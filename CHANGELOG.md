@@ -26,9 +26,21 @@ reproduce the peer tab's layout and stay in sync as either side edits it.
   peer no longer has comes back as a visible dead mirror rather than a
   silent reattach to something else.
 - Protocol additions: `rename`, `set-color`, `set-ratio`, and a string
-  `gridPriority` field (value `"client"`) on `attach`. All four are
-  additive, so a mixed-version peer pair degrades gracefully rather than
-  breaking.
+  `gridPriority` field (value `"client"`) on `attach`. **A new field is
+  additive; a new message type is not.** `gridPriority` really does
+  degrade — `Codable` ignores a JSON key it does not declare, so an older
+  peer reads the `attach` and simply does not grant priority. An
+  unrecognised `type` is the opposite: it decodes as nothing, which the
+  broker treats as a protocol error, answers `error{code:"protocol"}` and
+  *closes the connection*. So the three verbs are gated behind capability
+  advertisement instead — the peer names them in `hello.features`, and a
+  mirror sends one only if its peer said it speaks it.
+- A peer that advertises none of them (or sends no `features` at all,
+  which is what a build older than the list does) is refused locally and
+  out loud: the mirror's status strip says that Mac's QuikTerm is too old
+  and to update it, and nothing goes on the wire. Before this, renaming a
+  pane, recolouring one or dragging a divider on such a mirror made the
+  peer hang up and the tab flap, with nothing on screen to explain it.
 
 ## v1.1.0
 

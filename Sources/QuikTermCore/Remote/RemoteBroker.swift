@@ -237,7 +237,15 @@ final class RemoteBroker {
     /// feature list is also the honest shape — verbs land one at a time (piece
     /// 2 adds `fs-write` here), and a client wants to know which ones exist,
     /// not how many releases have happened.
-    static let features = [RemoteFeature.fsRead]
+    ///
+    /// `rename`/`set-color`/`set-ratio` are here **retrospectively**. They
+    /// were added to `RemoteClientMessage` as ordinary new types and briefed as
+    /// additive, which they are not: an older peer's `decode` answers nil for
+    /// a type it has never heard of and `Connection.handleText` closes the
+    /// socket, so a mirror whose peer predated them flapped the moment the
+    /// user renamed a pane, recoloured one, or dragged a divider. Advertising
+    /// them turns that into a sentence — see `RemoteFeature`.
+    static let features = [RemoteFeature.fsRead] + RemoteFeature.tabEditing
 
     /// Push the current tab tree to every authed connection. Main thread.
     func broadcastSessions() {

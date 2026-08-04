@@ -316,6 +316,21 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// to and no reason to say "reconnecting". Outranks everything.
     private var permanentProblem: String?
 
+    /// The last thing this mirror refused to ask the peer for, because the
+    /// peer never advertised the verb — see `featureRefusal`.
+    ///
+    /// **On the strip rather than in an alert.** A refusal answers something
+    /// the user just did to *this tab* (renamed a pane, picked a colour,
+    /// dragged a divider), and the strip is already where this tab explains
+    /// itself. An alert would also be wrong for `requestEqualSplits`, which is
+    /// one gesture and several messages, and for a divider drag, which a user
+    /// may repeat while they work out that nothing is moving.
+    ///
+    /// Sticky, and correctly so: nothing can change the answer except the peer
+    /// being updated and greeting again, which is exactly when it is cleared
+    /// (see `deliver(peerMessage:)`).
+    private(set) var actionRefusal: String?
+
     /// Called by the connection layer on every state change, on **main**.
     func showConnectionState(_ state: PeerClient.State) {
         connectionState = state
@@ -369,7 +384,16 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// down outranks a missing tab, because while it is down "that tab is no
     /// longer on studio" is a claim from a push that may already be stale.
     /// `.live` on its own shows nothing.
-    static func statusLine(problem: String? = nil, state: PeerClient.State?,
+    ///
+    /// **A capability refusal sits inside the `.live` branch on purpose.** It
+    /// is only ever the true explanation while the socket is up: with the
+    /// connection down the send would have been dropped by `PeerClient`
+    /// whatever the peer can decode, so "reconnecting to studio…" is the more
+    /// useful sentence and the refusal is moot until the link returns. It
+    /// outranks `peerTabGone` within that branch because it answers something
+    /// the user did a moment ago, where the missing tab is standing news.
+    static func statusLine(problem: String? = nil, refusal: String? = nil,
+                           state: PeerClient.State?,
                            peerTabGone: Bool, peerName: String) -> String? {
         if let problem { return problem }
         switch state {
@@ -380,6 +404,7 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
         case .retrying(let after):
             return "reconnecting to \(peerName)… (retrying in \(Int(after.rounded()))s)"
         case .live, nil:
+            if let refusal { return refusal }
             // "…with a way to pick another" is Task 16's picker; naming the
             // peer is what makes the dead tab explicable in the meantime.
             return peerTabGone ? "that tab is no longer on \(peerName)" : nil
@@ -392,6 +417,9 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     private var statusIsTerminal: Bool {
         if permanentProblem != nil { return true }
         if case .refused = connectionState { return true }
+        // A capability refusal is a dead end too: the peer's build is what it
+        // is until someone updates it, so nothing is in progress to animate.
+        if actionRefusal != nil { return true }
         return peerTabGone
     }
 
@@ -427,7 +455,8 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
 
     private func refreshStatusLine() {
         guard !closed else { return }
-        let text = Self.statusLine(problem: permanentProblem, state: connectionState,
+        let text = Self.statusLine(problem: permanentProblem, refusal: actionRefusal,
+                                   state: connectionState,
                                    peerTabGone: peerTabGone, peerName: peerName)
         guard let text, let tab else {
             statusOverlay?.removeFromSuperview()
@@ -624,6 +653,14 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             // greeting, and the alternative — asking for a verb the peer has
             // never heard of — closes the socket. See `peerFeatures`.
             peerFeatures = Set(features)
+            // A greeting is the ONLY thing that can change the answer a
+            // refusal was based on, so it is the only thing that clears one.
+            // The peer was updated and reconnected; the strip must not go on
+            // saying its build is old.
+            if actionRefusal != nil {
+                actionRefusal = nil
+                refreshStatusLine()
+            }
             return
         default:
             break
@@ -660,6 +697,37 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// and is refused on the second".
     var peerFeatures: Set<String>?
 
+    /// Why this peer cannot be asked for `feature`, or **nil when it can be**.
+    ///
+    /// The single capability question in this file. Every verb that is not in
+    /// every supported build's `decode` asks it before it sends, because the
+    /// answer to sending one anyway is `error{code:"protocol"}` and a closed
+    /// socket (`RemoteBroker.Connection.protocolError`) — the client then
+    /// reconnects and the mirror flaps, which is silent, confusing, and
+    /// triggered by ordinary UI.
+    ///
+    /// Three-way, not two: `peerFeatures` nil is "we have not been greeted
+    /// yet", and telling the user to update a Mac that is perfectly current
+    /// would be a confident lie. See `peerFeatures` for why the nil matters.
+    func featureRefusal(_ feature: String) -> String? {
+        guard let features = peerFeatures else { return "connecting to \(peerName)…" }
+        guard features.contains(feature) else {
+            return RemoteFeature.tooOld(peerName: peerName, feature: feature)
+        }
+        return nil
+    }
+
+    /// The gate the write verbs sit behind: true to go ahead, false having
+    /// already put the reason on the status strip.
+    ///
+    /// Main only, like everything that draws.
+    private func allows(_ feature: String) -> Bool {
+        guard let reason = featureRefusal(feature) else { return true }
+        actionRefusal = reason
+        refreshStatusLine()
+        return false
+    }
+
     /// How long a transfer may make no progress before it is called dead.
     ///
     /// A *stall* deadline, not a total one: a 30 MB file over a slow link is
@@ -690,22 +758,15 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             completion(.failed(reason))
             return
         }
-        guard let features = peerFeatures else {
-            // The socket is up but its greeting has not been handed to this
-            // host yet (both arrive by the same FIFO hop to main, greeting
-            // first, so this window is brief). Saying "that Mac is too old"
-            // here would be a confident lie about a peer we have not heard
-            // from — this says what is actually true.
-            completion(.failed("connecting to \(peerName)…"))
-            return
-        }
-        guard features.contains(RemoteFeature.fsRead) else {
-            // The peer never advertised the verb, so asking would be a message
-            // it cannot decode — and an undecodable message closes the socket
-            // (see `RemoteFeature`). Refusing with a sentence is the whole
-            // point of the feature list.
-            completion(.failed("\(peerName) is running an older QuikTerm that cannot "
-                               + "send files — update it on that Mac"))
+        // The peer may never have advertised the verb, in which case asking
+        // would be a message it cannot decode — and an undecodable message
+        // closes the socket (see `RemoteFeature`). Refusing with a sentence is
+        // the whole point of the feature list. Reported through `completion`
+        // rather than on the status strip because this one has a caller
+        // waiting on it with a place of its own to say so (the file browser's
+        // status line).
+        if let reason = featureRefusal(RemoteFeature.fsRead) {
+            completion(.failed(reason))
             return
         }
         let transfer = RemoteFileTransfer.newTransferID()
@@ -884,9 +945,18 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// spells as the empty string — `paneDisplayTitle` falls back to the cwd
     /// for a blank custom title, so the peer renders it the same way the
     /// local pane would.
+    ///
+    /// **The `true` on a capability refusal is deliberate.** `true` means "I
+    /// took this over", and a refused rename must still not fall through to a
+    /// local write — a title spliced into a tree the peer alone writes is the
+    /// divergence this whole file exists to prevent, and the peer's next push
+    /// would silently undo it anyway. The user is told on the status strip
+    /// (`allows`), and the CLI gets the sentence itself from `featureRefusal`
+    /// before it ever calls this — see `AppControlFacade.namePane`.
     @discardableResult
     func requestRename(pane: NSView, name: String?) -> Bool {
         guard !closed, let id = peerPaneID(for: pane) else { return false }
+        guard allows(RemoteFeature.rename) else { return true }
         controller.requestRename(target: id, name: name ?? "")
         return true
     }
@@ -894,6 +964,7 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     @discardableResult
     func requestColor(pane: NSView, color: TabColor?) -> Bool {
         guard !closed, let id = peerPaneID(for: pane) else { return false }
+        guard allows(RemoteFeature.setColor) else { return true }
         controller.requestColor(target: id, color: color?.rawValue)
         return true
     }
@@ -901,12 +972,12 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// The tab's own title and colour. Always handled: the tab this host owns
     /// is the peer's tab by definition, so there is no "not mine" case.
     func requestTabColor(_ color: TabColor?) {
-        guard !closed else { return }
+        guard !closed, allows(RemoteFeature.setColor) else { return }
         controller.requestColor(target: controller.peerTabID, color: color?.rawValue)
     }
 
     func requestTabRename(_ title: String) {
-        guard !closed else { return }
+        guard !closed, allows(RemoteFeature.rename) else { return }
         controller.requestRename(target: controller.peerTabID, name: title)
     }
 
@@ -926,6 +997,11 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     func requestRatio(split: PaneSplitView, ratio: Double) -> Bool {
         guard !closed, let target = Self.ratioTarget(for: split, ratio: ratio,
                                                      id: peerPaneID) else { return false }
+        // True on a refusal, for the same reason `requestRename` gives: the
+        // divider snaps back to where the peer thinks it belongs, which is
+        // exactly what it does for any other unconfirmed drag, and the strip
+        // says why.
+        guard allows(RemoteFeature.setRatio) else { return true }
         controller.requestRatio(peerPane: target.pane, ratio: target.ratio)
         return true
     }
@@ -953,6 +1029,9 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// it is a bug waiting for a slower machine.
     func requestEqualSplits() {
         guard !closed, let tab else { return }
+        // Asked once for the whole gesture rather than per divider, so an old
+        // peer produces one line on the strip instead of one per split.
+        guard allows(RemoteFeature.setRatio) else { return }
         var targets: [(pane: String, ratio: Double)] = []
         func walk(_ node: NSView) {
             guard let split = node as? PaneSplitView else { return }

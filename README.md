@@ -233,6 +233,18 @@ remote tab needs **both ends running QuikTerm**, and the peer needs
 `[remote] enabled = true`: a mirror connects to the peer's `/ws` endpoint
 and speaks the same protocol a browser client does, it just isn't one.
 
+**If the two Macs run different QuikTerm versions.** Editing a mirrored
+tab — renaming a pane, picking a colour, dragging a divider — needs verbs
+the peer only gained recently, so the peer announces which ones it speaks
+when the connection opens and the mirror sends only those. Against an
+older peer the edit is refused here, with a line across the top of the tab
+naming the peer and saying to update QuikTerm on that Mac; nothing is put
+on the wire, and the connection is left alone. Everything else — the
+panes, the scrollback, typing — works as usual. (The protocol version is
+deliberately *not* bumped for this: the browser client requires an exact
+match, so a bump would break every open page for a feature browsers don't
+have.)
+
 **Pairing a peer.** Command palette → **Add Remote Tab** opens a picker of
 known peers with an **Add peer…** row. Paste the peer's "Copy Remote URL"
 link (or type its address by hand) and give it a name; the token in the

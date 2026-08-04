@@ -191,7 +191,7 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
 
     /// What this peer's `hello` advertises. Empty models a peer running an
     /// older QuikTerm, which is the case the whole feature list exists for.
-    var peerFeatures: [String] = [RemoteFeature.fsRead]
+    var peerFeatures: [String] = RemoteBroker.features
 
     func stop() { stopped = true; live = false }
     func retryNow() { retries += 1 }
@@ -326,6 +326,26 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     }
     func fire(streamId: UInt8, _ data: Data) { onBinary?(streamId, data) }
     func fire(_ state: PeerClient.State) { onStateChange?(state) }
+}
+
+extension RemoteTabHost {
+    /// The greeting a live peer sends, handed straight to this host.
+    ///
+    /// **Every mirror in production has had one before a user can touch it** —
+    /// `PeerConnections.openMirror` replays `lastFeatures` inline for a mirror
+    /// that joined a socket someone else opened, and a fresh socket is greeted
+    /// as its first frame. A test host built on a bare `RecordingPeerClient`
+    /// has not, and every gated verb is then refused with "connecting to
+    /// studio…" — correctly, per `RemoteTabHost.featureRefusal`, and
+    /// confusingly if the suite did not mean to model an ungreeted peer. So
+    /// the greeting is spelled once, here.
+    ///
+    /// Pass `features: []` for the peer running an older QuikTerm, which is
+    /// the case the whole feature list exists for.
+    func greetPeer(features: [String] = RemoteBroker.features) {
+        deliver(peerMessage: .hello(version: RemoteBroker.protocolVersion,
+                                    leaderKey: "ctrl+b", features: features))
+    }
 }
 
 /// A `PeerFileReading` over bytes already in memory, for the scripted peer

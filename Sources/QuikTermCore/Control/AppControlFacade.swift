@@ -279,6 +279,7 @@ final class AppControlFacade: AppFacade {
         // that. `requestRatio` reads `ratio` as the LEADING child's share,
         // which is precisely what `share` already is.
         if let host = mirroredHost(of: view) {
+            if let refusal = peerRefusal(host, RemoteFeature.setRatio) { return refusal }
             guard host.requestRatio(split: split, ratio: share) else {
                 return Self.noMirroredPaneYet
             }
@@ -396,6 +397,7 @@ final class AppControlFacade: AppFacade {
             // here as well would make this a second writer of state that has
             // one, and the push would flip it back a moment later.
             if let host = mirroredHost(of: target) {
+                if let refusal = peerRefusal(host, RemoteFeature.rename) { return refusal }
                 guard host.requestRename(pane: target, name: name) else {
                     return Self.noMirroredPaneYet
                 }
@@ -427,6 +429,21 @@ final class AppControlFacade: AppFacade {
         code: .notFound,
         message: "that tab mirrors a peer QuikTerm but has no pane from it yet")
 
+    /// The peer's build cannot be asked for `feature`, as a `ControlFailure`.
+    ///
+    /// **Why the CLI asks separately from the host.** `RemoteTabHost` refuses
+    /// these itself and puts the reason on the tab's status strip, which is
+    /// the right channel for a click or a drag — but a `quikterm` invocation
+    /// is not looking at that strip, and the host's `request…` methods answer
+    /// `true` on a refusal (they DID take the edit over; see their note). So
+    /// the routed CLI paths ask first and return the sentence, rather than
+    /// reporting a success for a message that was never sent. Checked before
+    /// the call, so exactly one of the two channels ever reports it.
+    private func peerRefusal(_ host: RemoteTabHost, _ feature: String) -> ControlFailure? {
+        guard let reason = host.featureRefusal(feature) else { return nil }
+        return ControlFailure(code: .notFound, message: reason)
+    }
+
     func titleTab(_ tab: String, title: String) -> ControlFailure? {
         guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
         // Routed, not written — see `namePane`. Sharper here than for a pane:
@@ -434,6 +451,7 @@ final class AppControlFacade: AppFacade {
         // `title`, so a local rename of a mirrored tab would mask the peer's
         // own title permanently rather than until the next push.
         if let host = target.mirror {
+            if let refusal = peerRefusal(host, RemoteFeature.rename) { return refusal }
             host.requestTabRename(title)
             return nil
         }
@@ -452,6 +470,7 @@ final class AppControlFacade: AppFacade {
         case .success(let target):
             // Routed, not written — see `namePane`.
             if let host = mirroredHost(of: target) {
+                if let refusal = peerRefusal(host, RemoteFeature.setColor) { return refusal }
                 guard host.requestColor(pane: target, color: resolved) else {
                     return Self.noMirroredPaneYet
                 }
@@ -473,6 +492,7 @@ final class AppControlFacade: AppFacade {
         guard let target = tabIDs.object(for: tab) else { return notFound(tab) }
         // Routed, not written — see `namePane`.
         if let host = target.mirror {
+            if let refusal = peerRefusal(host, RemoteFeature.setColor) { return refusal }
             host.requestTabColor(resolved)
             return nil
         }

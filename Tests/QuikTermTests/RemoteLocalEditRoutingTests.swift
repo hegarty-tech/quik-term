@@ -65,6 +65,14 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
                 delegate?.wirePaneCallbacks(pane)
                 return pane
             })                                          // tab 1: mirrored
+        // The peer's greeting, which every mirror in production has had
+        // before a user can touch it. Without it `rename`/`set-color`/
+        // `set-ratio` are refused rather than sent — deliberately, since a
+        // peer that has not said what it speaks may not speak them at all.
+        // `PeerCapabilityGatingTests` is where the ungreeted and older-peer
+        // cases are pinned; here the peer is current, as it is in the
+        // situation these tests describe.
+        host.greetPeer()
     }
 
     override func tearDown() {

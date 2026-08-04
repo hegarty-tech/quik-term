@@ -71,6 +71,11 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
             makePane: { _ in
                 PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
             })                                              // tab 1: mirrored
+        // The peer's greeting — see `RemoteTabHost.greetPeer`. Both mirrors
+        // get one: these tests are about the write GUARDS, and a peer that has
+        // not said what it speaks would refuse the routed verbs for an
+        // entirely different reason (`PeerCapabilityGatingTests` owns that).
+        host.greetPeer()
         host.apply([TabInfo(id: "@1", position: 1, title: "build", active: true,
                             panes: [PaneInfo(id: "%p1", name: nil, pwd: "/peer",
                                              busy: false, focused: true,
@@ -85,6 +90,7 @@ final class RemoteMirroredWriteGuardTests: XCTestCase {
             in: manager, client: peerClient, peerName: "studio",
             peerTabID: "@2", peerTabTitle: "pending",
             makePane: { _ in RemoteTabHost.PlaceholderPaneView() })
+        pendingHost.greetPeer()
 
         let commandStore = CommandStore(url: FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-tests-\(UUID().uuidString)/commands.json"))
