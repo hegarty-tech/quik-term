@@ -190,5 +190,10 @@
   "188": "BrowserToolbarTests",
   "189": "UnpairedPeerSender",
   "190": ".resizeActiveDivider",
-  "191": "SmokeTests.swift"
+  "191": "SmokeTests.swift",
+  "192": ".entry",
+  "193": "ControlRequest",
+  "194": "Phase",
+  "195": "AppControlFacade.swift",
+  "196": ".deliver"
 }

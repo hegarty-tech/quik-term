@@ -1135,8 +1135,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerConnections.swift": {
-    "mtime": 1785822365.7529922,
-    "ast_hash": "81b79a5bc250a0154635ea86de02c0bd",
+    "mtime": 1785823489.8552635,
+    "ast_hash": "8075cecde5a231e417287ba43fda41ea",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerStreamPool.swift": {
@@ -1145,8 +1145,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteTabRestoreTests.swift": {
-    "mtime": 1785822726.3663824,
-    "ast_hash": "4acf0fa6c072bd0e2cadfc0230a3e32b",
+    "mtime": 1785823467.2659338,
+    "ast_hash": "903c1a7fc7d9aba78fe9c64b40dec4cb",
     "semantic_hash": ""
   }
 }
