@@ -18,7 +18,7 @@ import QuikTermControl
 ///
 /// **Threading.** Every method here is main-thread only except `deliver`,
 /// which is a pass-through to the controller's own thread-safe entry point.
-final class RemoteTabHost: RemoteTabPaneFactory {
+final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     /// The peer's display name, used to title the tab: "<peer> · <tab>".
     let peerName: String
 
@@ -494,6 +494,13 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     func close() {
         guard !closed else { return }
         closed = true
+        // Answered rather than abandoned: an open file browser would
+        // otherwise sit on "Loading…" until `peerListingTimeout` for a mirror
+        // that is already gone.
+        if let pending = pendingListing {
+            pendingListing = nil
+            pending.completion(.failed("this mirror is closed"))
+        }
         controller.close()
         panesByPeerID.removeAll()
         statusOverlay?.removeFromSuperview()
@@ -505,6 +512,135 @@ final class RemoteTabHost: RemoteTabPaneFactory {
     /// The connection came back: re-`attach` this mirror's streams. See
     /// `RemoteTabController.reattachAll` for why a reconnect needs it.
     func reattach() { controller.reattachAll() }
+
+    // MARK: - Browsing the peer's filesystem
+
+    /// How long a `fs-list` may go unanswered before the browser is told so.
+    ///
+    /// Bounded rather than open-ended because the failure it covers is
+    /// *silence*: `PeerClient.send` drops a frame written to a socket that is
+    /// not upgraded, and a peer can also simply take the request and die. The
+    /// tests set this to milliseconds; nothing else writes it.
+    var peerListingTimeout: TimeInterval = 5
+
+    /// The `fs-list` this mirror is waiting on. At most one: the desktop has
+    /// exactly one file browser, and it asks for one directory at a time.
+    private struct PendingListing {
+        let id: Int
+        let completion: (PeerListingResult) -> Void
+    }
+
+    private var pendingListing: PendingListing?
+    /// Distinguishes a request from its predecessor, so a late answer or a
+    /// fired deadline cannot resolve a request that has since been replaced.
+    private var listingSeq = 0
+
+    /// Why the peer cannot be asked anything right now, or nil when it can.
+    ///
+    /// Static and pure for the same reason `statusLine` is, and it answers in
+    /// the same terms — a browser that says "reconnecting to studio…" and the
+    /// status strip that says the same thing are reading one rule.
+    ///
+    /// **`.connecting` and `.retrying` are refusals, not waits.** A frame
+    /// written to a socket that is not upgraded is *dropped* by
+    /// `PeerClient.send` — silently, with no error and no reply — so asking
+    /// anyway would buy nothing but `peerListingTimeout` seconds of a
+    /// spinner. `nil` is allowed: that is a host nothing is driving (the
+    /// tests' recording client), exactly as in `statusLine`.
+    static func unreachableReason(problem: String? = nil, state: PeerClient.State?,
+                                  peerName: String) -> String? {
+        if let problem { return problem }
+        switch state {
+        case .refused(let reason):
+            return "\(peerName) refused the connection — \(reason)"
+        case .connecting:
+            return "connecting to \(peerName)…"
+        case .retrying(let after):
+            return "reconnecting to \(peerName)… (retrying in \(Int(after.rounded()))s)"
+        case .live, nil:
+            return nil
+        }
+    }
+
+    private func unreachableReason() -> String? {
+        if closed { return "this mirror is closed" }
+        return Self.unreachableReason(problem: permanentProblem, state: connectionState,
+                                      peerName: peerName)
+    }
+
+    /// A peer message that is not a `sessions` push — routed here by
+    /// `PeerConnections`, on **main**.
+    ///
+    /// Only what a pending `fs-list` could be the answer to is consumed.
+    /// `code:"fs"` specifically, and not every error: the wire has no request
+    /// ids, so an `error` raised by something else entirely (a failed
+    /// `attach`, an unknown stream) must not be handed to the file browser as
+    /// if the directory it asked for had failed. `RemoteBroker.sendFsError`
+    /// is the only producer of `code:"fs"`, and `fs-list` is the only one of
+    /// the three fs verbs this Mac sends that has a reply at all.
+    func deliver(peerMessage message: RemoteServerMessage) {
+        guard let pending = pendingListing else { return }
+        switch message {
+        case .fsListing(let listing):
+            pendingListing = nil
+            pending.completion(.listing(listing))
+        case .error(let code, let text) where code == "fs":
+            pendingListing = nil
+            pending.completion(.failed(text.isEmpty ? "the peer could not read it" : text))
+        default:
+            break
+        }
+    }
+
+    /// Asks the peer for one directory. `path` nil lets the peer choose (its
+    /// own focused pane's cwd) — the desktop passes the mirrored pane's
+    /// `currentPwd`, which is already the peer's, whenever it has one.
+    ///
+    /// `completion` fires on **main**, at most once, and is dropped without
+    /// firing if a later request replaces this one — the browser tracks its
+    /// own generation too, so a double answer could not reach the screen
+    /// either way.
+    func listPeerDirectory(path: String?,
+                           completion: @escaping (PeerListingResult) -> Void) {
+        if let reason = unreachableReason() {
+            completion(.failed(reason))
+            return
+        }
+        listingSeq += 1
+        let id = listingSeq
+        pendingListing = PendingListing(id: id, completion: completion)
+        client.send(.fsList(path: path))
+        let waited = peerListingTimeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + waited) { [weak self] in
+            guard let self, self.pendingListing?.id == id else { return }
+            self.pendingListing = nil
+            completion(.failed("\(self.peerName) did not answer in "
+                                + "\(String(format: "%g", waited))s"))
+        }
+    }
+
+    /// `cd` in the peer's pane — the mirrored tab's focused one — by way of
+    /// `fs-cd`, which the peer answers by typing the `cd` into that shell
+    /// itself. Returns nil when the request went out, else why it did not.
+    ///
+    /// **Fire and forget, like every other local edit that drives the peer**
+    /// (see `requestSplit`): the peer's `fs-cd` failure is an
+    /// `error{code:"not_found"}` with no request id on it, and the browser is
+    /// closed by then. So the conditions this Mac *can* know — no connection,
+    /// no pane, no stream — are checked here, before the browser dismisses,
+    /// and the pane itself is the report for the rest: the `cd` either
+    /// appears in the shell or it does not.
+    func changePeerDirectory(to path: String) -> String? {
+        if let reason = unreachableReason() { return reason }
+        guard let pane = tab?.activePane, let id = peerPaneID(for: pane) else {
+            return "this tab has no pane on \(peerName) yet"
+        }
+        guard let streamId = controller.streamID(forPeerPane: id) else {
+            return "this pane is no longer attached to \(peerName)"
+        }
+        client.send(.fsCd(streamId: streamId, path: path))
+        return nil
+    }
 
     // MARK: - Local edits driving the peer
 

@@ -186,12 +186,59 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     func stop() { stopped = true; live = false }
     func retryNow() { retries += 1 }
 
-    /// Records, then answers as the peer would. `list` is the only client
-    /// message that has a reply, and a peer that is not up cannot send one.
+    // MARK: - The scripted peer's filesystem
+    //
+    // Modelled on `RemoteBroker`'s `fs-list` handling, which is the only
+    // thing on the other end in production: a path it can list is answered
+    // with `fs-listing`, one it cannot with `error{code:"fs"}` (never a
+    // disconnect — an unreadable path is ordinary), and a socket that is not
+    // up answers nothing at all, because `PeerClient.send` drops the frame
+    // before it is ever written.
+
+    /// The peer's directories, by path. Empty means "this peer has no
+    /// filesystem scripted", and every `fs-list` is then an `fs` error — the
+    /// same answer a real peer gives for a path that is not there.
+    var fsListings: [String: FsListing] = [:]
+
+    /// What `fs-list` with no path resolves to at the peer — its own focused
+    /// pane's cwd (`AppControlFacade.defaultListingPath`).
+    var fsDefaultPath = "/peer/home"
+
+    /// Set to make every `fs-list` fail with this message, whatever the path
+    /// — the peer that is up, answering, and saying no.
+    var fsRefusal: String?
+
+    /// Records, then answers as the peer would. `list` and `fs-list` are the
+    /// client messages that have a reply, and a peer that is not up can send
+    /// neither.
     override func send(_ message: RemoteClientMessage) {
         super.send(message)
-        guard case .list = message, live, let tabs = peerTabs else { return }
-        fire(.sessions(tabs, edge: nil))
+        guard live else { return }
+        switch message {
+        case .list:
+            guard let tabs = peerTabs else { return }
+            fire(.sessions(tabs, edge: nil))
+        case .fsList(let path):
+            let wanted = path ?? fsDefaultPath
+            if let fsRefusal {
+                fire(.error(code: "fs", message: fsRefusal))
+            } else if let listing = fsListings[wanted] {
+                fire(.fsListing(listing))
+            } else {
+                fire(.error(code: "fs", message: "no such directory \(wanted)"))
+            }
+        default:
+            break
+        }
+    }
+
+    /// A directory this peer has, with `parent` derived the way
+    /// `AppControlFacade.listDirectory` derives it (absent only at "/").
+    func addDirectory(_ path: String, _ entries: [FsEntry]) {
+        let parent = (path as NSString).deletingLastPathComponent
+        fsListings[path] = FsListing(path: path,
+                                     parent: parent == path ? nil : parent,
+                                     entries: entries)
     }
 
     /// Something happened at the peer's own desk — a rename, a split, a new

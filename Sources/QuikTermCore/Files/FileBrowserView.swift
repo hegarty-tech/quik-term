@@ -1,9 +1,56 @@
 import AppKit
 
+/// The other machine behind a **remote** file browser — `RemoteTabHost` in
+/// production, so the browser depends on the two questions it asks and not on
+/// the whole mirror.
+///
+/// Both calls are the peer's answers, not this Mac's: nothing here may be
+/// served from the local filesystem, because a path from a peer names a file
+/// on *that* machine and this Mac may well have a different file at the same
+/// path.
+/// What one `fs-list` came back as.
+///
+/// A plain enum rather than `Result<FsListing, some Error>`: every failure
+/// here — the peer said no, the peer is not reachable, the peer said nothing
+/// for long enough — is a sentence to put in front of the user, and there is
+/// nothing to `throw` it at.
+enum PeerListingResult: Equatable {
+    case listing(FsListing)
+    case failed(String)
+}
+
+protocol RemoteDirectorySource: AnyObject {
+    /// The peer's display name, for the title and for every message the
+    /// browser shows about it.
+    var peerName: String { get }
+
+    /// One directory from the peer. `path` nil lets the peer choose. The
+    /// completion fires on main; its failure is a sentence to show the user.
+    func listPeerDirectory(path: String?,
+                           completion: @escaping (PeerListingResult) -> Void)
+
+    /// `cd` in the peer's focused pane. Nil when the request went out, else
+    /// why it did not.
+    func changePeerDirectory(to path: String) -> String?
+}
+
 /// Finder-like tree overlay (cmd+shift+f), rooted at the focused
 /// pane's directory. Arrows navigate, right/left expand/collapse,
 /// return on a folder cds the terminal there, return on a file opens
 /// it (open_with aware), cmd+up re-roots at the parent, esc closes.
+///
+/// **Two modes, one view.** `present(root:)` browses THIS Mac, synchronously,
+/// through `FileManager`. `present(remote:path:)` browses a PEER, over the
+/// wire, one directory at a time — for a mirrored tab, whose panes are shells
+/// on that peer, where listing this Mac's own home would be an answer about a
+/// machine the user is not looking at. The differences are deliberate and
+/// confined to three places: rows come from an `fs-listing` instead of
+/// `contentsOfDirectory`, → re-roots into a remote directory instead of
+/// expanding it in place (there is one round trip per directory, and a
+/// lazily-expanding tree would be one per *row*, with no request id on the
+/// wire to tell two answers apart), and a remote file cannot be opened at all
+/// — see `activateSelection`. Everything else is the same view: ↩ still cds
+/// the pane the user is looking at, ⌘↑ still re-roots at the parent.
 public final class FileBrowserView: NSView, NSOutlineViewDataSource,
                                     NSOutlineViewDelegate {
     public var onOpenFile: ((URL) -> Void)?
@@ -11,17 +58,44 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     public var onDismiss: (() -> Void)?
 
     public var isActive: Bool { !isHidden }
+    /// Where a LOCAL browse is rooted. Deliberately nil for a remote one —
+    /// see `remotePath`.
     public private(set) var rootURL: URL?
+
+    /// Where a REMOTE browse is rooted, as the peer spells it, or nil when
+    /// this is a local browse (or the first listing has not landed yet).
+    ///
+    /// Separate from `rootURL` on purpose, and this is the whole of the
+    /// safety argument for the remote mode: a peer's path is a string about
+    /// another machine, and anything that took it for a local `URL` — the
+    /// external opener, `NSWorkspace.icon(forFile:)`, a `cd` typed into a
+    /// local shell — would be answering about whatever this Mac happens to
+    /// have at that path. Nothing that browses locally reads this, and
+    /// `rootURL` stays nil while it is set.
+    public private(set) var remotePath: String?
 
     final class FileNode {
         let url: URL
         let isDirectory: Bool
+        /// This row came off a peer's `fs-listing`. See `remotePath`.
+        let isRemote: Bool
         var children: [FileNode]?
 
         init(url: URL) {
             self.url = url
             self.isDirectory = (try? url.resourceValues(
                 forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            self.isRemote = false
+        }
+
+        /// A row from another machine. Nothing is stat'ed and nothing is
+        /// asked of `FileManager`: the peer already said whether this is a
+        /// directory, and this Mac's answer would be about a different file
+        /// that happens to share the path.
+        init(remotePath: String, isDirectory: Bool) {
+            self.url = URL(fileURLWithPath: remotePath)
+            self.isDirectory = isDirectory
+            self.isRemote = true
         }
     }
 
@@ -31,7 +105,31 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     let outline = FileBrowserOutlineView()
     private let column = NSTableColumn(identifier: .init("file"))
     private let hintLabel = NSTextField(labelWithString: "")
+    /// One line under the path: "Loading…", or why the last thing the user
+    /// tried did not happen. Hidden (and its space given back to the list)
+    /// when there is nothing to say.
+    let statusLabel = NSTextField(labelWithString: "")
     private var rootNodes: [FileNode] = []
+
+    // MARK: - Remote browsing state
+
+    /// **Weak.** A tab owns its `RemoteTabHost`, `PeerConnections` holds it
+    /// weakly, and `prune()` drops a peer's socket once no live host is left
+    /// — a strong reference from an overlay that outlives the tab would keep
+    /// a closed mirror, and its connection, alive for the life of the app.
+    private weak var source: RemoteDirectorySource?
+
+    /// The listing on screen, kept for its `parent` (⌘↑) and its `path`
+    /// (which is what child paths are built from).
+    private var listing: FsListing?
+
+    /// Which request the browser is waiting for. A listing, a failure or a
+    /// deadline that belongs to an older one is ignored: ⌘↑ and → can be held
+    /// down, and the peer answers in the order it feels like.
+    private var request = 0
+
+    /// Whether this browse is of a peer rather than of this Mac.
+    var isRemote: Bool { source != nil }
 
     public override var isFlipped: Bool { true }
 
@@ -69,6 +167,19 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         outline.doubleAction = #selector(doubleClicked)
         outline.onActivate = { [weak self] in self?.activateSelection() }
         outline.onCancel = { [weak self] in self?.dismiss() }
+        // Claimed only while browsing a peer, where there is nothing to
+        // expand or collapse; a local browse leaves both arrows to the
+        // outline view's own expand/collapse.
+        outline.onRight = { [weak self] in
+            guard let self, self.isRemote else { return false }
+            self.descendIntoSelection()
+            return true
+        }
+        outline.onLeft = { [weak self] in
+            guard let self, self.isRemote else { return false }
+            self.goUp()
+            return true
+        }
 
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
@@ -78,10 +189,22 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         hintLabel.font = .systemFont(ofSize: 10)
         hintLabel.textColor = .tertiaryLabelColor
         hintLabel.alignment = .center
-        hintLabel.stringValue =
-            "↩ cd / open   →← expand   ⌘↑ parent   esc close"
+        hintLabel.stringValue = Self.localHint
         box.addSubview(hintLabel)
+
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.isHidden = true
+        box.addSubview(statusLabel)
     }
+
+    private static let localHint =
+        "↩ cd / open   →← expand   ⌘↑ parent   esc close"
+    /// → enters a directory rather than expanding it, and nothing opens: see
+    /// the type's note and `activateSelection`.
+    private static let remoteHint =
+        "↩ cd   → enter   ⌘↑ ← parent   esc close"
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -89,9 +212,43 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     // MARK: - Presentation
 
     public func present(root: URL) {
+        // Every trace of a previous remote browse, or the next `⌘↑` walks up
+        // the peer's tree while the rows are this Mac's.
+        source = nil
+        listing = nil
+        remotePath = nil
+        request += 1
+        hintLabel.stringValue = Self.localHint
+        setStatus(nil)
         rootURL = root
         rootNodes = Self.loadChildren(of: root)
         titleLabel.stringValue = (root.path as NSString).abbreviatingWithTildeInPath
+        show()
+    }
+
+    /// Browses `source`'s machine instead of this one. `path` is where to
+    /// start — the mirrored pane's `currentPwd`, which is already the peer's
+    /// — or nil to let the peer choose.
+    ///
+    /// Returns before anything is on screen: the first rows are a round trip
+    /// away, so the browser opens on "Loading…" and fills in (or says why it
+    /// cannot). It never sits there indefinitely — the source bounds its own
+    /// wait, and answers with a reason.
+    func present(remote source: RemoteDirectorySource, path: String?) {
+        rootURL = nil
+        rootNodes = []
+        listing = nil
+        remotePath = nil
+        self.source = source
+        hintLabel.stringValue = Self.remoteHint
+        titleLabel.stringValue = "\(source.peerName): \(path ?? "…")"
+        show()
+        load(path: path)
+    }
+
+    /// The half of `present` that is the same either way, once the rows and
+    /// the title are decided.
+    private func show() {
         outline.reloadData()
         if outline.numberOfRows > 0 {
             outline.selectRowIndexes([0], byExtendingSelection: false)
@@ -105,7 +262,72 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
     public func dismiss() {
         guard isActive else { return }
         isHidden = true
+        // Nothing in flight may draw over the next browse. The source is
+        // released here rather than in `present` for the reason it is weak:
+        // an overlay holding a mirror's host is a mirror that cannot be
+        // collected, and the browser is dismissed far more often than it is
+        // opened.
+        request += 1
+        source = nil
+        listing = nil
         onDismiss?()
+    }
+
+    // MARK: - Remote listings
+
+    /// Asks the peer for a directory and shows what comes back. Requests are
+    /// generation-tagged: only the newest one may draw.
+    private func load(path: String?) {
+        guard let source else { return }
+        request += 1
+        let generation = request
+        setStatus("Loading \(path ?? "the peer's directory")…")
+        source.listPeerDirectory(path: path) { [weak self] result in
+            guard let self, self.request == generation, self.isActive else { return }
+            switch result {
+            case .listing(let listing): self.apply(listing)
+            case .failed(let reason): self.setStatus(reason)
+            }
+        }
+    }
+
+    /// Rows from an `fs-listing`.
+    ///
+    /// Sorted again even though the peer sorts: this view is what decides
+    /// what order it shows things in, and matching the local tree's order
+    /// must not depend on a remote build's agreeing about it.
+    private func apply(_ listing: FsListing) {
+        self.listing = listing
+        remotePath = listing.path
+        titleLabel.stringValue = "\(source?.peerName ?? ""): \(listing.path)"
+        rootNodes = listing.entries.map {
+            FileNode(remotePath: Self.join(listing.path, $0.name), isDirectory: $0.dir)
+        }.sorted { a, b in
+            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            return a.url.lastPathComponent
+                .localizedCaseInsensitiveCompare(b.url.lastPathComponent)
+                == .orderedAscending
+        }
+        setStatus(listing.entries.isEmpty ? "Empty directory." : nil)
+        outline.reloadData()
+        if outline.numberOfRows > 0 {
+            outline.selectRowIndexes([0], byExtendingSelection: false)
+            outline.scrollRowToVisible(0)
+        }
+        needsLayout = true
+    }
+
+    /// A peer's path joined to a child name. String work, never `URL`
+    /// arithmetic — the path belongs to another machine (see `remotePath`).
+    static func join(_ base: String, _ name: String) -> String {
+        if base.isEmpty || base == "/" { return "/" + name }
+        return base.hasSuffix("/") ? base + name : base + "/" + name
+    }
+
+    private func setStatus(_ text: String?) {
+        statusLabel.stringValue = text ?? ""
+        statusLabel.isHidden = text == nil
+        needsLayout = true
     }
 
     /// Claims the browser's own shortcuts from the app's key monitor;
@@ -144,6 +366,10 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         let row = outline.selectedRow
         guard row >= 0, let node = outline.item(atRow: row) as? FileNode
         else { return }
+        if node.isRemote {
+            activateRemote(node)
+            return
+        }
         dismiss()
         if node.isDirectory {
             onChangeDirectory?(node.url)
@@ -152,7 +378,54 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         }
     }
 
+    /// ↩ on a row from a peer.
+    ///
+    /// A directory `cd`s the peer's pane — the pane the user is looking at is
+    /// a shell on that machine, so this is the same act as the local case,
+    /// performed by the peer.
+    ///
+    /// **A file does nothing, and says so.** There is no honest "open" for
+    /// it. Handing the path to this Mac's opener is not merely useless, it is
+    /// dangerous: `/Users/me/notes.md` very likely exists here too, so the
+    /// user would be shown — and would edit — *this* machine's file while
+    /// believing they had opened the peer's. Asking the peer to open it
+    /// (`fs-open`, which the wire already carries and the peer already
+    /// implements) is not it either: the peer would open a window on a screen
+    /// the user is not sitting at. So the browser refuses, names the machine
+    /// the file is on, and stays open — a refusal that closed the overlay
+    /// would look like something had happened.
+    private func activateRemote(_ node: FileNode) {
+        guard let source else { return }
+        guard node.isDirectory else {
+            setStatus("\(node.url.lastPathComponent) is on \(source.peerName) — "
+                      + "QuikTerm cannot open a file that is not on this Mac")
+            return
+        }
+        if let reason = source.changePeerDirectory(to: node.url.path) {
+            setStatus(reason)
+            return
+        }
+        dismiss()
+    }
+
+    /// → on a remote directory: list it, in place, instead of `cd`-ing to it.
+    /// Nothing in local mode, where the outline expands the row itself.
+    func descendIntoSelection() {
+        guard isRemote else { return }
+        let row = outline.selectedRow
+        guard row >= 0, let node = outline.item(atRow: row) as? FileNode,
+              node.isDirectory else { return }
+        load(path: node.url.path)
+    }
+
     func goUp() {
+        if isRemote {
+            // The peer says what the parent is (and says nothing at its own
+            // root, which is where this stops).
+            guard let parent = listing?.parent else { return }
+            load(path: parent)
+            return
+        }
         guard let rootURL, rootURL.path != "/" else { return }
         present(root: rootURL.deletingLastPathComponent())
     }
@@ -177,6 +450,10 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 
     private func children(of item: Any?) -> [FileNode] {
         guard let node = item as? FileNode else { return rootNodes }
+        // A remote row is never expanded (`isItemExpandable` says so), and
+        // must never be *listed* locally either — that would read this Mac's
+        // directory of the same name.
+        if node.isRemote { return [] }
         if node.children == nil {
             node.children = Self.loadChildren(of: node.url)
         }
@@ -195,7 +472,10 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 
     public func outlineView(_ outlineView: NSOutlineView,
                             isItemExpandable item: Any) -> Bool {
-        (item as? FileNode)?.isDirectory ?? false
+        guard let node = item as? FileNode else { return false }
+        // Remote directories are entered with →, not expanded: see the type's
+        // note for why there is no lazily-expanding tree over the wire.
+        return node.isDirectory && !node.isRemote
     }
 
     public func outlineView(_ outlineView: NSOutlineView,
@@ -205,7 +485,14 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         let id = NSUserInterfaceItemIdentifier("file-cell")
         let cell = outlineView.makeView(withIdentifier: id, owner: nil)
             as? NSTableCellView ?? Self.makeCell(id: id)
-        cell.imageView?.image = NSWorkspace.shared.icon(forFile: node.url.path)
+        // A remote path is not asked about locally — `icon(forFile:)` would
+        // answer for whatever this Mac has there, or hand back a generic icon
+        // for a path it does not have. Generic folder/document, from what the
+        // peer said the row is.
+        cell.imageView?.image = node.isRemote
+            ? NSImage(named: node.isDirectory ? NSImage.folderName
+                                              : NSImage.multipleDocumentsName)
+            : NSWorkspace.shared.icon(forFile: node.url.path)
         cell.textField?.stringValue = node.url.lastPathComponent
         return cell
     }
@@ -237,6 +524,10 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
         var y = pad
         titleLabel.frame = NSRect(x: pad, y: y, width: innerWidth, height: 18)
         y += 18 + 8
+        if !statusLabel.isHidden {
+            statusLabel.frame = NSRect(x: pad, y: y, width: innerWidth, height: 15)
+            y += 15 + 6
+        }
         let listHeight = boxHeight - y - 14 - 6 - pad
         scrollView.frame = NSRect(x: pad, y: y, width: innerWidth, height: listHeight)
         column.width = scrollView.contentSize.width - 4
@@ -272,6 +563,11 @@ public final class FileBrowserView: NSView, NSOutlineViewDataSource,
 final class FileBrowserOutlineView: NSOutlineView {
     var onActivate: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// ← / →, answering **true** when the browser took the key. False falls
+    /// through to `NSOutlineView`'s own collapse/expand, which is what a
+    /// local browse wants and what a remote one has nothing to do with.
+    var onLeft: (() -> Bool)?
+    var onRight: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
@@ -279,6 +575,10 @@ final class FileBrowserOutlineView: NSOutlineView {
             onActivate?()
         case 53: // esc
             onCancel?()
+        case 123: // left arrow
+            if onLeft?() != true { super.keyDown(with: event) }
+        case 124: // right arrow
+            if onRight?() != true { super.keyDown(with: event) }
         default:
             super.keyDown(with: event)
         }

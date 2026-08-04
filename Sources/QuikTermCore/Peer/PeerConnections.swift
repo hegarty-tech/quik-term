@@ -394,6 +394,25 @@ final class PeerConnections {
 
     private func wire(_ client: PeerConnecting, key: String) {
         client.onMessage = { [weak self] message in
+            // Anything a mirror may have *asked* for goes to the hosts as it
+            // is. The file browser's `fs-list` is the only such request today
+            // (`RemoteTabHost.deliver(peerMessage:)` decides what is an
+            // answer to it and what is not) — but the reply and the error are
+            // wired together on purpose: a listing routed without its
+            // `error{code:"fs"}` twin would leave a browser spinning for the
+            // whole deadline every time a directory could not be read.
+            //
+            // Main, like the pushes below and for the same reason: what
+            // consumes these ends in AppKit.
+            switch message {
+            case .fsListing, .error:
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    for host in self.hosts(key: key) { host.deliver(peerMessage: message) }
+                }
+            default:
+                break
+            }
             guard case .sessions(let tabs, _) = message else { return }
             // Main: `apply` ends in AppKit. The hop preserves wire order
             // because the main queue is FIFO.

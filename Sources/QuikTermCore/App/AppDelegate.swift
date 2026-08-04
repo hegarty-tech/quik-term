@@ -1971,12 +1971,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     /// cmd+shift+f: Finder-like list rooted at the focused pane's cwd.
+    ///
+    /// **On a mirrored tab that is the PEER's filesystem, not this Mac's.**
+    /// The pane the user is looking at is a shell on another machine; a
+    /// browser rooted here would list a machine they are not working on, and
+    /// `cd`-ing from it could not reach the shell they can see. The peer's
+    /// cwd is already known — `currentPwd` on a mirrored pane comes from the
+    /// peer shell's OSC 7 (the same fact `AppControlFacade.defaultListingPath`
+    /// documents from the other side) — so the first `fs-list` names it
+    /// rather than making the peer guess from its own focus, which is very
+    /// likely a different tab.
+    ///
+    /// Nothing here changes what a REMOTE CLIENT of this Mac gets from
+    /// `fs-list`: that path is `RemoteBroker` → `AppControlFacade`, which
+    /// this does not touch and must not.
     func toggleFileBrowser() {
         if let browser = fileBrowser, browser.isActive {
             browser.dismiss()
             return
         }
         guard let tab = tabManager.activeTab else { return }
+        if let mirror = tab.mirror {
+            ensureFileBrowser().present(
+                remote: mirror, path: tab.activePane?.paneSurface?.currentPwd)
+            return
+        }
         let cwd = tab.activePane?.paneSurface?.currentPwd
             ?? tab.lastCwd
         ensureFileBrowser().present(
@@ -1990,11 +2009,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         browser.autoresizingMask = [.width, .height]
         panelController.contentContainer.addSubview(
             browser, positioned: .above, relativeTo: nil)
+        // **Both of these are the LOCAL half of the browser, and both check
+        // it.** `FileBrowserView` never routes a peer's row through them —
+        // remote rows `cd` over the wire and remote files are refused
+        // outright — so these guards are unreachable today, and they are here
+        // because of what they would cost if they were not: this Mac's opener
+        // handed a peer's path opens whatever *this* machine has at that path
+        // (`/Users/me/notes.md` exists on both), and the user edits the wrong
+        // file believing they opened the peer's. One condition each, checked
+        // where the damage would be done rather than trusted to a sibling
+        // file staying exactly as it is today.
         browser.onOpenFile = { [weak self] url in
-            self?.openExternally(url)
+            guard let self, self.tabManager.activeTab?.isMirrored != true else { return }
+            self.openExternally(url)
         }
         browser.onChangeDirectory = { [weak self] url in
-            guard let self,
+            guard let self, self.tabManager.activeTab?.isMirrored != true,
                   let pane = self.tabManager.activeTab?.activePane?.paneSurface
             else { return }
             // cd only works at a prompt; don't type into vim/htop.
