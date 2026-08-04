@@ -589,6 +589,12 @@ final class RemoteTabHost: RemoteTabPaneFactory {
         if let container = pane as? PaneContainer {
             container.customTitle = title
             container.color = color.flatMap(TabColor.init(rawValue:))
+            // Set here, at the one place a mirrored pane is built, rather than
+            // at each caller — the same reasoning as `openTab`'s `customName =
+            // nil`. It is the pane's marker ("<peer> · <title>" on its strip)
+            // and, via `TabManager.updateFocusDimming`, what keeps that strip
+            // visible on an unsplit mirror.
+            container.peerName = peerName
         }
         // The pane is registered but NOT placed: the tree is `reshape`'s to
         // write, and `RemoteTabController.apply` guarantees a reshape follows

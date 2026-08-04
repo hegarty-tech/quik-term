@@ -193,7 +193,12 @@ public final class Tab {
                 ?? PaneFocusRing.install(on: host)
             ring.isHidden = !(focused && panes.count > 1)
             if let container = pane as? PaneContainer {
-                container.showsTitleBar = panes.count > 1
+                // `|| peerName != nil`: a mirrored pane's strip is the only
+                // place the peer's name appears once the user is focused
+                // inside it, and a mirrored tab is very often a single pane —
+                // exactly the case that would otherwise carry no marker at
+                // all. Costs 20pt of a mirrored tab and nothing anywhere else.
+                container.showsTitleBar = panes.count > 1 || container.peerName != nil
                 container.setActive(focused)
             }
         }

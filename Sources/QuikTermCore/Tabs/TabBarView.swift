@@ -15,7 +15,7 @@ public final class TabBarView: NSView {
     public var onReorder: ((Int, Int) -> Void)?
 
     private var tabs: [(title: String, active: Bool, color: TabColor?,
-                        attention: Bool)] = []
+                        attention: Bool, remote: Bool)] = []
     private let stack = NSStackView()
     private var axisConstraints: [NSLayoutConstraint] = []
     private var pressedItem: TabItemView?
@@ -41,7 +41,12 @@ public final class TabBarView: NSView {
     public func update(tabs: [Tab], activeIndex: Int) {
         self.tabs = tabs.enumerated().map {
             ($0.element.displayTitle, $0.offset == activeIndex,
-             $0.element.color, $0.element.needsAttention)
+             $0.element.color, $0.element.needsAttention,
+             // The one signal that a tab's panes execute on another machine.
+             // Deliberately not derived from the title: `displayTitle` for a
+             // mirror is "<peer> · <tab>", and matching on a separator the
+             // peer's own title is free to contain would mark local tabs too.
+             $0.element.isMirrored)
         }
         rebuild()
     }
@@ -80,7 +85,7 @@ public final class TabBarView: NSView {
             let item = TabItemView(
                 index: i, title: tab.title, active: tab.active,
                 placement: placement, color: tab.color,
-                attention: tab.attention)
+                attention: tab.attention, remote: tab.remote)
             item.bar = self
             item.onSelect = { [weak self] i in self?.onSelect?(i) }
             item.onClose = { [weak self] i in self?.onClose?(i) }
@@ -212,6 +217,7 @@ final class TabItemView: NSView {
     private let placement: TabBarPlacement
     private let color: TabColor?
     private let attention: Bool
+    let remote: Bool
     private let fittedTitle: String
     let textSize: NSSize
     let extent: CGFloat
@@ -221,17 +227,27 @@ final class TabItemView: NSView {
     private var dotPad: CGFloat { attention ? 10 : 0 }
 
     init(index: Int, title: String, active: Bool,
-         placement: TabBarPlacement, color: TabColor?, attention: Bool = false) {
+         placement: TabBarPlacement, color: TabColor?, attention: Bool = false,
+         remote: Bool = false) {
         self.index = index
         self.active = active
         self.placement = placement
         self.color = color
         self.attention = attention
+        self.remote = remote
 
         let dotPad: CGFloat = attention ? 10 : 0
         let chordWidth = Self.chord(for: index).map { Self.measure($0).width } ?? 0
-        let maxTextWidth =
-            Self.maxExtent - Self.leadPad - dotPad - Self.closeZone - chordWidth
+        // Measured with a fixed colour: the run's *size* does not depend on
+        // it, and the drawn colour has to resolve against the appearance in
+        // `draw`, like `attrs` already does.
+        let markSize = remote ? (Self.remoteMark(color: .labelColor)?.size() ?? .zero) : .zero
+        // Taken out of the title's budget rather than added to the tab, so a
+        // mirrored tab is exactly as long as a local one and nothing in the
+        // stack shifts when a mirror opens or closes. The title truncates by
+        // the glyph's width instead.
+        let maxTextWidth = Self.maxExtent - Self.leadPad - dotPad - Self.closeZone
+            - chordWidth - markSize.width
         var t = title
         var size = Self.measure(t)
         while size.width > maxTextWidth && t.count > 1 {
@@ -239,7 +255,10 @@ final class TabItemView: NSView {
             size = Self.measure(t)
         }
         self.fittedTitle = t
-        self.textSize = NSSize(width: chordWidth + size.width, height: size.height)
+        // `max` on the height so a glyph that renders a hair taller than the
+        // text cannot be clipped by the cross-axis centring below.
+        self.textSize = NSSize(width: markSize.width + chordWidth + size.width,
+                               height: max(size.height, markSize.height))
         self.extent = min(Self.maxExtent,
                           max(Self.minExtent,
                               Self.leadPad + dotPad + textSize.width + Self.closeZone))
@@ -263,6 +282,82 @@ final class TabItemView: NSView {
         index < 9 ? "\u{2318}\(index + 1) " : nil
     }
 
+    /// The SF Symbol marking a tab whose panes execute on a peer QuikTerm.
+    ///
+    /// **Why this one.** The bar can be 30pt wide with the label rotated 90°,
+    /// so the glyph is judged at 9pt in an arbitrary orientation:
+    ///
+    /// * **Stroke count.** `dot.radiowaves.left.and.right` is a centre dot and
+    ///   two arcs a side. Its nearest rival,
+    ///   `antenna.radiowaves.left.and.right`, packs a mast and five arcs into
+    ///   the same cap height, and at this size those arcs close up into a
+    ///   smudge.
+    /// * **Symmetry.** It is symmetric about both axes, so it reads the same
+    ///   under the +90° a left-hand bar applies and the -90° a right-hand one
+    ///   does. `antenna…` points up, and lies on its side in both.
+    /// * **It is not `wifi`.** `wifi` is legible this small, but it is the
+    ///   system's own mark for *wireless signal strength* — sat beside a
+    ///   mirrored tab whose peer is unreachable it would read as a claim that
+    ///   the link is fine.
+    static let remoteSymbol = "dot.radiowaves.left.and.right"
+
+    /// The glyph as a run of the label, not a subview.
+    ///
+    /// An `NSTextAttachment` so it rides the same affine transform the
+    /// rotated label does and takes part in the same truncation arithmetic —
+    /// a separately-positioned image would need its own geometry for each of
+    /// the three placements and would be the thing that clipped.
+    ///
+    /// Monochrome, in the label's own colour: a tab's background is already
+    /// the user's per-tab colour and a second coloured mark would compete
+    /// with it.
+    ///
+    /// Nil if the symbol is unavailable, in which case a mirrored tab draws
+    /// like a local one rather than showing a placeholder box.
+    static func remoteMark(color: NSColor) -> NSAttributedString? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(hierarchicalColor: color))
+        guard let image = NSImage(systemSymbolName: remoteSymbol,
+                                  accessibilityDescription: "mirrors a peer QuikTerm")?
+            .withSymbolConfiguration(configuration) else { return nil }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        // Sat on the label's own baseline; `descender` is negative.
+        attachment.bounds = NSRect(x: 0, y: font.descender,
+                                   width: image.size.width, height: image.size.height)
+        let mark = NSMutableAttributedString(attachment: attachment)
+        mark.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        return mark
+    }
+
+    /// Exactly what `draw` renders, and the seam a test reads.
+    ///
+    /// Built here rather than in `init` so the colours resolve against the
+    /// current appearance.
+    ///
+    /// **Order: chord, glyph, title.** The glyph goes *after* the ⌘N so every
+    /// tab's chord starts at the same offset — leading with it would indent
+    /// only the mirrored tabs' chords and break the column the eye reads down
+    /// a vertical bar.
+    var attributedLabel: NSAttributedString {
+        let foreground = active ? NSColor.labelColor : NSColor.secondaryLabelColor
+        let label = NSMutableAttributedString()
+        if let chord = Self.chord(for: index) {
+            label.append(NSAttributedString(string: chord, attributes: [
+                .font: Self.font,
+                .foregroundColor: NSColor.tertiaryLabelColor,
+            ]))
+        }
+        if remote, let mark = Self.remoteMark(color: foreground) {
+            label.append(mark)
+        }
+        label.append(NSAttributedString(string: fittedTitle, attributes: [
+            .font: Self.font,
+            .foregroundColor: foreground,
+        ]))
+        return label
+    }
+
     override var intrinsicContentSize: NSSize {
         vertical ? NSSize(width: Self.cross, height: extent)
                  : NSSize(width: extent, height: Self.cross)
@@ -277,20 +372,7 @@ final class TabItemView: NSView {
         fill.setFill()
         bg.fill()
 
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: Self.font,
-            .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor,
-        ]
-        // Built here rather than in init so the colours resolve against the
-        // current appearance, like `attrs` already does.
-        let label = NSMutableAttributedString()
-        if let chord = Self.chord(for: index) {
-            label.append(NSAttributedString(string: chord, attributes: [
-                .font: Self.font,
-                .foregroundColor: NSColor.tertiaryLabelColor,
-            ]))
-        }
-        label.append(NSAttributedString(string: fittedTitle, attributes: attrs))
+        let label = attributedLabel
         // Center the label between the lead edge (plus attention dot)
         // and the × zone.
         let available = extent - Self.leadPad - dotPad - Self.closeZone

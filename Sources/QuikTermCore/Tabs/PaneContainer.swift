@@ -9,6 +9,17 @@ public final class PaneContainer: NSView {
 
     public var customTitle: String? { didSet { refreshTitle() } }
     public var color: TabColor? { didSet { refreshTitle() } }
+    /// The peer QuikTerm this pane's shell runs on, or nil for a local pane.
+    ///
+    /// Set once by `RemoteTabHost.createPane`, which is the only place a
+    /// mirrored pane is built. The strip renders it as "<peer> · <title>" so
+    /// a user focused inside the pane — where the tab strip is out of the
+    /// corner of their eye — can still see whose machine they are typing on.
+    ///
+    /// Its presence is also what keeps the strip on for an *unsplit* mirrored
+    /// tab (see `TabManager.updateFocusDimming`), which would otherwise be the
+    /// common case with no marker in the pane at all.
+    public var peerName: String? { didSet { refreshTitle() } }
     public var showsTitleBar: Bool = false {
         didSet { guard showsTitleBar != oldValue else { return }; needsLayout = true }
     }
@@ -91,9 +102,15 @@ public final class PaneContainer: NSView {
     /// in the test and unwired in the app.
     func titleBarContextMenu() -> NSMenu { titleBar.makeContextMenu() }
 
+    /// The line the strip is showing. Test seam, for the same reason
+    /// `titleBarContextMenu` is one: the strip is private, so the only other
+    /// way to check what a mirrored pane advertises would be to re-implement
+    /// the composition in the test.
+    func titleBarRenderedTitle() -> String { titleBar.renderedTitle }
+
     public func refreshTitle() {
         titleBar.update(
             title: paneDisplayTitle(customTitle: customTitle, cwd: surface.currentPwd),
-            color: color, active: active)
+            color: color, active: active, peerName: peerName)
     }
 }
