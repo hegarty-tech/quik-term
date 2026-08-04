@@ -213,6 +213,15 @@ public enum QuikPaths {
         applicationSupport(environment: environment).appendingPathComponent("bookmarks.json")
     }
 
+    /// Known peers -- name and origin only. A peer's auth token is never
+    /// written here; it lives in the Keychain (`KeychainPeerTokenStore`),
+    /// same split as `bookmarkStore()`.
+    public static func peerStore(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        applicationSupport(environment: environment).appendingPathComponent("peers.json")
+    }
+
     /// QuikTerm-private home for ssh ControlMaster sockets and the askpass
     /// helper (`RemoteTransfer`). Rooted here so a scratch instance neither
     /// rewrites the real user's `askpass.sh` nor joins their ControlMaster
