@@ -480,6 +480,80 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertEqual(ordinaryTab.title, "bill@laptop: ~/src")
     }
 
+    // MARK: - a file clicked in a mirrored pane belongs to the peer
+
+    /// cmd+click on a bare word resolves it to a path via the pane's cwd —
+    /// `currentPwd` on a mirrored pane, real and peer-reported (see the
+    /// `lastCwd` tests above for why that's a *different*, unguarded field).
+    /// This Mac's opener must not act on a path it only knows because the
+    /// PEER's shell printed it: `/Users/me/notes.md` can exist on both
+    /// machines, and this Mac showing its own copy while the user believes
+    /// they opened the peer's is exactly the silent-wrong-machine failure
+    /// `ensureFileBrowser`'s own `onOpenFile` guard exists to prevent.
+    func testAMirroredPanesClickedFileIsRefusedRatherThanOpenedHere() throws {
+        showMirror(["%p1"])
+        var opened: [URL] = []
+        delegate.openExternallyOverride = { opened.append($0) }
+        let container = try XCTUnwrap(mirroredTab.panes[0] as? PaneContainer)
+
+        container.surface.onOpenFile?(URL(fileURLWithPath: "/tmp/whatever.txt"))
+
+        XCTAssertTrue(opened.isEmpty,
+                      "a mirrored pane's clicked file must not open on this Mac")
+    }
+
+    /// The guard is scoped to mirrored panes only — an ordinary pane's
+    /// cmd+click still opens exactly as before.
+    ///
+    /// `wirePaneCallbacks` is called here explicitly: this fixture's ordinary
+    /// tab (unlike the mirrored one built in `setUp`) comes from the bare
+    /// `viewFactory` closure `TabManager` was given, which — like
+    /// `TabManager`'s real callers — does not wire pane callbacks itself;
+    /// `AppDelegate.makeTerminalPane` does that in production.
+    func testAnOrdinaryPanesClickedFileStillOpensHere() throws {
+        delegate.tabManager.select(index: 0)
+        var opened: [URL] = []
+        delegate.openExternallyOverride = { opened.append($0) }
+        let container = try XCTUnwrap(ordinaryTab.panes[0] as? PaneContainer)
+        delegate.wirePaneCallbacks(container)
+        let url = URL(fileURLWithPath: "/tmp/whatever.txt")
+
+        container.surface.onOpenFile?(url)
+
+        XCTAssertEqual(opened, [url])
+    }
+
+    /// The other door to the same file: a `file:` URL ghostty's own link
+    /// detection (or an OSC 8 hyperlink) found in a mirrored pane's output.
+    /// Same peer-vs-this-Mac risk as the cmd+click case, so the same refusal.
+    func testAFileURLClickedInAMirroredPaneIsRefusedRatherThanOpenedHere() throws {
+        showMirror(["%p1"])
+        var opened: [URL] = []
+        delegate.openExternallyOverride = { opened.append($0) }
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+
+        delegate.surfaceOpenURL(surface, url: "file:///tmp/whatever.txt")
+
+        XCTAssertTrue(opened.isEmpty,
+                      "a mirrored pane's file: link must not open on this Mac")
+    }
+
+    /// `http`/`https` are machine-independent — the peer's link and this
+    /// Mac's link mean the same page either way — so those still open from a
+    /// mirrored pane exactly as they do from a local one. Only `file:` is
+    /// refused.
+    func testAnHTTPLinkClickedInAMirroredPaneStillOpensHere() throws {
+        showMirror(["%p1"])
+        var opened: [URL] = []
+        delegate.openExternallyOverride = { opened.append($0) }
+        let surface = try XCTUnwrap(mirroredTab.panes[0].paneSurface)
+
+        delegate.surfaceOpenURL(surface, url: "https://example.com")
+
+        XCTAssertEqual(opened, [URL(string: "https://example.com")],
+                       "http(s) is machine-independent and must not be refused")
+    }
+
     // MARK: - a new tab must never inherit the peer's directory
 
     /// `AppControlFacade.newTab` was belted against this (`inheritableCwd`)

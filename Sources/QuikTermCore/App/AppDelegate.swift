@@ -302,6 +302,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             // peer alone writes, so a local write would be wrong there too.
             return true
         }
+        container.surface.onOpenFile = { [weak self, weak container] url in
+            guard let self, let container else { return }
+            // A mirrored pane's cwd (and so this resolved path) is the
+            // PEER's — this Mac's opener would silently show whatever *this*
+            // machine has at that path instead (`/Users/me/notes.md` exists
+            // on both). Same guard, and the same reason, as
+            // `ensureFileBrowser`'s `onOpenFile`.
+            guard self.tabManager.tab(for: container)?.isMirrored != true else {
+                NSLog("QuikTerm peer: refusing to open \"%@\" — "
+                      + "it is a path on the peer, not this Mac", url.path)
+                return
+            }
+            self.openExternally(url)
+        }
     }
 
     /// Builds one terminal pane. The single factory behind every pane in the
@@ -384,9 +398,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         surfaceView.onFocus = { [weak self, weak surfaceView] in
             guard let self, let surfaceView else { return }
             self.paneDidFocus(surfaceView)
-        }
-        surfaceView.onOpenFile = { [weak self] url in
-            self?.openExternally(url)
         }
         surfaceView.onPwdChanged = { [weak container] in container?.refreshTitle() }
         wirePaneCallbacks(container)
@@ -2382,11 +2393,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             url, fallbackApp: URL(fileURLWithPath: "/System/Applications/TextEdit.app"))
     }
 
+    /// Test seam: when set, replaces the real opener below. Nil in
+    /// production, so production behaviour is untouched — it exists because
+    /// `openExternally`'s callers otherwise reach `NSWorkspace`, which a test
+    /// must never do on the machine actually running the suite (see the
+    /// guards this backs in `wirePaneCallbacks` and `surfaceOpenURL`).
+    var openExternallyOverride: ((URL) -> Void)?
+
     /// Opens a URL/document in the user's `[open_with]` override, else
     /// its default app, handing keyboard focus over. An always-on-top
     /// panel would cover the target, so it's hidden first; a
     /// normal-level panel stays put and the app opens above it.
     func openExternally(_ url: URL, fallbackApp: URL? = nil) {
+        if let openExternallyOverride {
+            openExternallyOverride(url)
+            return
+        }
         if panelController.isShown, config.alwaysOnTop {
             panelController.hide()
         }
@@ -2643,6 +2665,18 @@ extension AppDelegate: GhosttyRuntimeDelegate {
                 .flatMap(URL.init(string:))
         guard let url else {
             NSLog("QuikTerm: unopenable URL from terminal: \(rawURL)")
+            return
+        }
+        // A `file:` URL names a path on whichever machine printed it. For a
+        // mirrored pane that is the PEER, not this Mac — the same risk
+        // `onOpenFile` above guards against, and the same fix: refuse rather
+        // than hand this Mac's opener a path that belongs to another
+        // machine. `http`/`https` are unaffected — they are already
+        // machine-independent, which is why only `file` is checked here.
+        if url.scheme?.lowercased() == "file",
+           tabManager.tab(for: view)?.isMirrored == true {
+            NSLog("QuikTerm peer: refusing to open \"%@\" — "
+                  + "it is a path on the peer, not this Mac", rawURL)
             return
         }
         switch LinkRouting.destination(
