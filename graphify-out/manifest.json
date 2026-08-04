@@ -1070,8 +1070,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/PeerClient.swift": {
-    "mtime": 1785812415.9612255,
-    "ast_hash": "b5dddc017ae23e4002d34600f12a9ff9",
+    "mtime": 1785813828.8317378,
+    "ast_hash": "aa0d15ed101aabed9b9dbed9ca987338",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PeerClientTests.swift": {
@@ -1092,6 +1092,21 @@
   "Tests/QuikTermTests/PeerStoreTests.swift": {
     "mtime": 1785812996.8569422,
     "ast_hash": "fc0abd51f89a445c5d3efdfc21b20942",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Peer/RemoteTabController.swift": {
+    "mtime": 1785813921.1302698,
+    "ast_hash": "0ebb40f38a05b9e370e51d4e699b7a81",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/PeerTestSupport.swift": {
+    "mtime": 1785813687.359121,
+    "ast_hash": "8fb0cedca358396ef3ca882e2296af43",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteTabControllerTests.swift": {
+    "mtime": 1785813853.517067,
+    "ast_hash": "af6002b8c6c5628217493cccf7107907",
     "semantic_hash": ""
   }
 }

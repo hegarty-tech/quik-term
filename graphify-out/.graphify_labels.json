@@ -173,5 +173,8 @@
   "171": "TabBarPlacement",
   "172": ".ghosttyScrollMods",
   "173": ".tab",
-  "175": ".draw"
+  "174": "Int",
+  "175": ".draw",
+  "176": "Phase",
+  "177": "TabCustomNameTests"
 }
