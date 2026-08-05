@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.0
 
 ### Remote tabs
 
@@ -41,6 +41,154 @@ reproduce the peer tab's layout and stay in sync as either side edits it.
   and to update it, and nothing goes on the wire. Before this, renaming a
   pane, recolouring one or dragging a divider on such a mirror made the
   peer hang up and the tab flap, with nothing on screen to explain it.
+
+### Peer files
+
+A mirrored tab's file browser, file opening, editing and drops all act on
+the *peer's* filesystem rather than this Mac's. Bytes ride a reserved
+binary channel (`0xF0`) alongside the pane streams — no pane stream can
+ever take it, since ids are capped at 16 and both ends reject anything
+above. Base64 inside JSON was the alternative and costs 33% on every byte:
+43 MB of text for a 32 MB file, over the frame decoder's own limit before
+chunking is even considered.
+
+- **⌘⇧F on a mirrored tab browses the peer.** It used to list *this* Mac —
+  the peer's cwd does not exist here, so it fell back to the local home and
+  offered a tree the user cannot reach from the shell in front of them. The
+  wire already carried `fs-list`/`fs-cd`/`fs-open` and the peer already
+  answered them; nothing on this side ever sent one.
+- **Opening a peer's file fetches it first.** Handing the peer's
+  `/Users/me/notes.md` to this Mac's opener would open a *different* file of
+  the same name and let the user edit it believing it was the peer's. The
+  bytes come here instead, into a temp copy under the peer's name, with
+  progress while they arrive and esc to cancel. Nothing partial is ever
+  presented as complete: bytes land in a `.part` file and are renamed only
+  once the count matches what `fs-begin` announced.
+- **Saving that copy pushes the edit back — atomically, or not at all.** The
+  peer stages incoming bytes in a dotfile *beside* the destination and
+  installs them with a single `rename(2)`. Beside, not in a temp dir,
+  because `rename` is only atomic within one filesystem, and a staging file
+  on another volume would silently degrade into the truncating,
+  interruptible copy this design exists to avoid. There is no instant at
+  which the user's file is half a file.
+- **The conflict rule is a SHA-256, not an mtime.** An mtime answers "was
+  this touched", which is the wrong question — `touch` moves it without
+  changing anything, and a one-second-resolution filesystem can hide a
+  change that matters. The digest answers what is actually being asked: are
+  these still the bytes the user was handed. It is checked twice, before
+  staging and again immediately before the rename, because a transfer takes
+  as long as it takes and the file may be edited at the peer's desk while it
+  runs. A write with no expectation at all is refused outright.
+- **The save watch is on the directory, not the file.** Almost every serious
+  editor saves by writing a sibling and renaming it over the top — so a
+  watch on the file's descriptor follows the inode and sits watching a
+  deleted file forever, silently never pushing the user's second save.
+- **Nothing is lost quietly.** Every ending that is not "it is on the peer"
+  reports a sentence naming the local path, and leaves the local file where
+  the editor still has it open. A conflict keeps both copies and says so. A
+  failure keeps the watch so the next save retries, and a connection that
+  returns pushes an edit that could not go while it was down. Quitting with
+  an undelivered edit now warns first — outranking `confirm_quit`, which
+  means "do not ask me every time", not "discard work" — and rescues the
+  bytes to `~/Library/Application Support/QuikTerm/unsaved-peer-edits`.
+- **Pasting an image or dropping a file into a mirrored pane transfers it**
+  and types the *peer's* path. Before, the ssh remote-paste route keyed off
+  a foreground pid a mirror deliberately reports as nil, so it typed THIS
+  Mac's path into a shell on another machine — naming a file that either is
+  not there or, worse, is a different one. This uses `fs-put`, not
+  `fs-write`: `fs-write` refuses a destination that is not already there and
+  does not hash to what the writer claims to be replacing, and a pasted
+  screenshot has no such expectation, so accepting one would punch a
+  create-hole through the single check protecting an existing file. Nothing
+  is typed unless every transfer succeeded.
+- **A transfer never starves the terminal.** At most 128 KB may be in flight
+  before the receiver's `fs-ack`, so a keystroke's echo queues behind four
+  chunks rather than behind a file. There is no timer — the acks are the
+  clock, so a slow link slows the transfer down by itself instead of
+  building a backlog. Files are capped at 32 MB; one that shrinks
+  mid-transfer fails rather than completing short, a duplicate transfer id
+  is refused rather than merged, and a dropped connection releases every
+  open file handle.
+
+### Fixes
+
+- **Every pane socket now has a name no other live session can draw.**
+  `PtySession` and `RemotePaneSession` named their unix socket from a single
+  32-bit random draw, and both `unlink` that path before `bind` — which they
+  must, since a crash leaves a stale socket behind. Two *live* sessions
+  drawing the same number (roughly one run in 2¹⁶ once a run has opened 300
+  panes) meant the second deleted the first's live socket. What the user saw
+  was a pane whose relay could never reconnect, with no error anywhere.
+- **The relay fd is never closed while a dispatch source is still registered
+  on it.** `cancel()` is asynchronous and the read and write sources'
+  unregistrations are not ordered against each other, so the read handler
+  could close a descriptor the write source still held — leaving the kernel
+  event machinery pointing at a number a later `socket()` has been handed.
+  Reachable on the ordinary path, not only under stress.
+- **Quitting actually reaches the peer, and takes its sockets with it.**
+  Closing every mirror writes a `detach` per stream, but the sends are
+  asynchronous twice over, so the process died with those frames still in
+  the pipeline and the peer went on holding every stream and the shell
+  behind it until TCP keepalive noticed, tens of seconds later. Shutdown now
+  flushes every connection and *then* stops it, under one half-second
+  deadline shared across all peers rather than one per peer.
+- **`split` is gated on what the peer advertises**, like every other verb. It
+  was the one client→peer verb sent unconditionally; a peer that cannot
+  decode it answers `error{code:"protocol"}` and closes the socket, which the
+  client reconnects and the tab flaps — silent, confusing, and triggered by
+  ⌘D.
+- **A mirror names its own directory when the browser opens.** ⌘⇧F sent
+  `fs-list` with a nil path whenever the peer's shell had not yet emitted an
+  OSC 7, which for a freshly attached mirror is always. A nil path is not
+  "this tab's directory" — `fs-list` carries no tab id, so nil means "peer,
+  pick one", and two mirrored tabs of the same peer both showed the peer's
+  focused tab.
+- **Temp trees from file transfers are bounded.** `quikterm-dropped/` had no
+  sweep at all and only ever grew; its sibling `quikterm-peer-files/` was
+  swept when a mirrored tab closed, so only a crash leaked one. Both are
+  swept now by one rule, once at launch, before anything in the run can
+  fetch or drop.
+
+### Performance
+
+- **Prompt events that changed nothing no longer run the pipeline.** Every
+  prompt in every local shell emits an OSC title and an OSC 7 pwd, and a TUI
+  with a titlestring re-emits the title per keystroke. Almost all carry the
+  value the tab already holds, and each was costing a tab-bar
+  teardown-and-rebuild, a session snapshot (one sysctl per pane) and a
+  `sessions` frame encoded once per attached device.
+- **The 5s save heartbeat no longer rewrites an unchanged session file.** An
+  idle app was performing an atomic temp-file-and-rename (~17k a day) on the
+  main thread to persist bytes identical to those already on disk.
+- **The AI monitor checks a pane's `comm` against the shell list before
+  fetching argv**, rather than after. The 1.5s tick was paying a
+  `KERN_PROCARGS2` sysctl pair and a full argv decode for every pane to
+  learn what `comm` had already said. Trade, noted at the method: a process
+  whose `comm` is a shell never has its argv consulted.
+- **A streamed binary frame is built in one allocation instead of three** —
+  two intermediate copies per pty output chunk, on the hottest path in the
+  app.
+- **Socket reads reuse a per-session scratch buffer** instead of allocating
+  and zeroing a fresh 64 KB per read — a malloc plus memset thousands of
+  times a second under a build log, usually to hold a few dozen bytes.
+
+### Upgrading
+
+Nothing to do on this Mac. Remote tabs are opt-in — pairing a peer is a
+deliberate act, and nothing listens until `[remote] enabled` is on.
+
+**Both Macs need 1.2.0 to get more than a bare mirror.** v1.1.0's `hello`
+carries no `features` field at all, and a peer that advertises nothing is
+treated as supporting nothing — so against a 1.1.0 peer, `split`, renaming a
+pane, recolouring one, dragging a divider and every file verb are refused.
+Attaching, the pane streams and detaching still work, so the mirror itself
+is usable.
+
+That refusal is the deliberate part: gating on advertised features rather
+than on a version number is what turns "too old" into a sentence you can
+read — the mirror's status strip names it and tells you to update that Mac —
+instead of the peer answering `error{code:"protocol"}`, closing the socket,
+and leaving the tab flapping with nothing on screen to explain it.
 
 ## v1.1.0
 
