@@ -200,5 +200,10 @@
   "198": "BrowserToolbarTests",
   "199": "Mode",
   "200": "NewPeerTab",
-  "204": "UnbuiltReason"
+  "201": "RemotePaletteTests",
+  "202": "ControlRequest",
+  "203": ".dismiss",
+  "204": "UnbuiltReason",
+  "205": ".tearDown",
+  "206": ".testHideOnAttachCanBeTurnedOff"
 }
