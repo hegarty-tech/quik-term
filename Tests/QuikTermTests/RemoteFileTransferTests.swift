@@ -57,6 +57,7 @@ final class RemoteFileTransferWireTests: XCTestCase {
             .fsRead(transfer: 1, path: "/peer/notes.md"),
             .fsWrite(transfer: 2, path: "/peer/notes.md", size: 1234,
                      expect: Self.sampleIdentity),
+            .fsPut(transfer: 3, name: "Screen Shot 2026-08-04.png", size: 4096),
             .fsAck(transfer: 4_294_967_295, bytes: 32768),
             .fsCancel(transfer: 12),
         ] {
@@ -69,8 +70,12 @@ final class RemoteFileTransferWireTests: XCTestCase {
         for message: RemoteServerMessage in [
             .fsBegin(transfer: 9, path: "/peer/notes.md", size: 1234),
             .fsAck(transfer: 9, bytes: 4096),
-            .fsEnd(transfer: 9, identity: Self.sampleIdentity),
-            .fsEnd(transfer: 9, identity: nil),
+            .fsEnd(transfer: 9, identity: Self.sampleIdentity, path: nil),
+            .fsEnd(transfer: 9, identity: nil, path: nil),
+            // The put's answer: where the receiver put it, which is the only
+            // thing the other end may type into a shell.
+            .fsEnd(transfer: 9, identity: Self.sampleIdentity,
+                   path: "/var/folders/xx/T/quikterm-dropped/9/shot.png"),
             .fsError(transfer: 9, message: "no such file: /peer/nope"),
         ] {
             XCTAssertEqual(RemoteServerMessage.decode(message.encoded()), message,

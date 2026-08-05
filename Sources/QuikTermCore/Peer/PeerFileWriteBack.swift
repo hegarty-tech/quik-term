@@ -37,6 +37,70 @@ enum PeerEditRescue {
             return nil
         }
     }
+
+    /// How long a rescued edit is kept. Thirty days, which is long past the
+    /// point where a person who was going to act on "your edited copy is at …"
+    /// has acted on it, and long enough that a fortnight away from the machine
+    /// costs nobody anything.
+    static let lifetime: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Sweeps old rescued edits, and answers what it deleted.
+    ///
+    /// **Why prune at all**: nothing else ever does, and every failed
+    /// write-back and every mirrored tab closed over an unsaved edit leaves a
+    /// copy here for good. A directory that only grows is a directory nobody
+    /// ever looks in.
+    ///
+    /// **Two rules keep this from being a way to lose work.**
+    ///
+    /// 1. **Age only.** A file younger than `lifetime` is never touched,
+    ///    whatever else is here. There is no count cap: "twenty is enough" is a
+    ///    guess about how much work someone has in flight, and being wrong about
+    ///    it deletes the twenty-first thing they were about to recover.
+    /// 2. **The newest rescue for a peer always survives**, however old it is.
+    ///    That is the one a person is most likely to come looking for, it costs
+    ///    one file per peer to keep, and it means this sweep can never leave
+    ///    somebody who went away for two months with nothing at all.
+    ///
+    /// Only *files* directly under each peer's directory are considered — this
+    /// never recurses and never removes a directory it did not empty itself, so
+    /// anything a future version puts here is left alone rather than swept up by
+    /// a rule that predates it.
+    @discardableResult
+    static func prune(at root: URL? = nil, now: Date = Date(),
+                      lifetime: TimeInterval = PeerEditRescue.lifetime) -> [URL] {
+        let base = root ?? QuikPaths.rescuedPeerEdits()
+        let manager = FileManager.default
+        guard let peers = try? manager.contentsOfDirectory(
+            at: base, includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]) else { return [] }
+        var deleted: [URL] = []
+        for peer in peers {
+            guard (try? peer.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+                  let files = try? manager.contentsOfDirectory(
+                      at: peer, includingPropertiesForKeys: [.contentModificationDateKey],
+                      options: [.skipsHiddenFiles]) else { continue }
+            let dated: [(url: URL, date: Date)] = files.compactMap { url in
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey,
+                                                              .contentModificationDateKey])
+                guard values?.isDirectory != true else { return nil }
+                // No modification date at all: treat it as new. Guessing "old"
+                // about a file whose age is unknown is how a sweep deletes
+                // something it should not have.
+                return (url, values?.contentModificationDate ?? now)
+            }
+            guard let newest = dated.max(by: { $0.date < $1.date })?.url else { continue }
+            for file in dated where file.url != newest
+                && now.timeIntervalSince(file.date) > lifetime {
+                guard (try? manager.removeItem(at: file.url)) != nil else { continue }
+                deleted.append(file.url)
+            }
+            // The peer's own directory is deliberately left, always: rule 2
+            // means it still holds that peer's newest rescue, so there is never
+            // an empty one to remove.
+        }
+        return deleted
+    }
 }
 
 /// A watch on one directory, cancelled by dropping it (or by `stop()`).

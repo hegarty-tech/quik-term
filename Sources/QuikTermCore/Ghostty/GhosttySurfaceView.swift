@@ -781,22 +781,40 @@ extension GhosttySurfaceView {
         return true
     }
 
-    /// Runs the remote-paste decision for this pane: detects an ssh
-    /// foreground session, transfers file/image items, and completes
-    /// (always on main) with the text to inject — remote paths on
-    /// success, the local text otherwise. Failure/progress notices go
+    /// Runs the remote-paste decision for this pane and completes (always on
+    /// main) with the text to inject.
+    ///
+    /// Three cases, and every door that can put bytes into a pane comes through
+    /// here so none of them can differ: an **ssh** pane transfers over `scp` and
+    /// types the remote paths; a **mirrored** pane sends the bytes to its peer
+    /// over the mirror's own channel and types the peer's paths; an ordinary
+    /// pane types the local text unchanged. Failure and progress notices go
     /// through the runtime delegate's notification path.
     func remotePasteText(items: [ClipboardPaste.Item], localText: String,
                          completion: @escaping (String) -> Void) {
+        // `foregroundSource`, not `foregroundProcessID == nil`: a pane with an
+        // idle shell has no foreground pid either, and treating *it* as a
+        // mirror would break every ordinary local paste. The source is the fact
+        // about what kind of pane this is.
+        let mirrored = foregroundSource == .mirror
         RemotePaste.finalText(
             items: items,
             localText: localText,
             foregroundPid: foregroundProcessID,
-            // `foregroundSource`, not `foregroundProcessID == nil`: a pane
-            // with an idle shell has no foreground pid either, and refusing
-            // *its* pastes would break the ordinary local case. The source is
-            // the fact about what kind of pane this is.
-            isMirroredPane: foregroundSource == .mirror,
+            isMirroredPane: mirrored,
+            // Only built for a mirror. A nil here is what `RemotePaste` reads as
+            // "no way to reach that machine", and it refuses rather than typing
+            // a local path — so a delegate that has gone away fails safe.
+            sendToPeer: mirrored ? { [weak self] paths, done in
+                guard let self, let delegate = self.runtime?.delegate else {
+                    done(.failed("this pane is no longer connected to its Mac"))
+                    return
+                }
+                delegate.surfaceSendFilesToPeer(self, paths: paths, completion: done)
+            } : nil,
+            peerName: (runtime?.delegate?.surfacePeerName(self)).flatMap {
+                $0.isEmpty ? nil : $0
+            } ?? "the other Mac",
             notify: { [weak self] title, body in
                 guard let self else { return }
                 self.runtime?.delegate?.surfaceNotification(

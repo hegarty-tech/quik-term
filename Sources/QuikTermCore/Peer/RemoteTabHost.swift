@@ -343,6 +343,11 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
         // user already saved it once, and asking them to notice a missed
         // notification and save again is not a recovery story.
         if let reason = unreachableReason() {
+            // A paste in flight, too. Its bytes are safe (they are still on this
+            // Mac), but the user must be told rather than left with a ⌘V that
+            // never completed — and, above all, nothing may be typed for a file
+            // that did not arrive.
+            pendingDrop?.connectionUnreachable(reason)
             for watch in writeBacks { watch.connectionUnreachable(reason) }
         } else {
             for watch in writeBacks { watch.connectionReturned() }
@@ -561,6 +566,11 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             client.send(.fsCancel(transfer: fetch.transfer))
             fetch.fail("this mirror is closed")
         }
+        // And a paste on its way to the peer: the pane it was going to be typed
+        // into is going away, so the transfer is cancelled and the caller is
+        // answered rather than left holding an open clipboard request.
+        pendingDrop?.cancel("this mirror is closed")
+        pendingDrop = nil
         // Every watch stops here — this tab is the only thing that could push a
         // save, and a dispatch source outliving it would be a leak watching for
         // nobody. A copy the user has edited is rescued and reported rather
@@ -656,12 +666,13 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
             fetch.begin(size: size)
             return
         case .fsAck(let transfer, let bytes):
-            // A write-back's window. Broadcast rather than looked up: each
-            // watch ignores a transfer that is not its own, and one socket
-            // carries every mirrored tab of this peer.
+            // A paste's window, or a write-back's. Offered to the drop first
+            // and only then broadcast: each ignores a transfer that is not its
+            // own, and one socket carries every mirrored tab of this peer.
+            if pendingDrop?.acknowledged(transfer: transfer, bytes: bytes) == true { return }
             for watch in writeBacks { watch.acknowledged(transfer: transfer, bytes: bytes) }
             return
-        case .fsEnd(let transfer, let identity):
+        case .fsEnd(let transfer, let identity, let landedAt):
             // `fs-end` now answers BOTH directions — a fetch finishing, and a
             // write-back landing. Getting this wrong in either direction is the
             // sibling-path mistake this feature has made eight times: a
@@ -672,6 +683,10 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
                 fetch.finish(announced: identity)
                 return
             }
+            // `fs-end` now answers THREE things. A paste's completion is the one
+            // that carries a path, and dropping it here would leave the user's
+            // ⌘V hanging with the bytes already on the other machine.
+            if pendingDrop?.completed(transfer: transfer, path: landedAt) == true { return }
             for watch in writeBacks { watch.completed(transfer: transfer, identity: identity) }
             return
         case .fsError(let transfer, let text):
@@ -680,6 +695,9 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
                 fetch.fail(text.isEmpty ? "\(peerName) could not read it" : text)
                 return
             }
+            if pendingDrop?.failed(transfer: transfer,
+                                   message: text.isEmpty
+                                       ? "\(peerName) refused the file" : text) == true { return }
             for watch in writeBacks {
                 watch.failed(transfer: transfer,
                              message: text.isEmpty ? "\(peerName) refused the write" : text)
@@ -910,6 +928,84 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
         writeBacks.append(watch)
         watch.start()
     }
+
+    // MARK: - Pasting or dropping a file into a mirrored pane
+
+    /// The paste in flight, or nil. At most one, exactly like `pendingFetch`:
+    /// a paste is one gesture, and a second one before the first has landed is
+    /// the user having changed their mind.
+    private var pendingDrop: PeerFileDrop?
+
+    /// See `PeerFileDrop.stallTimeout`. Tests drive this in milliseconds;
+    /// nothing else writes it.
+    var dropStallTimeout: TimeInterval = 20
+
+    /// Copies `localPaths` — files on THIS Mac — to the peer, and answers with
+    /// the peer's own paths for them.
+    ///
+    /// This is what makes pasting a screenshot or dropping a file into a
+    /// mirrored pane work at all. The pane's shell is on the peer, so the local
+    /// path is meaningless there (and, when it happens to exist, actively
+    /// wrong); the bytes have to go across before anything can be typed.
+    ///
+    /// **`fs-put`, not `scp`.** The ssh route this parallels has to negotiate an
+    /// authenticated connection — keys, a password dialog, a ControlMaster
+    /// socket. A mirror already has an authenticated channel to that machine,
+    /// so there is nothing to negotiate; using it also means the transfer is
+    /// paced by the same window that keeps a fetch off the terminal's back,
+    /// rather than by a subprocess this app cannot see into.
+    ///
+    /// Every refusal this Mac can make is made **before anything goes on the
+    /// wire**, each naming its own reason, and `completion` fires exactly once
+    /// on main.
+    func sendFilesToPeer(_ localPaths: [String],
+                         completion: @escaping (PeerDropResult) -> Void) {
+        if let reason = unreachableReason() {
+            completion(.failed(reason))
+            return
+        }
+        // The peer may never have advertised the verb, in which case asking
+        // would be a message it cannot decode — and an undecodable message
+        // closes the socket (see `RemoteFeature`).
+        if let reason = featureRefusal(RemoteFeature.fsPut) {
+            completion(.failed(reason))
+            return
+        }
+        guard pendingDrop == nil else {
+            completion(.failed("another paste to \(peerName) is still going"))
+            return
+        }
+        let drop = PeerFileDrop(
+            localPaths: localPaths, peerName: peerName,
+            send: { [weak self] message in self?.client.send(message) },
+            sendChunk: { [weak self] payload in
+                // The same channel a fetch's chunks arrive on and a write-back's
+                // leave on, framed by the transport exactly as they are there.
+                self?.client.sendBinary(streamId: RemoteBinaryChannel.file, payload)
+            },
+            refusal: { [weak self] in
+                guard let self else { return "this mirror is closed" }
+                return self.unreachableReason()
+            },
+            completion: { [weak self] result in
+                self?.pendingDrop = nil
+                completion(result)
+            })
+        drop.stallTimeout = dropStallTimeout
+        drop.onProgress = { [weak self] index, count in
+            self?.onDropProgress?(index, count)
+        }
+        pendingDrop = drop
+        drop.start()
+    }
+
+    /// "File `index + 1` of `count` is on its way" — the caller turns this into
+    /// the notice a user sees when a big paste takes a moment.
+    var onDropProgress: ((Int, Int) -> Void)?
+
+    /// Whether a paste is on the wire. The fact `close()` acts on, and what a
+    /// test asserts.
+    var hasPendingDrop: Bool { pendingDrop != nil }
 
     /// Why an edit cannot go back right now, or nil when it can.
     ///

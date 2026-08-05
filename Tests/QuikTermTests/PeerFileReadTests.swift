@@ -197,13 +197,14 @@ final class PeerFileReadBrokerTests: XCTestCase {
         RemoteServerMessage.fsEnd(
             transfer: transfer,
             identity: PeerFileIdentity(size: bytes.count,
-                                       digest: RemoteFileTransfer.digest(of: bytes))).encoded()
+                                       digest: RemoteFileTransfer.digest(of: bytes)),
+            path: nil).encoded()
     }
 
     /// Whether a transfer was ever completed, whatever identity it carried.
     private func ended(_ transfer: UInt32) -> Bool {
         texts.contains {
-            guard case .fsEnd(let id, _) = RemoteServerMessage.decode($0) else { return false }
+            guard case .fsEnd(let id, _, _) = RemoteServerMessage.decode($0) else { return false }
             return id == transfer
         }
     }

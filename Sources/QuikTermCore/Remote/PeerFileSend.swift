@@ -119,7 +119,12 @@ extension PeerFileSendSignals {
     -> PeerFileSendSignals {
         PeerFileSendSignals(
             announce: { size in send(.fsBegin(transfer: transfer, path: path, size: size)) },
-            complete: { identity in send(.fsEnd(transfer: transfer, identity: identity)) },
+            // No `path`: the reader named the file, so echoing it back would be
+            // noise. Only `fs-put` — where this end chooses the destination —
+            // answers with one.
+            complete: { identity in
+                send(.fsEnd(transfer: transfer, identity: identity, path: nil))
+            },
             abort: { message in send(.fsError(transfer: transfer, message: message)) })
     }
 }

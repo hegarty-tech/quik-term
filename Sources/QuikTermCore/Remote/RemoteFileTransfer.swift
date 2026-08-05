@@ -31,6 +31,26 @@ enum RemoteFeature {
     /// be "cannot send files".
     static let fsWrite = "fs-write"
 
+    /// `fs-put` — "take these bytes, put them somewhere of your own choosing,
+    /// and tell me where you put them".
+    ///
+    /// **Why this is not `fs-write` with a flag.** `fs-write` replaces a file
+    /// the writer was handed, and its whole value is the rule that it will not
+    /// overwrite anything whose current contents are not what the writer said
+    /// (`PeerDiskFile.openForWrite`). A pasted screenshot has no such
+    /// expectation — there is nothing at the far end yet — so making `fs-write`
+    /// accept one would mean punching a "create" hole through the one check
+    /// standing between this protocol and somebody's document. `fs-put` cannot
+    /// touch a pre-existing file at all: it only ever creates, inside a
+    /// directory the receiver makes for that transfer alone.
+    ///
+    /// **And the receiver names the destination, not the sender.** The sender
+    /// is on another machine; it does not know the peer's temp directory, and a
+    /// path it guessed would be a path it could get wrong. The peer answers
+    /// `fs-end` with the absolute path it wrote, which is the only thing this
+    /// Mac ever types into the peer's shell.
+    static let fsPut = "fs-put"
+
     /// `rename` — a pane's or a tab's title, written by the peer.
     static let rename = "rename"
 
@@ -56,6 +76,7 @@ enum RemoteFeature {
         switch feature {
         case fsRead: return "send files"
         case fsWrite: return "accept an edited file"
+        case fsPut: return "accept a pasted or dropped file"
         case rename: return "accept a rename"
         case setColor: return "accept a colour change"
         case setRatio: return "accept a divider move"

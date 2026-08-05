@@ -30,6 +30,19 @@ protocol PeerFileWriting: AnyObject {
 typealias PeerFileOpeningForWrite =
     (_ path: String, _ size: Int, _ expect: PeerFileIdentity) -> Result<PeerFileWriting, ControlFailure>
 
+/// Where an `fs-put`'s bytes will go, chosen **here** rather than by the sender
+/// — see `RemoteFeature.fsPut`. The `path` is the absolute destination, and it
+/// is what travels back in `fs-end` for the other Mac to type.
+struct PeerFileDestination {
+    let sink: PeerFileWriting
+    let path: String
+}
+
+/// Makes a destination for one `fs-put`, or says why not. A seam for the same
+/// reason `PeerFileOpeningForWrite` is one.
+typealias PeerFileOpeningForPut =
+    (_ name: String, _ size: Int, _ transfer: UInt32) -> Result<PeerFileDestination, ControlFailure>
+
 extension PeerDiskFile {
     /// Where every refusal `fs-write` can make is decided, and where the
     /// **atomicity** and **conflict** rules live.
@@ -105,6 +118,156 @@ extension PeerDiskFile {
         }
         return .success(Staged(path: path, staging: staging, expect: expect,
                                permissions: permissions, handle: handle))
+    }
+
+    /// Where a pasted or dropped file lands on this Mac: one directory per
+    /// transfer, under the user's own temp directory.
+    ///
+    /// **The peer's temp directory, not `/tmp`.** The ssh route this replaces
+    /// (`RemoteTransfer.upload`) uses `/tmp/quikterm-<uuid>/` because the far
+    /// end may be any unix and its `TMPDIR` is not knowable from here. A peer is
+    /// a Mac running this same app, so the better answer is available: its
+    /// per-user temp directory is `0700` to that user, where `/tmp` is
+    /// world-readable — and a screenshot someone pasted into a shell is not
+    /// something to leave readable by every account on the machine.
+    ///
+    /// **One directory per transfer**, for `RemoteTransfer.remotePaths`'
+    /// reason: the basename is kept so the CLI at the other end sees
+    /// `report.pdf` rather than a uuid, and two files of the same name from
+    /// different folders must not be able to collide.
+    ///
+    /// **Nothing prunes these.** They are the user's own pasted files, sitting
+    /// in a directory macOS sweeps on its own schedule; deleting them on any
+    /// event this app can see would mean deleting a path the user may be about
+    /// to type again.
+    static func dropDirectory(transfer: UInt32) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-dropped", isDirectory: true)
+            .appendingPathComponent("\(transfer)", isDirectory: true)
+    }
+
+    /// Opens a destination for `fs-put`. Every refusal this verb can make is
+    /// decided here.
+    ///
+    /// **It cannot touch an existing file, by construction.** The directory is
+    /// created for this transfer and nothing else, and the destination inside it
+    /// is refused if anything is already there. So where `openForWrite` needs a
+    /// conflict rule to protect the user's documents, this one needs none: there
+    /// is no document within its reach. That is the whole reason `fs-put` is a
+    /// separate verb rather than a flag on `fs-write`.
+    ///
+    /// `name` is sender-supplied and is reduced to a bare filename by
+    /// `PeerFileFetch.localName` — the same rule, in the same one place, that
+    /// keeps a fetched file inside its own directory.
+    static func openForPut(name: String, size: Int, transfer: UInt32)
+    -> Result<PeerFileDestination, ControlFailure> {
+        func fail(_ code: ControlErrorCode, _ message: String)
+        -> Result<PeerFileDestination, ControlFailure> {
+            .failure(ControlFailure(code: code, message: message))
+        }
+        guard size <= RemoteFileTransfer.maxFileBytes else {
+            return fail(.badRequest,
+                        "\(name) is \(RemoteFileTransfer.describe(bytes: size)) — the limit is "
+                        + RemoteFileTransfer.describe(bytes: RemoteFileTransfer.maxFileBytes))
+        }
+        let directory = dropDirectory(transfer: transfer)
+        let safe = PeerFileFetch.localName(for: name)
+        let destination = directory.appendingPathComponent(safe)
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: NSNumber(value: UInt16(0o700))])
+        } catch {
+            return fail(.badRequest,
+                        "could not make a place for \(safe): \(error.localizedDescription)")
+        }
+        // Refused rather than overwritten. A fresh per-transfer directory makes
+        // this all but impossible, and "all but" is not the same as "cannot":
+        // if something IS there, it is not this transfer's, and clobbering it
+        // would be the one thing this verb promises never to do.
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            return fail(.badRequest, "\(destination.path) already exists")
+        }
+        let staging = directory.appendingPathComponent("." + safe + ".part")
+        guard FileManager.default.createFile(
+            atPath: staging.path, contents: nil,
+            attributes: [.posixPermissions: NSNumber(value: UInt16(0o600))]),
+              let handle = FileHandle(forWritingAtPath: staging.path) else {
+            return fail(.badRequest, "cannot write in \(directory.path)")
+        }
+        return .success(PeerFileDestination(
+            sink: Dropped(path: destination.path, staging: staging.path,
+                          directory: directory.path, handle: handle),
+            path: destination.path))
+    }
+
+    /// An `fs-put` in progress: a `.part` beside the destination in the
+    /// transfer's own directory, renamed into place only when every announced
+    /// byte has landed.
+    ///
+    /// Deliberately **not** `Staged`: that class carries the conflict rule and
+    /// the destination's mode, both of which are about replacing a file that
+    /// already exists. This one creates, and the whole directory goes away if it
+    /// does not finish — so a paste that failed leaves nothing at all behind,
+    /// which is the same promise `PeerFileFetch` makes in the other direction.
+    private final class Dropped: PeerFileWriting {
+        private let path: String
+        private let staging: String
+        private let directory: String
+        private let handle: FileHandle
+        private var written = 0
+        private var done = false
+
+        init(path: String, staging: String, directory: String, handle: FileHandle) {
+            self.path = path
+            self.staging = staging
+            self.directory = directory
+            self.handle = handle
+        }
+
+        deinit { discard() }
+
+        func write(_ bytes: Data) throws {
+            guard !done else { return }
+            try handle.write(contentsOf: bytes)
+            written += bytes.count
+        }
+
+        func commit(digest: String) throws -> PeerFileIdentity {
+            guard !done else {
+                throw ControlFailure(code: .badRequest, message: "\(path) was already written")
+            }
+            try handle.synchronize()
+            try handle.close()
+            // 0644, not the 0600 the staging file was written with: the point of
+            // the file is that a program in the peer's shell reads it, and that
+            // program is this user's. The directory above is 0700, which is what
+            // actually keeps it out of other accounts' way.
+            chmod(staging, 0o644)
+            guard rename(staging, path) == 0 else {
+                let reason = String(cString: strerror(errno))
+                done = true
+                discardDirectory()
+                throw ControlFailure(code: .badRequest,
+                                     message: "could not put \(path) in place: \(reason)")
+            }
+            done = true
+            return PeerFileIdentity(size: written, digest: digest)
+        }
+
+        func discard() {
+            guard !done else { return }
+            done = true
+            try? handle.close()
+            discardDirectory()
+        }
+
+        /// The whole per-transfer directory, not just the staging file: it
+        /// exists for this transfer alone, and a paste that failed must leave
+        /// nothing for the user to find later and wonder about.
+        private func discardDirectory() {
+            try? FileManager.default.removeItem(atPath: directory)
+        }
     }
 
     /// A staging file beside the destination, installed with one `rename(2)`.
@@ -205,6 +368,13 @@ final class PeerFileReceive {
     private let path: String
     private let expected: Int
     private let sink: PeerFileWriting
+    /// Whether the completion says **where** the bytes went.
+    ///
+    /// True only for an `fs-put`, where this end chose the destination and the
+    /// other end has no other way to learn it — and where that path is about to
+    /// be typed into a shell. For an `fs-write` the writer named the path
+    /// itself, so echoing it back would be noise on the wire.
+    private let answersWithPath: Bool
     private let sendMessage: (RemoteServerMessage) -> Void
     /// Fired exactly once, on every ending, so the owner drops it from its
     /// table and releases the staging handle with it.
@@ -215,12 +385,14 @@ final class PeerFileReceive {
     private var finished = false
 
     init(transfer: UInt32, path: String, size: Int, sink: PeerFileWriting,
+         answersWithPath: Bool = false,
          sendMessage: @escaping (RemoteServerMessage) -> Void,
          onFinished: @escaping (UInt32) -> Void) {
         self.transfer = transfer
         self.path = path
         self.expected = size
         self.sink = sink
+        self.answersWithPath = answersWithPath
         self.sendMessage = sendMessage
         self.onFinished = onFinished
     }
@@ -270,7 +442,8 @@ final class PeerFileReceive {
         do {
             let identity = try sink.commit(digest: running.finish())
             finished = true
-            sendMessage(.fsEnd(transfer: transfer, identity: identity))
+            sendMessage(.fsEnd(transfer: transfer, identity: identity,
+                               path: answersWithPath ? path : nil))
             onFinished(transfer)
         } catch let failure as ControlFailure {
             fail(failure.message)

@@ -14,6 +14,20 @@ public protocol GhosttyRuntimeDelegate: AnyObject {
     func surfaceNotification(_ view: GhosttySurfaceView, title: String, body: String)
     func surfaceOpenURL(_ view: GhosttySurfaceView, url: String)
     func newTabRequested()
+    /// Copies files on **this** Mac to the machine a mirrored pane's shell runs
+    /// on, and answers with that machine's own paths for them.
+    ///
+    /// Asked by `GhosttySurfaceView.remotePasteText` for a mirrored pane only.
+    /// The surface cannot answer it itself: the transport belongs to the tab's
+    /// `RemoteTabHost`, and a surface knows nothing about tabs.
+    ///
+    /// `completion` fires exactly once, on main. **A `.failed` must leave
+    /// nothing typed** — see `RemotePaste`.
+    func surfaceSendFilesToPeer(_ view: GhosttySurfaceView, paths: [String],
+                                completion: @escaping (PeerDropResult) -> Void)
+    /// The display name of the peer a mirrored pane belongs to, for the
+    /// sentences a person reads. Nil for an ordinary pane.
+    func surfacePeerName(_ view: GhosttySurfaceView) -> String?
 }
 
 public final class GhosttyRuntime {

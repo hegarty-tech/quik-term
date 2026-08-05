@@ -630,3 +630,99 @@ final class PeerFileWriteBackUnitTests: XCTestCase {
                      "a directory that cannot be opened answers nil rather than pretending")
     }
 }
+
+/// Housekeeping for the rescued-edit directory.
+///
+/// **What every test here is really about**: this sweep must never be a way to
+/// lose work. Nothing recent goes, and a peer's newest rescue never goes at all.
+final class PeerEditRescuePruneTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-prune-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        if let root { try? FileManager.default.removeItem(at: root) }
+        super.tearDown()
+    }
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @discardableResult
+    private func rescued(_ peer: String, _ name: String, daysOld: Double) throws -> URL {
+        let directory = root.appendingPathComponent(peer, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(name)
+        try Data("an edit that never landed\n".utf8).write(to: url)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-daysOld * 24 * 60 * 60)],
+            ofItemAtPath: url.path)
+        return url
+    }
+
+    private func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// The point: a directory nothing ever prunes is a directory nobody ever
+    /// looks in.
+    func testAnOldRescueIsSweptUp() throws {
+        let old = try rescued("studio", "old-notes.md", daysOld: 90)
+        let recent = try rescued("studio", "todays-notes.md", daysOld: 0)
+
+        let swept = PeerEditRescue.prune(at: root, now: now)
+
+        // By name: the temp directory reaches this code through /private and
+        // comes back through /var, and the two spell one file.
+        XCTAssertEqual(swept.map(\.lastPathComponent), [old.lastPathComponent])
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(recent))
+    }
+
+    /// **Rule 1.** Nothing inside the window is touched, however much of it
+    /// there is. A count cap would be a guess about how much work somebody has
+    /// in flight, and being wrong about it deletes the thing they came for.
+    func testNothingYoungerThanTheWindowIsEverTouched() throws {
+        var kept: [URL] = []
+        for i in 0..<40 { kept.append(try rescued("studio", "note-\(i).md", daysOld: 29)) }
+
+        XCTAssertEqual(PeerEditRescue.prune(at: root, now: now), [])
+
+        XCTAssertTrue(kept.allSatisfy(exists))
+    }
+
+    /// **Rule 2.** Two months away from the machine must not come back to an
+    /// empty directory: the newest rescue for a peer survives at any age.
+    func testThePeersNewestRescueSurvivesHoweverOldItIs() throws {
+        let older = try rescued("studio", "older.md", daysOld: 400)
+        let newest = try rescued("studio", "newest.md", daysOld: 200)
+
+        let swept = PeerEditRescue.prune(at: root, now: now)
+
+        XCTAssertEqual(swept.map(\.lastPathComponent), [older.lastPathComponent])
+        XCTAssertTrue(exists(newest), "the one they are most likely to come looking for")
+    }
+
+    /// Per peer, not globally: one machine's newest must not be sacrificed to
+    /// another's.
+    func testEveryPeerKeepsItsOwnNewest() throws {
+        let studio = try rescued("studio", "s.md", daysOld: 300)
+        let laptop = try rescued("laptop", "l.md", daysOld: 500)
+
+        XCTAssertEqual(PeerEditRescue.prune(at: root, now: now), [])
+
+        XCTAssertTrue(exists(studio))
+        XCTAssertTrue(exists(laptop))
+    }
+
+    /// A rescue directory that is not there at all is not an error — the
+    /// overwhelmingly common case, on a Mac that has never mirrored anything.
+    func testAnAbsentDirectoryIsNotAnError() {
+        XCTAssertEqual(
+            PeerEditRescue.prune(at: root.appendingPathComponent("nope"), now: now), [])
+    }
+}

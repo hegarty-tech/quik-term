@@ -305,7 +305,7 @@ final class MirroredFileFetchTests: XCTestCase {
         host.deliver(peerMessage: .fsBegin(transfer: transfer,
                                            path: "/peer/src/notes.md", size: 5))
         host.deliver(fileChunk: transfer, Data("hello".utf8))
-        host.deliver(peerMessage: .fsEnd(transfer: transfer, identity: nil))
+        host.deliver(peerMessage: .fsEnd(transfer: transfer, identity: nil, path: nil))
 
         let url = try XCTUnwrap(producedURL)
         XCTAssertEqual(try Data(contentsOf: url), Data("hello".utf8))
@@ -347,7 +347,7 @@ final class MirroredFileFetchTests: XCTestCase {
         host.deliver(peerMessage: .fsBegin(transfer: transfer, path: "/p", size: 4))
 
         host.deliver(fileChunk: transfer &+ 1, Data("nope".utf8))
-        host.deliver(peerMessage: .fsEnd(transfer: transfer &+ 1, identity: nil))
+        host.deliver(peerMessage: .fsEnd(transfer: transfer &+ 1, identity: nil, path: nil))
 
         XCTAssertTrue(acks.isEmpty)
         XCTAssertTrue(results.isEmpty, "someone else's transfer is not this one's answer")

@@ -878,6 +878,60 @@ final class RemoteLocalEditRoutingTests: XCTestCase {
         XCTAssertEqual(delegate.savedTabs.map(\.name), ["work"])
     }
 
+    // MARK: - A paste or a drop into a mirrored pane
+
+    /// **The door, wired to something.** `GhosttySurfaceView` cannot reach a
+    /// transport by itself — the mirror belongs to the tab — so it asks the app
+    /// layer, and this is the hop that has to exist. A delegate method that
+    /// resolved to nothing would leave every paste refusing with a sentence and
+    /// no test anywhere the wiser.
+    func testPastingIntoAMirroredPaneReachesThatTabsPeer() throws {
+        showMirror(["%p1"])
+        let surface = try XCTUnwrap(mirroredTab.panes.first?.paneSurface)
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-paste-\(UUID().uuidString).png")
+        try Data("a screenshot\n".utf8).write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+
+        delegate.surfaceSendFilesToPeer(surface, paths: [file.path]) { _ in }
+
+        let puts = client.sent.compactMap { message -> String? in
+            if case .fsPut(_, let name, _) = message { return name }
+            return nil
+        }
+        XCTAssertEqual(puts, [file.lastPathComponent],
+                       "the bytes go to the peer this tab mirrors")
+    }
+
+    /// An ordinary pane has no peer, and the answer is a **refusal** — never a
+    /// quiet fall-through to the local path, which is the whole bug.
+    func testPastingIntoAnOrdinaryPaneIsRefusedRatherThanSentAnywhere() throws {
+        delegate.tabManager.select(index: 0)
+        let surface = try XCTUnwrap(ordinaryTab.panes.first?.paneSurface)
+        var results: [PeerDropResult] = []
+
+        delegate.surfaceSendFilesToPeer(surface, paths: ["/tmp/whatever.png"]) {
+            results.append($0)
+        }
+
+        guard case .failed(let reason) = results.first else {
+            return XCTFail("a pane with no peer must be refused, got \(results)")
+        }
+        XCTAssertTrue(reason.contains("no longer mirroring"), reason)
+        XCTAssertTrue(client.sent.allSatisfy { if case .fsPut = $0 { return false }; return true })
+    }
+
+    /// The name in the sentences a user reads comes from the tab's own mirror.
+    func testTheSurfaceCanNameThePeerItBelongsTo() throws {
+        showMirror(["%p1"])
+
+        XCTAssertEqual(
+            delegate.surfacePeerName(try XCTUnwrap(mirroredTab.panes.first?.paneSurface)),
+            "studio")
+        XCTAssertNil(
+            delegate.surfacePeerName(try XCTUnwrap(ordinaryTab.panes.first?.paneSurface)))
+    }
+
     // MARK: - Helpers
 
     /// Gives the mirrored tab's view a real size BEFORE the push that builds

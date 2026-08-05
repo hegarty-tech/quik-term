@@ -78,6 +78,12 @@ final class RemoteBroker {
     /// and a test needs to be able to *cause* both.
     let openFileForWrite: PeerFileOpeningForWrite
 
+    /// Makes a destination for `fs-put` — a file pasted or dropped into a pane
+    /// that mirrors this Mac. A seam so the broker's tests can drive a full
+    /// exchange without leaving files in the temp directory of the machine
+    /// running the suite.
+    let openFileForPut: PeerFileOpeningForPut
+
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) },
@@ -87,6 +93,9 @@ final class RemoteBroker {
          openFile: @escaping PeerFileOpening = { PeerDiskFile.open(path: $0) },
          openFileForWrite: @escaping PeerFileOpeningForWrite = {
              PeerDiskFile.openForWrite(path: $0, size: $1, expect: $2)
+         },
+         openFileForPut: @escaping PeerFileOpeningForPut = {
+             PeerDiskFile.openForPut(name: $0, size: $1, transfer: $2)
          }) {
         self.facade = facade
         self.auth = auth
@@ -96,6 +105,7 @@ final class RemoteBroker {
         self.resizePolicy = resizePolicy
         self.openFile = openFile
         self.openFileForWrite = openFileForWrite
+        self.openFileForPut = openFileForPut
         RemoteBinaryChannel.assertChannelsDisjoint()
     }
 
@@ -255,7 +265,7 @@ final class RemoteBroker {
     /// socket, so a mirror whose peer predated them flapped the moment the
     /// user renamed a pane, recoloured one, or dragged a divider. Advertising
     /// them turns that into a sentence — see `RemoteFeature`.
-    static let features = [RemoteFeature.fsRead, RemoteFeature.fsWrite]
+    static let features = [RemoteFeature.fsRead, RemoteFeature.fsWrite, RemoteFeature.fsPut]
         + RemoteFeature.tabEditing
 
     /// Push the current tab tree to every authed connection. Main thread.
@@ -796,6 +806,8 @@ final class RemoteBroker {
                 startFileRead(transfer: transfer, path: path)
             case .fsWrite(let transfer, let path, let size, let expect):
                 startFileWrite(transfer: transfer, path: path, size: size, expect: expect)
+            case .fsPut(let transfer, let name, let size):
+                startFilePut(transfer: transfer, name: name, size: size)
             case .fsAck(let transfer, let bytes):
                 // An unknown id is dropped, never a protocol error: an ack
                 // crossing the `fs-end` (or a cancel) that ended the transfer
@@ -1073,6 +1085,46 @@ final class RemoteBroker {
             case .success(let sink):
                 let receiving = PeerFileReceive(
                     transfer: transfer, path: path, size: size, sink: sink,
+                    sendMessage: { [weak self] message in self?.send(message) },
+                    onFinished: { [weak self] id in self?.receives.removeValue(forKey: id) })
+                receives[transfer] = receiving
+                receiving.start()
+            }
+        }
+
+        /// Starts an `fs-put`: someone pasted or dropped a file into a pane that
+        /// mirrors this Mac, and the bytes are on their way.
+        ///
+        /// **This end picks the destination**, which is the difference from
+        /// `startFileWrite` and the reason it is a separate verb: there is no
+        /// file to conflict with, nothing of the user's within reach, and the
+        /// answer carries the path so the other Mac can type something that
+        /// genuinely exists here. See `PeerDiskFile.openForPut`.
+        ///
+        /// **The same ruling on reach as `fs-read` and `fs-write`**: a
+        /// token-holder can already type into this Mac's shells, so it can
+        /// already write a file here; this adds a size cap and a directory of
+        /// its own instead of taking anything away. **No addressability guard**,
+        /// for `startFileRead`'s reason — there is no tab or pane named here,
+        /// and this one does not even name a path.
+        private func startFilePut(transfer: UInt32, name: String, size: Int) {
+            guard let broker else { return }
+            guard transfers[transfer] == nil, receives[transfer] == nil else {
+                send(.fsError(transfer: transfer,
+                              message: "transfer \(transfer) is already in flight"))
+                return
+            }
+            switch broker.openFileForPut(name, size, transfer) {
+            case .failure(let failure):
+                send(.fsError(transfer: transfer, message: failure.message))
+            case .success(let destination):
+                let receiving = PeerFileReceive(
+                    transfer: transfer, path: destination.path, size: size,
+                    sink: destination.sink,
+                    // The one exchange whose completion says where it put things
+                    // — the sender has no other way to know, and it is about to
+                    // type this path into a shell.
+                    answersWithPath: true,
                     sendMessage: { [weak self] message in self?.send(message) },
                     onFinished: { [weak self] id in self?.receives.removeValue(forKey: id) })
                 receives[transfer] = receiving

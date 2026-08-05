@@ -241,6 +241,23 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// up, answering, and saying no (a read-only volume, a full disk).
     var fsWriteRefusal: String?
 
+    /// Set to make every `fs-put` fail with this message — the peer that is up,
+    /// answering, and refusing to take a pasted file (no room, no permission).
+    var fsPutRefusal: String?
+
+    /// Where this peer claims to put what it is handed, mirroring
+    /// `PeerDiskFile.dropDirectory`. A prefix, not the real temp directory: no
+    /// test may depend on the suite machine's `TMPDIR`.
+    var fsPutRoot = "/peer/tmp/quikterm-dropped"
+
+    /// What this peer has been handed, by the absolute path it put it at. The
+    /// assertion behind "the bytes really did cross".
+    private(set) var fsPutFiles: [String: Data] = [:]
+
+    /// Set to make `fs-end` for a put carry **no** path — a peer that took the
+    /// bytes and did not say where they went. Nothing may be typed for that.
+    var fsPutAnswersWithoutPath = false
+
     /// Whether this peer is holding a staging write. "Cancelling actually
     /// stopped it", from the write side.
     var hasOpenWrite: Bool { !fileReceives.isEmpty }
@@ -285,6 +302,8 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
             sending.start()
         case .fsWrite(let transfer, let path, let size, let expect):
             startWrite(transfer: transfer, path: path, size: size, expect: expect)
+        case .fsPut(let transfer, let name, let size):
+            startPut(transfer: transfer, name: name, size: size)
         case .fsAck(let transfer, let bytes):
             fileSends[transfer]?.acknowledged(bytes)
         case .fsCancel(let transfer):
@@ -295,10 +314,17 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
         }
     }
 
+    /// The peer that holds the socket open and stops reading — it never takes
+    /// the chunks, so it never acks, and the sender parks on its window. The
+    /// shape a stall deadline exists for, and it cannot be produced by a state
+    /// push (that is a *dropped* socket, which is a different failure).
+    var holdAcks = false
+
     /// The client's chunks. A binary frame is `[channel][bytes]` in this
     /// direction too, and the file channel is the only non-pane one.
     override func sendBinary(streamId: UInt8, _ data: Data) {
         super.sendBinary(streamId: streamId, data)
+        guard !holdAcks else { return }
         guard live, streamId == RemoteBinaryChannel.file,
               let chunk = RemoteFileTransfer.decodeChunk(data) else { return }
         fileReceives[chunk.transfer]?.deliver(chunk.bytes)
@@ -351,6 +377,43 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
                 self.fsFiles[path] = staged
                 self.committedWrites += 1
             }),
+            sendMessage: { [weak self] in self?.fire($0) },
+            onFinished: { [weak self] id in self?.fileReceives[id] = nil })
+        fileReceives[transfer] = receiving
+        receiving.start()
+    }
+
+    /// `RemoteBroker.Connection.startFilePut`, modelled: the receiver picks the
+    /// destination, refuses what the real one refuses, and answers `fs-end`
+    /// carrying the path it wrote — which is the only thing the other end may
+    /// type into a shell.
+    private func startPut(transfer: UInt32, name: String, size: Int) {
+        guard fileSends[transfer] == nil, fileReceives[transfer] == nil else {
+            fire(.fsError(transfer: transfer,
+                          message: "transfer \(transfer) is already in flight"))
+            return
+        }
+        if let fsPutRefusal {
+            fire(.fsError(transfer: transfer, message: fsPutRefusal))
+            return
+        }
+        guard size <= RemoteFileTransfer.maxFileBytes else {
+            fire(.fsError(transfer: transfer,
+                          message: "\(name) is \(RemoteFileTransfer.describe(bytes: size)) "
+                              + "— the limit is "
+                              + RemoteFileTransfer.describe(bytes: RemoteFileTransfer.maxFileBytes)))
+            return
+        }
+        // The peer's own spelling of where it went — a basename it sanitised
+        // itself, under a directory of its own making.
+        let landed = "\(fsPutRoot)/\(transfer)/\(PeerFileFetch.localName(for: name))"
+        let receiving = PeerFileReceive(
+            transfer: transfer, path: landed, size: size,
+            sink: ScriptedSink(expect: PeerFileIdentity(size: size, digest: ""),
+                               install: { [weak self] staged in
+                                   self?.fsPutFiles[landed] = staged
+                               }),
+            answersWithPath: !fsPutAnswersWithoutPath,
             sendMessage: { [weak self] in self?.fire($0) },
             onFinished: { [weak self] id in self?.fileReceives[id] = nil })
         fileReceives[transfer] = receiving

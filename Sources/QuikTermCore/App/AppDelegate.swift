@@ -122,6 +122,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         config = loaded.config
         configError = loaded.error
 
+        // Once, at launch, before anything can add to it. Nothing else prunes
+        // the rescued-edit directory, and a directory that only grows is one
+        // nobody ever looks in — see `PeerEditRescue.prune`, which never touches
+        // a file younger than a month and never removes a peer's newest.
+        let swept = PeerEditRescue.prune()
+        if !swept.isEmpty {
+            NSLog("QuikTerm peer: swept %d rescued edit(s) older than 30 days from %@",
+                  swept.count, QuikPaths.rescuedPeerEdits().path)
+        }
+
         let session = sessionStore.load()
         paletteCommands = commandStore.load()
         savedTabs = savedTabStore.load()
@@ -2611,6 +2621,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 }
 
 extension AppDelegate: GhosttyRuntimeDelegate {
+    /// A paste or a drop into a mirrored pane: the bytes go to the peer over the
+    /// mirror's own authenticated channel, and the peer's paths come back to be
+    /// typed. See `RemoteTabHost.sendFilesToPeer`.
+    ///
+    /// The surface asks the app layer because the transport belongs to the tab.
+    /// A pane whose tab is not a mirror after all cannot be served here and is
+    /// **refused**, never quietly allowed to fall back to a local path — that
+    /// fallback is the whole bug.
+    public func surfaceSendFilesToPeer(_ view: GhosttySurfaceView, paths: [String],
+                                       completion: @escaping (PeerDropResult) -> Void) {
+        guard let host = tabManager.tab(for: view)?.mirror else {
+            completion(.failed("this pane's tab is no longer mirroring another Mac"))
+            return
+        }
+        // Named while the paste runs so a big one does not look frozen. On the
+        // mirrored tab's own status strip, where that tab already explains
+        // itself; `RemotePaste` posts the slow-transfer notification.
+        host.onDropProgress = { [weak host] index, count in
+            guard count > 1, let host else { return }
+            NSLog("QuikTerm peer: copying file %d of %d to %@", index + 1, count, host.peerName)
+        }
+        host.sendFilesToPeer(paths, completion: completion)
+    }
+
+    public func surfacePeerName(_ view: GhosttySurfaceView) -> String? {
+        tabManager.tab(for: view)?.mirror?.peerName
+    }
+
     public func surfaceTitleChanged(_ view: GhosttySurfaceView, title: String) {
         guard let tab = tabManager.tab(for: view), tab.activePane?.paneSurface === view else { return }
         // The third writer guarded for the reason spelled out at

@@ -88,7 +88,10 @@ final class PeerFileWriteDiskTests: XCTestCase {
         XCTAssertEqual(messages.last, .fsEnd(
             transfer: 5,
             identity: PeerFileIdentity(size: edited.count,
-                                       digest: RemoteFileTransfer.digest(of: edited))),
+                                       digest: RemoteFileTransfer.digest(of: edited)),
+            // No path: the writer named it. Only an `fs-put`, where this end
+            // chooses the destination, answers with one.
+            path: nil),
                        "the answer carries what the writer must expect NEXT time")
     }
 
@@ -114,7 +117,7 @@ final class PeerFileWriteDiskTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: target), Data())
         XCTAssertTrue(stagingFiles.isEmpty)
-        guard case .fsEnd(_, let answered) = messages.last else {
+        guard case .fsEnd(_, let answered, _) = messages.last else {
             return XCTFail("an empty write must complete: \(messages)")
         }
         XCTAssertEqual(answered?.size, 0)
@@ -362,7 +365,7 @@ final class PeerFileWriteBrokerTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: target), edited)
         XCTAssertEqual(acks, [edited.count], "every chunk is acknowledged")
-        guard case .fsEnd(let id, let answered) = answers.last else {
+        guard case .fsEnd(let id, let answered, _) = answers.last else {
             return XCTFail("expected fs-end, got \(answers)")
         }
         XCTAssertEqual(id, 1)
