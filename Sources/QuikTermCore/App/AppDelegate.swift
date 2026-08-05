@@ -2034,8 +2034,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
         guard let tab = tabManager.activeTab else { return }
         if let mirror = tab.mirror {
-            ensureFileBrowser().present(
-                remote: mirror, path: tab.activePane?.paneSurface?.currentPwd)
+            // Two sources for one fact, in freshness order: the live shell's
+            // OSC 7, then the peer's own `sessions` push. The second is not a
+            // nicety — `currentPwd` is nil until that shell reaches a prompt,
+            // so a mirror opened a moment ago has only the push — and falling
+            // through to nil is materially worse than it looks: `fs-list`
+            // names no tab, so the peer answers about *its own* focused tab
+            // and every mirror of that peer is shown the same directory.
+            // See `RemoteTabHost.peerCwd(forPane:)`.
+            let pane = tab.activePane
+            let cwd = pane?.paneSurface?.currentPwd
+                ?? pane.flatMap { mirror.peerCwd(forPane: $0) }
+            ensureFileBrowser().present(remote: mirror, path: cwd)
             return
         }
         let cwd = tab.activePane?.paneSurface?.currentPwd

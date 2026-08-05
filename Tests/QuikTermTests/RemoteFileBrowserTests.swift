@@ -492,10 +492,10 @@ final class MirroredFileBrowsingTests: XCTestCase {
 
     private var mirroredTab: Tab { delegate.tabManager.tabs[1] }
 
-    private func peerTab(_ panes: [String]) -> TabInfo {
+    private func peerTab(_ panes: [String], pushedPwd: String? = "/peer/src") -> TabInfo {
         TabInfo(id: "@1", position: 1, title: "build", active: true,
                 panes: panes.map {
-                    PaneInfo(id: $0, name: nil, pwd: "/peer/src", busy: false,
+                    PaneInfo(id: $0, name: nil, pwd: pushedPwd, busy: false,
                              focused: $0 == panes.first, width: 80, height: 24)
                 },
                 color: nil, layout: .leaf(pane: panes[0]))
@@ -503,8 +503,15 @@ final class MirroredFileBrowsingTests: XCTestCase {
 
     /// A mirror with one peer pane, focused, whose surface carries the peer
     /// shell's cwd — which is what OSC 7 puts there in production.
-    private func showMirror(cwd: String? = "/peer/src") {
-        host.apply([peerTab(["%p1"])])
+    ///
+    /// `pushedPwd` is the *other* source of the same fact: the `pwd` the
+    /// peer's own `sessions` push reports for that pane. The two are separate
+    /// parameters because the bug this pins lives exactly where they differ —
+    /// a freshly attached mirror has heard no OSC 7 yet (`cwd: nil`) while the
+    /// push has been carrying the peer's cwd all along.
+    private func showMirror(cwd: String? = "/peer/src",
+                            pushedPwd: String? = "/peer/src") {
+        host.apply([peerTab(["%p1"], pushedPwd: pushedPwd)])
         mirroredTab.activePane?.paneSurface?.currentPwd = cwd
         delegate.tabManager.select(index: 1)
     }
@@ -539,10 +546,88 @@ final class MirroredFileBrowsingTests: XCTestCase {
                      "the desktop browser must not be rooted on this Mac")
     }
 
-    /// No cwd yet (no OSC 7 from the peer's shell): the peer chooses, rather
+    /// **No OSC 7 yet, but the peer's push knows the cwd — so ask for it by
+    /// name.**
+    ///
+    /// This is the whole bug with two mirrored tabs. `fs-list` carries a path
+    /// and nothing else — no tab id, no pane id — so a nil path is not "this
+    /// tab's directory, whatever it is", it is "peer, pick one", and the peer
+    /// picks with `AppControlFacade.defaultListingPath`: *its own* focused
+    /// tab. Every mirror of that peer therefore got the same directory, and
+    /// the user saw one tab's files no matter which mirrored tab they opened
+    /// the browser on.
+    ///
+    /// A mirrored pane's `currentPwd` is nil until the peer's shell emits an
+    /// OSC 7, which for a freshly attached mirror has not happened yet — so
+    /// this is the *ordinary* case, not an edge one. The peer's `sessions`
+    /// push has been carrying `PaneInfo.pwd` for that pane the whole time.
+    func testWithNoOsc7YetTheCwdFromThePeersPushIsAskedForByName() {
+        showMirror(cwd: nil, pushedPwd: "/peer/build")
+
+        XCTAssertTrue(delegate.handleShortcut(cmdShiftF()))
+
+        XCTAssertEqual(sentFsLists(), ["/peer/build"],
+                       "the asking tab's own cwd, not a nil that lets the peer "
+                       + "answer about whichever tab it happens to be focusing")
+    }
+
+    /// OSC 7 wins when there is one: it is the live shell, while the push is
+    /// as fresh as the last `sessions` frame.
+    func testALiveOsc7CwdIsPreferredToThePushedOne() {
+        showMirror(cwd: "/peer/src/deep", pushedPwd: "/peer/src")
+
+        XCTAssertTrue(delegate.handleShortcut(cmdShiftF()))
+
+        XCTAssertEqual(sentFsLists(), ["/peer/src/deep"])
+    }
+
+    /// **The defect, as reported.** Two tabs mirroring the same peer, neither
+    /// having heard an OSC 7 yet: ⌘⇧F on each must ask about *that* tab's
+    /// directory. Before the fix both sent nil, the peer answered both from
+    /// its own focused tab, and the browser showed one tab's files whichever
+    /// mirrored tab it was opened on — including after switching tabs, which
+    /// is what made it look like a stuck browser rather than a wrong request.
+    ///
+    /// One socket, deliberately: mirrors of the same peer share a client
+    /// (see `RemoteTabHost.close`), which is exactly the arrangement in which
+    /// a request carrying no tab identity cannot be told apart from its
+    /// sibling's.
+    func testEachOfTwoMirrorsOfOnePeerAsksAboutItsOwnDirectory() {
+        let second = RemoteTabHost.open(
+            in: delegate.tabManager, client: client, peerName: "studio",
+            peerTabID: "@2", peerTabTitle: "deploy",
+            makePane: { _ in
+                PaneContainer(surface: GhosttySurfaceView(surfacelessForTesting: ()))
+            })                                          // tab 2: a second mirror
+        defer { second.close() }
+
+        let push = [
+            peerTab(["%p1"], pushedPwd: "/peer/build"),
+            TabInfo(id: "@2", position: 2, title: "deploy", active: false,
+                    panes: [PaneInfo(id: "%p2", name: nil, pwd: "/peer/deploy",
+                                     busy: false, focused: true,
+                                     width: 80, height: 24)],
+                    color: nil, layout: .leaf(pane: "%p2")),
+        ]
+        host.apply(push)
+        second.apply(push)
+
+        delegate.tabManager.select(index: 1)
+        XCTAssertTrue(delegate.handleShortcut(cmdShiftF()))
+        delegate.fileBrowser?.dismiss()
+
+        delegate.tabManager.select(index: 2)
+        XCTAssertTrue(delegate.handleShortcut(cmdShiftF()))
+
+        XCTAssertEqual(sentFsLists(), ["/peer/build", "/peer/deploy"],
+                       "each mirrored tab asks about its own cwd; a nil here is "
+                       + "the peer answering about whichever tab IT focuses")
+    }
+
+    /// Neither source knows: only *then* is the peer left to choose, rather
     /// than this Mac quietly substituting its own home.
-    func testWithNoKnownPeerCwdThePeerIsLeftToChoose() {
-        showMirror(cwd: nil)
+    func testWithNoKnownPeerCwdAtAllThePeerIsLeftToChoose() {
+        showMirror(cwd: nil, pushedPwd: nil)
 
         XCTAssertTrue(delegate.handleShortcut(cmdShiftF()))
 

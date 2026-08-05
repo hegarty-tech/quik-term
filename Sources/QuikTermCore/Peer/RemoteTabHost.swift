@@ -1187,6 +1187,30 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
         panesByPeerID.first { $0.value === view }?.key
     }
 
+    /// The peer's cwd for one of this mirror's panes, as the peer's own
+    /// `sessions` push reported it — nil when the peer has not said, or when
+    /// the view is not one of this mirror's panes.
+    ///
+    /// **This is what makes ⌘⇧F name a directory instead of asking the peer
+    /// to pick one**, and with more than one mirrored tab open that
+    /// distinction is the whole feature. `fs-list` carries a path and nothing
+    /// else — no tab id, no pane id — so a nil path is not "this tab's
+    /// directory": the peer resolves it through
+    /// `AppControlFacade.defaultListingPath`, which is *its own* focused
+    /// tab's cwd, the same answer for every mirror of that peer. The user's
+    /// experience of that is a file browser showing one tab's files no matter
+    /// which mirrored tab they open it on.
+    ///
+    /// A fallback rather than the primary source: the mirrored surface's
+    /// `currentPwd` is the live shell (OSC 7), while this is only as fresh as
+    /// the last `sessions` frame. But `currentPwd` is nil until that shell
+    /// emits an OSC 7, which a freshly attached mirror has not seen — so the
+    /// nil case this covers is the ordinary one, not a corner.
+    func peerCwd(forPane view: NSView) -> String? {
+        guard let id = peerPaneID(for: view) else { return nil }
+        return controller.peerPaneCwds[id]
+    }
+
     /// Each of these answers **true** when it took the edit over, which is
     /// what tells `AppDelegate` not to also do it locally. False means "not
     /// one of my panes" — and for a mirrored tab that still must not fall

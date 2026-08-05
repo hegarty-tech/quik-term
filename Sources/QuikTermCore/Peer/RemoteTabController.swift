@@ -112,6 +112,20 @@ final class RemoteTabController {
     /// Ghostty's own winsize takes over from the first `onResize`.
     private var peerGrids: [String: (cols: UInt16, rows: UInt16)] = [:]
 
+    /// The cwd the peer reports for each of **this tab's** panes.
+    ///
+    /// `peerGrids`' twin, kept for the same reason and from the same push:
+    /// it is a fact about the peer that only the peer can state, and the
+    /// alternative to recording it is guessing. Its consumer is the file
+    /// browser — see `RemoteTabHost.peerCwd(forPane:)`, which explains why a
+    /// mirror that cannot name its own directory is a bug rather than a
+    /// cosmetic gap.
+    ///
+    /// Nil `pwd`s are dropped rather than stored: "the peer did not say"
+    /// and "the peer said nothing is known" are the same fact here, and one
+    /// of them read back as a path would be a lie about another machine.
+    private(set) var peerPaneCwds: [String: String] = [:]
+
     /// Why a pane the peer has could not be built here.
     private enum UnbuiltReason {
         /// All 16 streams of the connection are in use.
@@ -176,6 +190,11 @@ final class RemoteTabController {
             ($0.id, (RemoteClientMessage.clampGrid(UInt16(clamping: $0.width)),
                      RemoteClientMessage.clampGrid(UInt16(clamping: $0.height))))
         })
+        // Replaced wholesale, not merged: a pane the peer has stopped
+        // reporting must not leave its last known cwd behind for the browser
+        // to open on.
+        peerPaneCwds = Dictionary(uniqueKeysWithValues:
+            tab.panes.compactMap { pane in pane.pwd.map { (pane.id, $0) } })
 
         var built = false
         var reshaped = false
