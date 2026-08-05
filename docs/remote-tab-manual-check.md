@@ -141,48 +141,72 @@ feature's real risk.
 - [ ] From that browser client, create a tab. It must open at a local path,
       never the peer's working directory.
 
+## 9. Files, both directions
+
+Install this build on **both** Macs first. Every verb is gated on what the
+peer advertises in `hello`, so an older peer refuses with a sentence rather
+than doing something surprising — correct, but it looks like a bug if you
+only upgraded one side. The most likely one to meet: ⌘D on a mirrored pane
+saying "cannot split a pane — update it on that Mac".
+
+- [ ] With a mirrored pane focused, ⌘⇧F lists the **peer's** filesystem at
+      the peer's cwd. `cd` moves the peer's pane, not a local one.
+- [ ] Click a file. It fetches with visible progress and opens in your
+      mapped app. Cancel a large one mid-fetch — no partial file should be
+      presented as complete.
+- [ ] Edit it and save. The change lands on the peer's original path.
+- [ ] Force a conflict: fetch a file, change it **on the peer**, then save
+      your local copy. Neither copy may be clobbered; both should be named.
+- [ ] Kill the peer mid-write. The original must be intact — the write
+      stages elsewhere and renames into place — and your bytes must be
+      recoverable from `~/Library/Application Support/QuikTerm/
+      unsaved-peer-edits/`.
+- [ ] Paste a screenshot into a mirrored pane. It transfers to the peer and
+      types the **peer's** path, so Claude Code there can read it.
+- [ ] Drop several files at once, and a mix of files and images.
+- [ ] Make a transfer fail (disconnect mid-way). **Nothing** may be typed
+      into the peer's shell — a plausible-looking path for a file that never
+      arrived is the exact failure this is built to prevent.
+
 ## Known gaps, so they don't surprise you
 
 - ⌘⇧S refusal is NSLog-only (no error surface exists to use).
-- At quit, mirrored panes leave a `qtpeer-*.sock` in the temp directory and
-  send no detach — the same pattern `PtySession` already has with
-  `qtmux-*.sock`, multiplied by pane count.
 - 16 mirrored panes per peer is a hard cap (one WebSocket, stream ids 0-15).
   The 17th fails loudly rather than rendering blank.
+- A `PeerClient` retry timer cannot be cancelled, so up to 30s of idle timer
+  survives `stop()`. Verified it cannot resurrect a stopped client; left
+  deliberately, reasoning recorded at the call site.
+- Nothing prunes the peer's dropped-file directory *during* a run — it is
+  pruned by age at launch, on both sides.
 
-## Follow-ups worth doing, in rough priority order
+## Follow-ups still open
 
-These were all found in review, judged non-blocking, and deliberately left.
-Ordered by what a reviewer thought was most worth someone's time.
+Most of the original list was closed by the hardening pass. What remains:
 
 1. **A detached pane stays on screen with no indication, and ⌘W on it still
    sends `close-tab`.** So a user looking at a frozen mirrored pane presses
    ⌘W and unknowingly ends the peer's live shell. Not a regression — ⌘W on
    a mirror has always meant "close it there" — but the missing visual cue
-   is what makes it a trap. Highest-value of these.
-2. **App quit does no teardown.** `applicationWillTerminate` only saves the
-   session: no host close, no prune, no client stop. Hence the leftover
-   sockets above, and no detach reaching any peer.
-3. **Externally-killed relay race.** A SIGKILLed relay's socket EOF and
+   is what makes it a trap. The highest-value thing left.
+2. **Externally-killed relay race.** A SIGKILLed relay's socket EOF and
    ghostty's child-exit both hop to main unordered, so the relay-death fix
    narrows the window without closing it. The cap and write-error paths
    *are* strictly ordered, so this only affects an external kill. An atomic
    `relayDied` flag set inside `detachRelay` would close it in a few lines.
-4. **`create-tab` has no reply.** The picker identifies a newly created tab
+3. **`create-tab` has no reply.** The picker identifies a newly created tab
    by diffing the next `sessions` push, and refuses to guess when two appear
    at once. Giving `create-tab` a reply or an echoed request id would remove
-   the ambiguity entirely — the protocol is additive-tolerant, so this is
-   clean to add. Keep the diff rule as the mixed-version fallback.
-5. **Inherited from `PtySession`, not introduced here:** `relayFD` can be
-   closed by the read source's cancel handler while a `DispatchSourceWrite`
-   is still registered on it; and the socket filename is a single 32-bit
-   random unlinked unconditionally before bind, so two live sessions
-   colliding (~1-in-2^16 around 300 panes) leaves one pane unable to
-   reconnect with no error. Both patterns predate this feature.
-6. **`PeerClient` retry timers can't be cancelled.** Verified they cannot
-   resurrect a stopped client — both closure levels re-check under lock and
-   both are `[weak self]` — so the only cost is up to 30s of dead timers
-   after stop.
-7. **Fragile invariant worth a comment:** the entire wire-level detach
-   guarantee rests on `TabManager.closeTab` calling `mirror.close()` *before*
-   `onChange → prune`. Correct today; silently breaks if reordered.
+   the ambiguity entirely. Keep the diff rule as the fallback.
+4. **`fs-open` fetches rather than opening in place.** A remote file opens a
+   local copy; there is no "open on the peer's screen" and no streaming
+   edit. Fine for now, and worth knowing it is a copy.
+
+### Closed by the hardening pass
+
+App-quit teardown (detaches now flush before clients stop, and both
+`qtpeer-*` and `qtmux-*` sockets are unlinked); the `relayFD`/`DispatchSourceWrite`
+close race (hold-counted descriptor, order-independent, in both
+`RemotePaneSession` and `PtySession`); socket-name collisions
+(`<prefix>-<pid>-<seq>-<rand>`); the ungated `split` verb; the
+close-before-prune ordering (now pinned by a test that fails if the lines
+are swapped); and pruning of both peer-side transfer directories.
