@@ -75,8 +75,12 @@ final class RemotePaneSession {
 
     init(streamId: UInt8, backlogCapacity: Int = 1 << 20) throws {
         self.streamId = streamId
-        let id = String(format: "%08x", UInt32.random(in: .min ... .max))
-        self.socketPath = NSTemporaryDirectory() + "qtpeer-\(id).sock"
+        // Unique by construction, not by luck — see `uniqueName`. A single
+        // random number here meant two live mirrored panes could draw the same
+        // path, and the second one's `unlink`-before-`bind` would then delete
+        // the first one's live socket.
+        self.socketPath =
+            NSTemporaryDirectory() + UnixSocketAddress.uniqueName(prefix: "qtpeer") + ".sock"
         self.backlog = RingBuffer(capacity: backlogCapacity)
         // All stored properties are set; `self` may now be referenced. Tag
         // this instance's own queue with its identity so `onQueue` can tell

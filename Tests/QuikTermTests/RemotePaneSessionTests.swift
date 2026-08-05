@@ -343,6 +343,45 @@ final class RemotePaneSessionTests: XCTestCase {
         XCTAssertFalse(session.isRelayConnectedForTesting)
     }
 
+    // MARK: - Socket names
+
+    /// **The bug.** The socket path was one 32-bit random draw, and it is
+    /// `unlink`ed unconditionally before `bind` (it has to be — a crash leaves a
+    /// stale socket file, and `bind` refuses one). Two *live* sessions drawing
+    /// the same number therefore meant the second unlinked the first's live
+    /// socket, and whichever closed first deleted the other's path: a mirrored
+    /// pane whose relay can never reconnect, with nothing logged anywhere.
+    ///
+    /// **Why the count is what it is.** A birthday collision among 32-bit draws
+    /// is only ~1 run in 2^16 at 300 panes, which no test could assert on. It is
+    /// a certainty at this many: 400,000 draws from 2^32 collide with
+    /// probability 1 − e^(−400000²/2^33) ≈ 1 − 10^−8. So this fails against the
+    /// old scheme every time it is run, and passes for a name that is unique by
+    /// construction rather than by luck.
+    func testTwoSocketNamesInOneRunCanNeverCollide() {
+        let count = 400_000
+        var seen = Set<String>(minimumCapacity: count)
+        for _ in 0..<count { seen.insert(UnixSocketAddress.uniqueName(prefix: "qtpeer")) }
+        XCTAssertEqual(seen.count, count, "socket names must be unique by construction")
+    }
+
+    /// And the session is actually *wired* to that name — the assertion above
+    /// is worthless if `RemotePaneSession` still rolls its own. The process id
+    /// is what separates two QuikTerms sharing one temp directory (the app and
+    /// this test process, or a second instance under `QUIKTERM_HOME`).
+    func testAPaneSocketIsNamedForThisProcessAndThisSession() throws {
+        let first = try RemotePaneSession(streamId: 0)
+        defer { first.close() }
+        let second = try RemotePaneSession(streamId: 1)
+        defer { second.close() }
+        XCTAssertNotEqual(first.socketPath, second.socketPath)
+        for path in [first.socketPath, second.socketPath] {
+            XCTAssertTrue((path as NSString).lastPathComponent
+                .hasPrefix("qtpeer-\(getpid())-"),
+                          "\(path) is not scoped to this process")
+        }
+    }
+
     /// Dropping the last reference must release the socket file too — the
     /// deinit path runs the same teardown, from an arbitrary thread.
     func testDeinitUnlinksTheSocket() throws {

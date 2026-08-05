@@ -2,6 +2,25 @@ import XCTest
 @testable import QuikTermCore
 
 final class PtySessionTests: XCTestCase {
+    /// The sibling of `RemotePaneSessionTests`'
+    /// `testAPaneSocketIsNamedForThisProcessAndThisSession`, and the one that
+    /// matters more: a local pane's socket had exactly the same one-random-draw
+    /// name, `unlink`ed before `bind` for exactly the same reason, and a window
+    /// opens far more local panes in a run than it does mirrored ones. Two live
+    /// sessions colliding meant one of them deleting the other's live socket.
+    func testAPaneSocketIsNamedForThisProcessAndThisSession() throws {
+        let first = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { first.terminate() }
+        let second = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { second.terminate() }
+        XCTAssertNotEqual(first.socketPath, second.socketPath)
+        for path in [first.socketPath, second.socketPath] {
+            XCTAssertTrue((path as NSString).lastPathComponent
+                .hasPrefix("qtmux-\(getpid())-"),
+                          "\(path) is not scoped to this process")
+        }
+    }
+
     // /bin/cat on a fresh pty: tty echo turns written input into output.
     func testEchoRoundTrip() throws {
         let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])

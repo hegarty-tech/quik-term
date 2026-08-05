@@ -37,4 +37,45 @@ public enum UnixSocketAddress {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1, body)
         }
     }
+
+    private static let nameLock = NSLock()
+    private static var nameSequence: UInt64 = 0
+
+    /// A socket filename (no directory, no extension) that **no other live
+    /// session on this machine can already be using**.
+    ///
+    /// **Why not just a random number, which is what this replaces.** Both
+    /// session types put their socket in the per-user temp directory and
+    /// `unlink` the path unconditionally before `bind` — that unlink is
+    /// required, because a crash leaves a stale socket file behind and `bind`
+    /// answers `EADDRINUSE` for one. A name that is only 32 bits of randomness
+    /// makes those two facts add up to data loss: two *live* sessions that draw
+    /// the same number (a birthday collision, so roughly one run in 2^16 by the
+    /// time a run has opened 300 panes) means the second one unlinks the first
+    /// one's **live** socket before binding its own, and whichever closes first
+    /// deletes the other's path. The visible result is a pane whose relay can
+    /// never reconnect, with no error logged anywhere.
+    ///
+    /// So the name is unique *by construction* rather than by luck:
+    ///
+    /// - the **process id** separates two QuikTerms running at once (a second
+    ///   instance under `QUIKTERM_HOME`, or the test process alongside the app),
+    ///   and they share one temp directory because they are the same user;
+    /// - a **monotonic sequence** separates every session within one process,
+    ///   which is the collision that actually happens;
+    /// - eight hex digits of **randomness** are kept on the end so the path is
+    ///   still unguessable, which is worth having even in a `0700` directory.
+    ///
+    /// The only file that can ever already exist at such a path therefore
+    /// belongs to a *dead* process whose pid has since been recycled — which is
+    /// exactly the case the unlink is for, and never a socket anything is
+    /// listening on.
+    public static func uniqueName(prefix: String) -> String {
+        nameLock.lock()
+        nameSequence &+= 1
+        let sequence = nameSequence
+        nameLock.unlock()
+        return String(format: "%@-%d-%llx-%08x", prefix, getpid(), sequence,
+                      UInt32.random(in: .min ... .max))
+    }
 }

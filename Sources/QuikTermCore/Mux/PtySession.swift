@@ -93,9 +93,14 @@ public final class PtySession {
     public init(shell: String? = nil, cwd: String?,
                 environment: [String: String],
                 ringCapacity: Int = 1 << 20) throws {
-        let id = String(format: "%08x", UInt32.random(in: .min ... .max))
+        // Unique by construction, not by luck — see `uniqueName`. A single
+        // random number here meant two live panes could draw the same path, and
+        // the second one's `unlink`-before-`bind` would then delete the first
+        // one's live socket. Local panes are the *more* exposed of the two: a
+        // long-running window opens far more of them than it does mirrors.
+        let id = UnixSocketAddress.uniqueName(prefix: "qtmux")
         self.id = id
-        self.socketPath = NSTemporaryDirectory() + "qtmux-\(id).sock"
+        self.socketPath = NSTemporaryDirectory() + id + ".sock"
         self.ring = RingBuffer(capacity: ringCapacity)
 
         let shellPath = shell ?? ShellEnvironment.loginShell()
