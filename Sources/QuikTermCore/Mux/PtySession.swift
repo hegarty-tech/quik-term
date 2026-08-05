@@ -21,6 +21,13 @@ public final class PtySession {
 
     private let masterFD: Int32
     let queue = DispatchQueue(label: "quikterm.pty-session")
+    /// Scratch for `drainMaster`/`drainRelay`, which both run on `queue`
+    /// (serial), so sharing is race-free. Allocated once: a fresh
+    /// `[UInt8](repeating:count:)` per read is a 64 KB malloc + zero-fill
+    /// thousands of times a second under heavy output, usually to hold a
+    /// few dozen bytes. Stale bytes past a read's `n` are never looked at —
+    /// every consumer slices `[0..<n]`.
+    private var readScratch = [UInt8](repeating: 0, count: 1 << 16)
     private var ring: RingBuffer
     private var sinks: [UUID: (Data) -> Void] = [:]
     private var readSource: DispatchSourceRead?
@@ -234,10 +241,9 @@ public final class PtySession {
     }
 
     private func drainMaster() {
-        var buf = [UInt8](repeating: 0, count: 1 << 16)
-        let n = read(masterFD, &buf, buf.count)
+        let n = read(masterFD, &readScratch, readScratch.count)
         guard n > 0 else { return } // EIO after child exit: exitSource handles it
-        let data = Data(buf[0..<n])
+        let data = Data(readScratch[0..<n])
         ring.append(data)
         for sink in sinks.values { sink(data) }
     }
@@ -417,8 +423,7 @@ public final class PtySession {
     /// `setLocalGrid` — that does a raw `queue.sync` and would deadlock
     /// against itself here; apply the local-grid effect inline instead.
     private func drainRelay() {
-        var buf = [UInt8](repeating: 0, count: 1 << 16)
-        let n = read(relayFD, &buf, buf.count)
+        let n = read(relayFD, &readScratch, readScratch.count)
         if n == 0 {
             detachRelay() // true EOF: the relay closed its end
             return
@@ -431,7 +436,7 @@ public final class PtySession {
             detachRelay() // unrecoverable read error
             return
         }
-        for frame in relayDecoder.feed(Data(buf[0..<n])) {
+        for frame in relayDecoder.feed(Data(readScratch[0..<n])) {
             switch frame {
             case .data(let payload):
                 writeToMaster(payload) // buffered; never blocks this queue

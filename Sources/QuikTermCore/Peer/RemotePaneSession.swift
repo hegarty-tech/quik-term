@@ -63,6 +63,10 @@ final class RemotePaneSession {
     private var acceptSource: DispatchSourceRead?
     private var relaySource: DispatchSourceRead?
     private var decoder = MuxFrameDecoder()
+    /// Scratch for `drainRelay` (runs on `queue`, serial). Same reasoning
+    /// as `PtySession.readScratch`: allocated once instead of a 64 KB
+    /// malloc + zero-fill per read; consumers only ever see `[0..<n]`.
+    private var readScratch = [UInt8](repeating: 0, count: 1 << 16)
     private var pendingWrite = Data()
     private var writeSource: DispatchSourceWrite?
     /// Who is allowed to close `relayFD`, and when. See `RelayFileDescriptor`:
@@ -277,8 +281,7 @@ final class RemotePaneSession {
     /// Runs on `queue` (the read source's event handler).
     private func drainRelay() {
         guard relayFD >= 0 else { return }
-        var buf = [UInt8](repeating: 0, count: 1 << 16)
-        let n = read(relayFD, &buf, buf.count)
+        let n = read(relayFD, &readScratch, readScratch.count)
         if n == 0 {
             detachRelay(notify: true) // true EOF: the relay closed its end
             return
@@ -291,7 +294,7 @@ final class RemotePaneSession {
             detachRelay(notify: true) // unrecoverable read error
             return
         }
-        for frame in decoder.feed(Data(buf[0..<n])) {
+        for frame in decoder.feed(Data(readScratch[0..<n])) {
             switch frame {
             case .data(let payload):
                 guard !payload.isEmpty else { continue }
