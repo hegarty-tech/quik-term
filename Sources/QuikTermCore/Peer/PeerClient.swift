@@ -509,6 +509,22 @@ final class PeerClient: PeerConnecting {
         retrySequence &+= 1
         let sequence = retrySequence
         setState(.retrying(after: delay))
+        // **This work item cannot be cancelled, and that is a decision, not an
+        // oversight.** `ControlScheduling` has no cancel by design (the manual
+        // scheduler the tests drive is a queue you fire, not a timer you
+        // revoke), so `stop()` cannot revoke a retry already parked here.
+        //
+        // What that costs is a dead timer on this client's queue for up to
+        // `maxDelay` after a stop, and *only* that: the block below cannot
+        // resurrect anything. Both closure levels are `[weak self]`, so it
+        // retains no client, and both re-check `isStopped`/`isTerminal` under
+        // the lock before touching a thing — plus `connect()` checks them
+        // again. Quitting makes it smaller still: the process is gone.
+        //
+        // The alternative is a cancellable scheduler, which means changing the
+        // seam every other timed path in the app shares to buy back thirty
+        // seconds of an idle timer — and adding a cancellation race to the one
+        // piece of code that decides whether a mirror ever comes back.
         scheduler.after(delay) { [weak self] in
             guard let self else { return }
             self.queue.async { [weak self] in
