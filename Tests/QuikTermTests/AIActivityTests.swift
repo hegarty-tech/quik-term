@@ -101,6 +101,37 @@ final class AIProcessNameTests: XCTestCase {
         XCTAssertFalse(names.contains("-zsh"))
     }
 
+    /// The 1.5s tick pays this walk for every pane, and the common case is
+    /// an idle shell. The comm check alone answers that; the argv sysctl
+    /// pair (KERN_PROCARGS2 twice, buffer alloc, decode) must not run for
+    /// a process whose comm already says "shell".
+    func testShellCommShortCircuitsBeforeTheArgvFetch() {
+        var argvFetches = 0
+        let found = AIProcess.aiCLI(
+            startingAt: 123, matching: ["claude"],
+            info: { _ in AIProcess.Info(ppid: 1, comm: "zsh") },
+            argv: { _ in argvFetches += 1; return ["-zsh"] })
+        XCTAssertNil(found)
+        XCTAssertEqual(argvFetches, 0)
+    }
+
+    /// The short-circuit must not cost the walk its reach: a non-shell
+    /// foreground process still gets its argv read, still matches an
+    /// interpreter-run CLI, and the walk still climbs to a parent.
+    func testWalkStillClimbsAndMatchesViaArgvForNonShells() {
+        let table: [pid_t: (AIProcess.Info, [String])] = [
+            30: (AIProcess.Info(ppid: 20, comm: "some-child"), ["some-child"]),
+            20: (AIProcess.Info(ppid: 10, comm: "node"),
+                 ["node", "/opt/homebrew/lib/gemini.js"]),
+        ]
+        let found = AIProcess.aiCLI(
+            startingAt: 30, matching: ["gemini"],
+            info: { table[$0]?.0 },
+            argv: { table[$0]?.1 })
+        XCTAssertEqual(found?.name, "gemini")
+        XCTAssertEqual(found?.pid, 20)
+    }
+
     func testChainWalkFindsOwnProcess() {
         // The test runner itself, found by its own name from its own pid.
         let pid = getpid()

@@ -111,17 +111,31 @@ enum AIProcess {
     /// Walks up the parent chain from `pid` looking for an AI CLI,
     /// stopping at the pane's shell. Covers both the CLI being the
     /// foreground process and it having spawned a foreground child.
+    ///
+    /// The shell check runs on comm alone, BEFORE the argv fetch: the
+    /// 1.5s tick pays this walk for every pane, the common case is an
+    /// idle shell, and `ForegroundCommand.argv` is the expensive half of
+    /// a step (the KERN_PROCARGS2 sysctl pair, a buffer, a decode) — all
+    /// of it spent, in that case, to learn what comm already said. The
+    /// trade this buys: a process whose comm is a shell no longer has its
+    /// argv consulted at all, so a copy of an AI CLI masquerading under a
+    /// shell's comm is not found. Nothing real launches that way.
+    ///
+    /// `info`/`argv` default to the real sysctl probes; tests inject both
+    /// to pin the ordering, which no assertion on the result alone could.
     static func aiCLI(startingAt pid: pid_t,
-                      matching aiNames: Set<String>) -> (name: String, pid: pid_t)? {
+                      matching aiNames: Set<String>,
+                      info: (pid_t) -> Info? = info(of:),
+                      argv: (pid_t) -> [String]? = ForegroundCommand.argv(of:))
+        -> (name: String, pid: pid_t)? {
         var current = pid
         for _ in 0..<6 {
-            guard current > 1, let info = info(of: current) else { return nil }
-            let candidates = names(comm: info.comm,
-                                   argv: ForegroundCommand.argv(of: current))
+            guard current > 1, let info = info(current) else { return nil }
+            if ForegroundCommand.shells.contains(info.comm) { return nil }
+            let candidates = names(comm: info.comm, argv: argv(current))
             if let match = candidates.first(where: { aiNames.contains($0) }) {
                 return (match, current)
             }
-            if ForegroundCommand.shells.contains(info.comm) { return nil }
             current = info.ppid
         }
         return nil
