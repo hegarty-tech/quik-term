@@ -519,8 +519,22 @@ public final class PtySession {
         relayFD = -1
     }
 
+    /// Stops answering this pane's socket and removes the file, **without
+    /// touching the shell**. Idempotent, and callable from any thread.
+    ///
+    /// Exists for one caller: quitting. Nothing else removes these, so every
+    /// ordinary quit left one `qtmux-*.sock` per pane behind in the temp
+    /// directory — `deinit` is not guaranteed to run at exit, and AppKit tears
+    /// the process down before ARC gets round to the pane tree. Deliberately
+    /// **not** `terminate()`: hanging the shells up here would fire `onExit`
+    /// into an app that is already mid-teardown, and the process exiting hangs
+    /// them up anyway.
+    public func releaseSocket() {
+        onQueue { closeRelayListener() }
+    }
+
     /// Torn down from `finish()`. Cancels the accept source, detaches any
-    /// live relay connection, and removes the socket file.
+    /// live relay connection, and removes the socket file. `queue` only.
     func closeRelayListener() {
         detachRelay()
         acceptSource?.cancel()

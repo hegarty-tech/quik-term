@@ -341,6 +341,49 @@ final class PeerConnections {
         for connection in dead.values { connection.client.stop() }
     }
 
+    /// How long quitting may spend getting the last frames onto the wire.
+    ///
+    /// Half a second is chosen against the two failures it sits between: too
+    /// short and a `detach` to a peer over a slow link is lost, which is the
+    /// whole point of the call; too long and quitting visibly hangs on a Mac
+    /// that has gone away. macOS allows an app several seconds here, and the
+    /// wait ends the instant the writes complete — so on a healthy link this
+    /// costs a round of queue hops, not half a second.
+    static let shutdownFlushSeconds: TimeInterval = 0.5
+
+    /// The app is quitting: get what the mirrors just wrote onto the wire, then
+    /// let every socket go.
+    ///
+    /// **Why `prune()` is not enough, and why `close()` on each mirror is not
+    /// either.** Closing a mirror writes a `detach` per stream, and `send` is
+    /// asynchronous twice over — a hop to the client's queue, then
+    /// `NWConnection.send`'s own completion. `applicationWillTerminate`
+    /// returning is the end of the process, so without a flush those frames die
+    /// in that pipeline and the peer goes on holding the streams (and the
+    /// shells behind them) until its TCP connection dies of a keepalive, tens
+    /// of seconds later. The user's experience is a peer whose panes stay
+    /// "attached" to a Mac that has quit.
+    ///
+    /// **One deadline for all of them, not one each.** Quitting is bounded by
+    /// half a second in total; a user with three peers must not wait for three.
+    ///
+    /// Ordering is deliberate: flush every connection first, *then* stop them.
+    /// Stopping cancels the socket, and a cancel racing another peer's flush
+    /// would be this feature's favourite bug — one path handled, its sibling
+    /// not.
+    func shutdown(deadline: DispatchTime = .now() + PeerConnections.shutdownFlushSeconds) {
+        lock.lock()
+        let all = connections
+        connections.removeAll()
+        wasLive.removeAll()
+        lastState.removeAll()
+        lastSessions.removeAll()
+        lastFeatures.removeAll()
+        lock.unlock()
+        for connection in all.values { connection.client.flush(until: deadline) }
+        for connection in all.values { connection.client.stop() }
+    }
+
     /// Whether a peer's socket is currently held. The retention assertion:
     /// false here with a mirrored tab open means the mirror has gone quiet.
     func hasConnection(peerID: String) -> Bool {

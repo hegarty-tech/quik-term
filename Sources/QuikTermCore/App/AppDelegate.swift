@@ -2617,6 +2617,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         // show it to — so this is the *durable* half of the promise and the
         // alert in `applicationShouldTerminate` is the half the user reads.
         for tab in tabManager.tabs { tab.mirror?.close() }
+        // And then get those detaches OUT. `close()` above only hands them to
+        // each peer client's queue, which hands them to `NWConnection`, which
+        // completes them later still — and this method returning is the end of
+        // the process. Without the flush the peer holds every stream, and the
+        // shell behind it, until its TCP connection dies of a keepalive tens of
+        // seconds from now. Bounded, so a peer that has gone away cannot hold
+        // the quit up; see `PeerConnections.shutdown`.
+        peerConnections.shutdown()
+        // And the local panes' sockets. `RemotePaneSession.close()` above
+        // already unlinks a mirrored pane's; nothing had ever unlinked a local
+        // one, so every ordinary quit left a `qtmux-*.sock` per pane behind
+        // (`deinit` is not guaranteed to run at exit — AppKit tears the process
+        // down long before ARC reaches the pane tree). The shells are
+        // deliberately left alone; see `PtySession.releaseSocket`.
+        for tab in tabManager.tabs {
+            for pane in tab.panes { pane.paneSurface?.muxSession?.releaseSocket() }
+        }
     }
 }
 

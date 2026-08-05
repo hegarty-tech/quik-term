@@ -378,6 +378,85 @@ final class RemoteTabRestoreTests: XCTestCase {
         XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
     }
 
+    // MARK: - Quitting
+
+    /// **The bug.** Quitting closed every mirror — which writes a `detach` per
+    /// stream — and stopped there. `PeerSending.send` is asynchronous twice
+    /// over (a hop to the client's queue, then `NWConnection.send`'s own
+    /// completion), and `applicationWillTerminate` returning is the end of the
+    /// process, so those frames died in that pipeline. The peer went on holding
+    /// every stream and the shell behind it until its TCP connection died of a
+    /// keepalive, tens of seconds later.
+    ///
+    /// **What is asserted, and why each half matters.** That the detach was
+    /// already queued when the flush happened (a flush before the mirrors close
+    /// would flush nothing), that the flush came *before* the stop (stopping
+    /// cancels the socket, so a stop-then-flush loses exactly what this fixes),
+    /// and that the socket was stopped at all.
+    func testQuittingGetsEveryDetachOntoTheWireBeforeLettingTheSocketGo() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        drainMain()
+        let attached = try client(0).sentAttachTargets()
+        XCTAssertEqual(attached, ["%1"], "nothing was attached, so nothing would detach either")
+
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+
+        let connection = try client(0)
+        XCTAssertEqual(connection.sentDetachStreams().count, 1,
+                       "quitting must detach the mirror's streams")
+        XCTAssertEqual(connection.lifecycle, ["start", "flush", "stop"],
+                       "flush must come after the detaches and before the socket is let go")
+        XCTAssertEqual(connection.sentWhenFlushed, connection.sent.count,
+                       "the detach must already have been written when the flush ran")
+    }
+
+    /// **The sibling the mirror's own fix does not reach.** A mirrored pane's
+    /// socket is unlinked by `RemotePaneSession.close()`, which quitting now
+    /// runs — but nothing had ever unlinked a *local* pane's, so an ordinary
+    /// quit left one `qtmux-*.sock` per pane in the temp directory for good.
+    /// `deinit` is no answer: AppKit tears the process down long before ARC
+    /// reaches the pane tree.
+    ///
+    /// The shell is deliberately left running: the process exiting hangs it up,
+    /// and terminating it here would fire `onExit` into an app mid-teardown.
+    func testQuittingRemovesEveryLocalPanesSocketFileToo() throws {
+        let delegate = makeDelegate()
+        let session = try PtySession(shell: "/bin/cat", cwd: nil, environment: [:])
+        defer { session.terminate() }
+        let surface = GhosttySurfaceView(surfacelessForTesting: ())
+        surface.muxSession = session
+        _ = delegate.tabManager.newTab(pane: PaneContainer(surface: surface), cwd: "/tmp")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: session.socketPath))
+
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.socketPath),
+                       "quitting leaked this pane's socket file")
+        XCTAssertEqual(kill(session.childPID, 0), 0,
+                       "the shell was not this quit's to kill")
+    }
+
+    /// The sibling this feature would otherwise have dropped: an app with a
+    /// picker open (or a mirror already closed) still holds peer connections
+    /// through `PeerConnections`, and quitting must let those go too — not only
+    /// the ones a live mirrored tab happens to name.
+    func testQuittingLetsGoOfAConnectionNoMirroredTabIsHoldingOpen() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        let browse = delegate.peerConnections.browse(peer: peer, onTabs: { _ in },
+                                                    onState: { _ in })
+        XCTAssertTrue(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+
+        XCTAssertEqual(try client(0).lifecycle, ["start", "flush", "stop"])
+        XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
+        browse.end()
+    }
+
     /// The twin of the case above, on the OTHER branch of `tabsDidChange`:
     /// closing a mirrored tab while an ordinary one remains does not take the
     /// early return, and a prune that only ran on the empty path would leave

@@ -174,6 +174,7 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     func start() {
         guard !started else { return }
         started = true
+        lifecycle.append("start")
         guard peerTabs != nil else { return }
         // The order the peer uses: the greeting (which is the ONLY place a
         // peer says what optional verbs it speaks — see `RemoteFeature`), then
@@ -193,8 +194,24 @@ final class FakePeerConnection: RecordingPeerClient, PeerConnecting {
     /// older QuikTerm, which is the case the whole feature list exists for.
     var peerFeatures: [String] = RemoteBroker.features
 
-    func stop() { stopped = true; live = false }
+    func stop() { stopped = true; live = false; lifecycle.append("stop") }
     func retryNow() { retries += 1 }
+
+    /// What the app asked of this connection's lifecycle, in the order it
+    /// asked. Exists for the quit path, where the *order* is the whole
+    /// property: everything a closing mirror wrote must be flushed **before**
+    /// the socket is stopped, or stopping is what loses it.
+    private(set) var lifecycle: [String] = []
+
+    /// How many frames had gone out by the time `flush` was called, so a test
+    /// can pin that the mirror's `detach` was already queued behind it rather
+    /// than merely sent at some point.
+    private(set) var sentWhenFlushed: Int?
+
+    func flush(until deadline: DispatchTime) {
+        lifecycle.append("flush")
+        sentWhenFlushed = sent.count
+    }
 
     // MARK: - The scripted peer's filesystem
     //

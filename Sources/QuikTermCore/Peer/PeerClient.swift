@@ -31,6 +31,9 @@ protocol PeerConnecting: PeerSending {
     var onStateChange: ((PeerClient.State) -> Void)? { get set }
     func start()
     func stop()
+    /// Blocks the caller until every frame already handed to `send` has
+    /// reached the transport, or `deadline` passes. See `PeerClient.flush`.
+    func flush(until deadline: DispatchTime)
     /// Bring a pending reconnect forward. See `PeerClient.retryNow`.
     func retryNow()
 }
@@ -360,6 +363,40 @@ final class PeerClient: PeerConnecting {
         queue.async { [weak self] in self?.teardown() }
     }
 
+    /// Blocks the caller until every frame already handed to `send` has been
+    /// taken by the transport, or `deadline` passes.
+    ///
+    /// **The one caller is quitting**, and without this the `detach` a closing
+    /// mirror writes never leaves this machine. `send` is asynchronous twice
+    /// over — it hops to this client's queue, and `NWConnection.send` then
+    /// completes later still — so `applicationWillTerminate` returning is the
+    /// end of the process and of every frame still in that pipeline. The peer
+    /// would go on holding those streams and their shells until its TCP
+    /// connection eventually died of a keepalive.
+    ///
+    /// FIFO ordering is what makes this correct rather than hopeful: the block
+    /// below is enqueued *after* every `send` the caller has already made, so
+    /// by the time it runs, each of those has issued its write and is counted.
+    ///
+    /// `.contentProcessed`, so "flushed" means the bytes are the kernel's, not
+    /// that the peer has acknowledged them — which is exactly the guarantee
+    /// needed, since an exiting process's socket is drained by the kernel
+    /// before the FIN.
+    ///
+    /// Bounded, never open-ended: a peer that has gone away mid-write must not
+    /// be able to hold the quit up.
+    func flush(until deadline: DispatchTime) {
+        let waiter = DispatchSemaphore(value: 0)
+        queue.async { [weak self] in
+            guard let self, self.writesInFlight > 0 else { waiter.signal(); return }
+            // A previous flush is released rather than stranded — it is waiting
+            // on its own deadline, and this one supersedes it.
+            self.flushWaiter?.signal()
+            self.flushWaiter = waiter
+        }
+        _ = waiter.wait(timeout: deadline)
+    }
+
     // MARK: - PeerSending
 
     /// Dropped if the socket is not upgraded yet. Buffering instead would
@@ -450,6 +487,12 @@ final class PeerClient: PeerConnecting {
         upgraded = false
         handshakeBuffer = Data()
         decoder = WebSocketFrameDecoder()
+        // Nothing on the old connection will ever report completion now, so a
+        // flush parked behind it is released rather than left to sit out its
+        // whole deadline. It has no more to wait for either way.
+        writesInFlight = 0
+        flushWaiter?.signal()
+        flushWaiter = nil
         lock.lock()
         _live = false
         lock.unlock()
@@ -635,13 +678,38 @@ final class PeerClient: PeerConnecting {
 
     // MARK: - Plumbing
 
+    /// `queue` only — every caller is either a `queue.async` body or an
+    /// `NWConnection` callback, and `connection.start(queue:)` puts those on
+    /// this same queue.
     private func write(_ data: Data) {
         guard let connection = currentConnection else { return }
         let gen = generation
+        writesInFlight += 1
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let self, let error else { return }
+            guard let self else { return }
+            self.wroteOne()
+            guard let error else { return }
             self.fail(gen, "write failed: \(error)")
         })
+    }
+
+    /// Writes handed to `NWConnection` that have not reported completion, and
+    /// whoever is waiting for that count to reach zero. `queue` only; see
+    /// `flush`.
+    private var writesInFlight = 0
+    private var flushWaiter: DispatchSemaphore?
+
+    /// Writes the transport has not finished with. Exists so a test can assert
+    /// what `flush` is for — that it returns when this reaches zero, and not
+    /// merely at some point afterwards.
+    var writesInFlightForTesting: Int { queue.sync { writesInFlight } }
+
+    /// `queue` only.
+    private func wroteOne() {
+        writesInFlight = max(0, writesInFlight - 1)
+        guard writesInFlight == 0, let waiter = flushWaiter else { return }
+        flushWaiter = nil
+        waiter.signal()
     }
 
     /// The state is *pushed*, never stored: `onStateChange` is the only

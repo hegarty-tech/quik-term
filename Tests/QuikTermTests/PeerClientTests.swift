@@ -553,6 +553,65 @@ final class PeerClientTests: XCTestCase {
         XCTAssertFalse(client.isLive)
     }
 
+    // MARK: - Flushing at quit
+
+    /// **The bug this exists for.** Quitting closes every mirror, and each
+    /// close writes a `detach` per stream. `send` is asynchronous twice over —
+    /// a hop to this client's queue, then `NWConnection.send`'s own completion
+    /// — so `applicationWillTerminate` returning killed the process with those
+    /// frames still in the pipeline, and the peer went on holding the streams
+    /// and their shells until a keepalive eventually noticed.
+    ///
+    /// The burst is deliberately large enough that the transport cannot
+    /// possibly have finished with it by the time `flush` is entered: a
+    /// no-op flush leaves writes outstanding here every time.
+    func testFlushReturnsOnlyWhenTheTransportHasTakenEveryFrame() throws {
+        let (server, port, token) = try liveServer()
+        defer { server.stop() }
+        let client = PeerClient(origin: "ws://127.0.0.1:\(port)", token: token)
+        let live = Locked(false)
+        client.onStateChange = { if case .live = $0 { live.set(true) } }
+        client.start()
+        defer { client.stop() }
+        _ = waitUntil("live") { live.value }
+
+        // Stream 15 is attached to nothing, so the peer reads these and drops
+        // them — the point is the bytes leaving here, not what they mean.
+        for _ in 0..<256 { client.sendBinary(streamId: 15, Data(count: 64 * 1024)) }
+        client.flush(until: .now() + 10)
+
+        XCTAssertEqual(client.writesInFlightForTesting, 0,
+                       "flush returned with frames the transport had not taken")
+    }
+
+    /// And it is **bounded**. A peer that has gone away mid-write must not be
+    /// able to hold the quit up: the deadline is the whole contract, because
+    /// the caller is `applicationWillTerminate` and macOS is already counting.
+    func testFlushGivesUpAtItsDeadlineRatherThanHangingTheQuit() {
+        // Port 1 has nothing listening, so this client never upgrades and its
+        // writes never complete.
+        let client = PeerClient(origin: "ws://127.0.0.1:1", token: "t",
+                                scheduler: PeerManualScheduler())
+        client.start()
+        defer { client.stop() }
+        let started = Date()
+        client.flush(until: .now() + 0.2)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3,
+                          "flush must obey its deadline, not the peer's")
+    }
+
+    /// A client with nothing outstanding must not pay the deadline either —
+    /// the overwhelmingly common case at quit is a healthy socket with one
+    /// small frame on it, and half a second of dead wait per peer would be a
+    /// visible cost for nothing.
+    func testFlushWithNothingOutstandingReturnsAtOnce() {
+        let client = PeerClient(origin: "ws://127.0.0.1:1", token: "t",
+                                scheduler: PeerManualScheduler())
+        let started = Date()
+        client.flush(until: .now() + 30)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+
     // MARK: - The network coming back
 
     /// A tailscale outage ends and every mirror is still dead for up to 30s,
