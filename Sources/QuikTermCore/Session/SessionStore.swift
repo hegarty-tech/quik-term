@@ -187,6 +187,14 @@ public final class SessionStore {
     private let url: URL
     private let debounceInterval: TimeInterval
     private var pendingWork: DispatchWorkItem?
+    /// Bytes of the last successful write. The save heartbeat calls
+    /// `saveNow` every 5s with a snapshot that is almost always identical
+    /// to the previous one; matching bytes skip the atomic
+    /// temp-file-and-rename entirely. Deliberate consequence: a session
+    /// file deleted out from under a running app is not resurrected until
+    /// the state actually changes — the heartbeat's job is crash recovery,
+    /// not fighting the user for the file.
+    private var lastWritten: Data?
 
     public static var defaultURL: URL { QuikPaths.sessionStore() }
 
@@ -206,10 +214,20 @@ public final class SessionStore {
         pendingWork?.cancel()
         pendingWork = nil
         do {
+            // `.sortedKeys` is what makes the memo comparison work at all:
+            // JSONEncoder's default key order differs between encodes of
+            // the same value, so identical states produced different bytes
+            // and the guard below never fired.
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try encoder.encode(state)
+            guard data != lastWritten else { return }
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(state)
             try data.write(to: url, options: .atomic)
+            // Only after the write succeeds: a failed save must stay
+            // eligible for retry on the next heartbeat.
+            lastWritten = data
         } catch {
             NSLog("QuikTerm: session save failed: \(error)")
         }

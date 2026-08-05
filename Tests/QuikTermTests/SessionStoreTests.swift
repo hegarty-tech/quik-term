@@ -89,6 +89,35 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(store.load().tabs.count, 2)
     }
 
+    /// The 5s heartbeat calls `saveNow` with a snapshot that is almost
+    /// always byte-identical to the last one; an unchanged state must not
+    /// pay the atomic rewrite. Pinned by planting sentinel bytes in the
+    /// file between two identical saves: if the second save writes, the
+    /// sentinel is gone.
+    func testSaveNowSkipsTheRewriteWhenStateIsUnchanged() throws {
+        let url = tempURL()
+        let store = SessionStore(url: url)
+        var state = SessionState.default
+        state.tabs = [TabSession(cwd: "/tmp")]
+        store.saveNow(state)
+        try Data("sentinel".utf8).write(to: url)
+        store.saveNow(state)
+        XCTAssertEqual(try Data(contentsOf: url), Data("sentinel".utf8))
+    }
+
+    /// The other half of the guard: a state that *did* change still lands
+    /// on disk.
+    func testSaveNowStillWritesWhenStateChanges() throws {
+        let url = tempURL()
+        let store = SessionStore(url: url)
+        var state = SessionState.default
+        state.tabs = [TabSession(cwd: "/tmp")]
+        store.saveNow(state)
+        state.tabs.append(TabSession(cwd: "/usr"))
+        store.saveNow(state)
+        XCTAssertEqual(store.load(), state)
+    }
+
     func testValidatedCwd() {
         XCTAssertEqual(SessionStore.validatedCwd("/tmp"), "/tmp")
         XCTAssertEqual(SessionStore.validatedCwd("/nope/nope"), NSHomeDirectory())
