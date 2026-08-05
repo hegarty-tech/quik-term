@@ -136,10 +136,13 @@ extension PeerDiskFile {
     /// `report.pdf` rather than a uuid, and two files of the same name from
     /// different folders must not be able to collide.
     ///
-    /// **Nothing prunes these.** They are the user's own pasted files, sitting
-    /// in a directory macOS sweeps on its own schedule; deleting them on any
-    /// event this app can see would mean deleting a path the user may be about
-    /// to type again.
+    /// **Swept only at launch**, by `PeerTransferTemp.prune`, and only past a
+    /// week. They are the user's own pasted files and their path was just typed
+    /// into a shell, so deleting one on any event *during* a run would mean
+    /// deleting a path they may be about to use — which is why the sweep is at
+    /// launch, where everything it can see belongs to a process that has
+    /// already exited. Without it this directory only ever grows: a failed put
+    /// removes its own directory, and a successful one is meant to stay.
     static func dropDirectory(transfer: UInt32) -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("quikterm-dropped", isDirectory: true)

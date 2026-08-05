@@ -726,3 +726,144 @@ final class PeerEditRescuePruneTests: XCTestCase {
             PeerEditRescue.prune(at: root.appendingPathComponent("nope"), now: now), [])
     }
 }
+
+/// The temp trees a transfer leaves behind — where a *dropped* file lands on
+/// this Mac, and where a *fetched* file lands for editing.
+///
+/// **What was actually wrong.** The drop tree had no sweep at all, by a written
+/// decision ("nothing prunes these"), so a successful paste left a directory
+/// behind for good; the fetch tree is swept when a mirrored tab closes, so only
+/// a crash leaves one. Between them a machine that is never restarted grows one
+/// directory per transfer, forever.
+///
+/// The trees are **different depths** — `dropped/<transfer>/` and
+/// `peer-files/<peer>/<transfer>/` — which is the shape this feature has got
+/// wrong eight times: one handled, the sibling missed. Both are asserted here.
+final class PeerTransferTempPruneTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qt-tmp-prune-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        if let root { try? FileManager.default.removeItem(at: root) }
+        super.tearDown()
+    }
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// A transfer directory holding one file, aged by that file.
+    @discardableResult
+    private func transfer(_ components: [String], daysOld: Double) throws -> URL {
+        var directory = root!
+        for component in components {
+            directory = directory.appendingPathComponent(component, isDirectory: true)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("report.pdf")
+        try Data("pasted\n".utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-daysOld * 24 * 60 * 60)],
+            ofItemAtPath: file.path)
+        return directory
+    }
+
+    private func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// The drop tree: one level deep.
+    func testAnOldDroppedTransferIsSweptAndARecentOneIsNot() throws {
+        let old = try transfer(["dropped", "111"], daysOld: 90)
+        let recent = try transfer(["dropped", "222"], daysOld: 1)
+
+        let swept = PeerTransferTemp.prune(
+            at: [root.appendingPathComponent("dropped")], now: now)
+
+        XCTAssertEqual(swept.map(\.lastPathComponent), ["111"])
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(recent))
+    }
+
+    /// The fetch tree: **two** levels deep, under the peer's name. A rule that
+    /// hard-coded the drop tree's depth would silently do nothing here, which
+    /// is exactly the miss this suite exists to catch.
+    func testAnOldFetchedTransferIsSweptThroughItsPeerDirectory() throws {
+        let old = try transfer(["peer-files", "studio", "111"], daysOld: 90)
+        let recent = try transfer(["peer-files", "studio", "222"], daysOld: 1)
+
+        let swept = PeerTransferTemp.prune(
+            at: [root.appendingPathComponent("peer-files")], now: now)
+
+        XCTAssertEqual(swept.map(\.lastPathComponent), ["111"])
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(recent))
+        XCTAssertTrue(exists(recent.deletingLastPathComponent()),
+                      "the peer's directory still has a transfer in it")
+    }
+
+    /// A peer directory this sweep emptied goes too — otherwise the fetch tree
+    /// trades one leak (transfer directories) for a smaller one (peer
+    /// directories) and calls it fixed.
+    func testAPeerDirectoryEmptiedByTheSweepIsRemovedWithIt() throws {
+        let old = try transfer(["peer-files", "studio", "111"], daysOld: 90)
+
+        PeerTransferTemp.prune(at: [root.appendingPathComponent("peer-files")], now: now)
+
+        XCTAssertFalse(exists(old))
+        XCTAssertFalse(exists(old.deletingLastPathComponent()))
+        XCTAssertTrue(exists(root.appendingPathComponent("peer-files")),
+                      "the root itself is not this sweep's to remove")
+    }
+
+    /// Nothing inside the window is touched, however much of it there is —
+    /// `PeerEditRescue.prune`'s rule, and for its reason.
+    func testNothingYoungerThanTheWindowIsEverTouched() throws {
+        var kept: [URL] = []
+        for i in 0..<20 { kept.append(try transfer(["dropped", "\(i)"], daysOld: 6)) }
+
+        XCTAssertEqual(
+            PeerTransferTemp.prune(at: [root.appendingPathComponent("dropped")], now: now), [])
+
+        XCTAssertTrue(kept.allSatisfy(exists))
+    }
+
+    /// A loose file directly under a root is not this rule's to judge. Anything
+    /// a future version puts there must survive a sweep that predates it.
+    func testALooseFileUnderARootIsLeftAlone() throws {
+        let dropped = root.appendingPathComponent("dropped", isDirectory: true)
+        try FileManager.default.createDirectory(at: dropped, withIntermediateDirectories: true)
+        let stray = dropped.appendingPathComponent("README")
+        try Data("not ours\n".utf8).write(to: stray)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-900 * 24 * 60 * 60)],
+            ofItemAtPath: stray.path)
+
+        XCTAssertEqual(PeerTransferTemp.prune(at: [dropped], now: now), [])
+
+        XCTAssertTrue(exists(stray))
+    }
+
+    /// The overwhelmingly common case, on a Mac that has never mirrored
+    /// anything: neither tree exists.
+    func testAbsentTreesAreNotAnError() {
+        XCTAssertEqual(
+            PeerTransferTemp.prune(at: [root.appendingPathComponent("nope")], now: now), [])
+    }
+
+    /// And the real roots are the ones the transfer code actually writes to —
+    /// a pruner pointed at a directory nothing uses would pass every test above
+    /// and sweep nothing in production.
+    func testTheRootsAreTheOnesTheTransfersActuallyUse() {
+        let roots = PeerTransferTemp.defaultRoots().map(\.path)
+        XCTAssertTrue(roots.contains(PeerDiskFile.dropDirectory(transfer: 7)
+            .deletingLastPathComponent().path))
+        XCTAssertTrue(roots.contains(
+            PeerFileFetch.temporaryDirectory(peerName: "studio", transfer: 7)
+                .deletingLastPathComponent().deletingLastPathComponent().path))
+    }
+}

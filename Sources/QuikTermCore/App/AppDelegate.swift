@@ -131,6 +131,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSLog("QuikTerm peer: swept %d rescued edit(s) older than 30 days from %@",
                   swept.count, QuikPaths.rescuedPeerEdits().path)
         }
+        // The transfer temp trees, at the same moment and for the same reason.
+        // **Here, and only here**: at launch nothing in this run has fetched or
+        // dropped anything yet, so everything this can see belongs to a process
+        // that has already exited — no live transfer, no open editor and no
+        // watch is within its reach. See `PeerTransferTemp`.
+        let sweptTransfers = PeerTransferTemp.prune()
+        if !sweptTransfers.isEmpty {
+            NSLog("QuikTerm peer: swept %d leftover transfer director(ies) older than 7 days",
+                  sweptTransfers.count)
+        }
 
         let session = sessionStore.load()
         paletteCommands = commandStore.load()

@@ -103,6 +103,117 @@ enum PeerEditRescue {
     }
 }
 
+/// The two temp trees a peer file transfer leaves behind, and the sweep that
+/// bounds them.
+///
+/// **What is here.** `quikterm-dropped/<transfer>/` is where a file pasted or
+/// dropped from another Mac lands on *this* one, and
+/// `quikterm-peer-files/<peer>/<transfer>/` is where a file fetched *from*
+/// another Mac lands for editing.
+///
+/// **Why they are not already bounded.** The fetch tree is swept on the normal
+/// path — closing a mirrored tab ends every watch and removes its directory,
+/// and quitting closes every mirror — so only a crash leaves one. The drop tree
+/// has no such path at all: a *failed* put removes its own directory, and a
+/// successful one is meant to stay, because its path was just typed into the
+/// user's shell. Between them they grow one directory per transfer, for good,
+/// on a machine that is never restarted.
+///
+/// **Why sweeping is safe here, which is the whole argument.** This runs
+/// **once, at launch, before anything in this run can fetch or drop** — so
+/// every directory it can see belongs to a process that has already exited, and
+/// no live transfer, no open editor and no watch is within its reach. That is a
+/// stronger guarantee than any age rule, and the age rule on top of it is for
+/// the one case it does not cover: a path the user typed yesterday and is about
+/// to run again after a relaunch.
+///
+/// The OS sweeps this directory on its own schedule too. This is a backstop for
+/// the machines where that does not happen, and is deliberately more patient
+/// than any of them.
+enum PeerTransferTemp {
+    /// A week. Long past the point where a pasted path is still being typed,
+    /// and long enough that a relaunch never costs anybody anything.
+    static let lifetime: TimeInterval = 7 * 24 * 60 * 60
+
+    static func defaultRoots() -> [URL] {
+        [FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-dropped", isDirectory: true),
+         FileManager.default.temporaryDirectory
+            .appendingPathComponent("quikterm-peer-files", isDirectory: true)]
+    }
+
+    /// Sweeps both trees and answers what it deleted.
+    ///
+    /// **Directories only, and never a root.** A stray file directly under a
+    /// root is left exactly where it is rather than swept up by a rule that
+    /// predates it — the same restraint `PeerEditRescue.prune` shows, and for
+    /// the same reason.
+    @discardableResult
+    static func prune(at roots: [URL]? = nil, now: Date = Date(),
+                      lifetime: TimeInterval = PeerTransferTemp.lifetime) -> [URL] {
+        var deleted: [URL] = []
+        for root in roots ?? defaultRoots() {
+            for child in subdirectories(of: root) {
+                sweep(child, now: now, lifetime: lifetime, deleted: &deleted)
+            }
+        }
+        return deleted
+    }
+
+    /// Removes `directory` if it is a transfer's own directory and nothing in
+    /// it has been touched for `lifetime`; otherwise recurses, and removes it
+    /// if that emptied it. Answers whether it went.
+    ///
+    /// **A transfer's directory is one with no subdirectories in it**, which is
+    /// what lets one rule serve both trees without either of them having to
+    /// declare its depth — the drop tree is one level deep and the fetch tree
+    /// two, and a rule that hard-coded either would silently do nothing to the
+    /// other.
+    @discardableResult
+    private static func sweep(_ directory: URL, now: Date, lifetime: TimeInterval,
+                              deleted: inout [URL]) -> Bool {
+        let manager = FileManager.default
+        let entries = contents(of: directory)
+        let children = entries.filter { isDirectory($0) }
+        guard !children.isEmpty else {
+            // No modification date at all: treat it as new. Guessing "old"
+            // about something whose age is unknown is how a sweep deletes what
+            // it should not have — `PeerEditRescue.prune`'s rule, kept here.
+            let newest = entries.compactMap { modified($0) }.max() ?? modified(directory)
+            guard let newest, now.timeIntervalSince(newest) > lifetime else { return false }
+            guard (try? manager.removeItem(at: directory)) != nil else { return false }
+            deleted.append(directory)
+            return true
+        }
+        var emptied = entries.count == children.count
+        for child in children {
+            if !sweep(child, now: now, lifetime: lifetime, deleted: &deleted) { emptied = false }
+        }
+        guard emptied, (try? manager.removeItem(at: directory)) != nil else { return false }
+        deleted.append(directory)
+        return true
+    }
+
+    private static func contents(of directory: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [])) ?? []
+    }
+
+    private static func subdirectories(of directory: URL) -> [URL] {
+        contents(of: directory).filter { isDirectory($0) }
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+    }
+
+    private static func modified(_ url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+}
+
 /// A watch on one directory, cancelled by dropping it (or by `stop()`).
 ///
 /// A protocol with a factory, so no test has to stand up a real kqueue and no
