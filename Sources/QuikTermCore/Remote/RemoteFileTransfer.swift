@@ -60,6 +60,22 @@ enum RemoteFeature {
     /// `set-ratio` — where one of the peer's dividers sits.
     static let setRatio = "set-ratio"
 
+    /// `split` — ⌘D on a mirrored pane, which the peer performs.
+    ///
+    /// **The last ungated verb, and it was ungated for an unconvincing
+    /// reason:** it is old. It is not old enough. `split` landed nine and a
+    /// half hours *after* protocol v2 did, so a peer that advertises `version:
+    /// 2` may or may not know it, and a peer that does not answers
+    /// `error{code:"protocol"}` and hangs up. That the window is one afternoon
+    /// months ago does not change the shape of the failure, and "old enough to
+    /// be safe" is precisely the judgement the feature list exists so that
+    /// nobody has to make.
+    ///
+    /// Every other verb the mirror sends is either in v2's own commit
+    /// (`fs-list`, `fs-cd`) or already listed here, which is why this is the
+    /// only one.
+    static let split = "split"
+
     /// The three verbs a mirror uses to edit the peer's own tab. Grouped
     /// because they shipped together, are gated together, and are the ones a
     /// user reaches by ordinary UI (a rename prompt, the colour menu, a
@@ -80,6 +96,7 @@ enum RemoteFeature {
         case rename: return "accept a rename"
         case setColor: return "accept a colour change"
         case setRatio: return "accept a divider move"
+        case split: return "split a pane"
         default: return "do that"
         }
     }

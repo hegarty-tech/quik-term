@@ -1195,6 +1195,11 @@ final class RemoteTabHost: RemoteTabPaneFactory, RemoteDirectorySource {
     @discardableResult
     func requestSplit(pane: NSView, sideBySide: Bool) -> Bool {
         guard !closed, let id = peerPaneID(for: pane) else { return false }
+        // `true` on a refusal, for the reason `requestRename` gives: a ⌘D the
+        // peer cannot be asked for must NOT fall through to a local split,
+        // which would splice a pane this Mac owns into a tree the peer alone
+        // writes. The strip says why (`allows`).
+        guard allows(RemoteFeature.split) else { return true }
         controller.requestSplit(peerPane: id, sideBySide: sideBySide)
         return true
     }

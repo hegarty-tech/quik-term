@@ -208,6 +208,25 @@ final class PeerCapabilityGatingTests: XCTestCase {
         assertConnectionUntouched()
     }
 
+    /// **The last ungated verb, and the one this suite originally missed.**
+    /// `split` was briefed as safe because it is old — and it is not old
+    /// enough: it landed nine and a half hours *after* protocol v2, so a peer
+    /// advertising `version: 2` is no proof it can decode one, and a peer that
+    /// cannot answers `error{code:"protocol"}` and hangs up. Same failure as
+    /// the three verbs above, reached by ⌘D rather than by a rename.
+    func testASplitIsNotSentToAPeerThatDidNotAdvertiseIt() throws {
+        showMirror(features: [RemoteFeature.fsRead])
+        delegate.tabManager.activeTab?.activePane = mirroredTab.panes[0]
+
+        delegate.splitAndFocus(sideBySide: true)
+
+        XCTAssertTrue(client.sentSplits().isEmpty,
+                      "a split an older peer cannot decode closes its socket")
+        assertConnectionUntouched()
+        XCTAssertEqual(mirroredTab.panes.count, 1,
+                       "and it was NOT split locally instead — the peer alone writes this tree")
+    }
+
     /// The tab's own title and colour take a different route from a pane's
     /// (`requestTabRename`/`requestTabColor`, with no "is it my pane?" guard
     /// in front of them) and are exactly the sibling a per-pane fix misses.
@@ -358,12 +377,23 @@ final class PeerCapabilityGatingTests: XCTestCase {
     /// current builds refuse each other, which is the same bug wearing the
     /// opposite hat.
     func testTheBrokerAdvertisesEveryVerbTheClientGatesOn() {
-        for verb in RemoteFeature.tabEditing {
+        for verb in RemoteFeature.tabEditing + [RemoteFeature.split] {
             XCTAssertTrue(RemoteBroker.features.contains(verb),
                           "a current peer must advertise \(verb)")
         }
         XCTAssertTrue(RemoteBroker.features.contains(RemoteFeature.fsRead),
                       "and must not have lost what piece 1 advertised")
+    }
+
+    /// Every verb the client gates on must also have a sentence of its own —
+    /// the fallback ("do that") is what a forgotten entry looks like, and it
+    /// reads as a shrug in the one place the user is being asked to go and
+    /// update another Mac.
+    func testEveryGatedVerbHasItsOwnSentence() {
+        for verb in RemoteBroker.features {
+            XCTAssertNotEqual(RemoteFeature.describe(verb), "do that",
+                              "\(verb) has no sentence of its own")
+        }
     }
 
     /// And the version is deliberately NOT bumped: `Resources/remote/protocol.js`
@@ -383,10 +413,13 @@ final class PeerCapabilityGatingTests: XCTestCase {
         delegate.applyPaneRename(pane, name: "build")
         pick("Green", in: pane.titleBarContextMenu())
         try XCTUnwrap(split.onDividerDragEnd)(split)
+        delegate.tabManager.activeTab?.activePane = pane
+        delegate.splitAndFocus(sideBySide: true)
 
         XCTAssertEqual(client.sentRenames().map(\.target), ["%p1"])
         XCTAssertEqual(client.sentColors().map(\.color), ["green"])
         XCTAssertEqual(client.sentRatios().map(\.target), ["%p1"])
+        XCTAssertEqual(client.sentSplits().map(\.sideBySide), [true])
         XCTAssertNil(host.actionRefusal)
     }
 }

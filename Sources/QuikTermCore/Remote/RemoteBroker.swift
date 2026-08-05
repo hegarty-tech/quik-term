@@ -265,7 +265,12 @@ final class RemoteBroker {
     /// socket, so a mirror whose peer predated them flapped the moment the
     /// user renamed a pane, recoloured one, or dragged a divider. Advertising
     /// them turns that into a sentence — see `RemoteFeature`.
-    static let features = [RemoteFeature.fsRead, RemoteFeature.fsWrite, RemoteFeature.fsPut]
+    ///
+    /// `split` is here for the same reason and it is the last of them: it
+    /// shipped nine hours *after* protocol v2, so a `version: 2` peer is not
+    /// proof it can decode one. See `RemoteFeature.split`.
+    static let features = [RemoteFeature.fsRead, RemoteFeature.fsWrite, RemoteFeature.fsPut,
+                           RemoteFeature.split]
         + RemoteFeature.tabEditing
 
     /// Push the current tab tree to every authed connection. Main thread.
