@@ -39,7 +39,7 @@ public final class TabBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     public func update(tabs: [Tab], activeIndex: Int) {
-        self.tabs = tabs.enumerated().map {
+        let snapshot = tabs.enumerated().map {
             // `tabStripLabel`, not `displayTitle`: a mirrored tab's full
             // "<peer> · <tab>" belongs to `quikterm list`, notifications, and
             // the palette, which have no glyph to lean on. The strip already
@@ -54,6 +54,18 @@ public final class TabBarView: NSView {
              // local tabs remote as easily as it would strip a real prefix.
              $0.element.isMirrored)
         }
+        // Every title/pwd/attention refresh lands here, per prompt under
+        // shell integration: an update that changes nothing must not pay
+        // the teardown-and-rebuild below. Mid-drag updates keep the existing
+        // deferral (`rebuild` parks them behind `pendingUpdate`), and an
+        // empty stack means the bar was never built — the "+" button is
+        // owed even when the snapshot matches the initial empty state.
+        if pressedItem == nil, !stack.arrangedSubviews.isEmpty,
+           snapshot.count == self.tabs.count,
+           zip(snapshot, self.tabs).allSatisfy({ $0 == $1 }) {
+            return
+        }
+        self.tabs = snapshot
         rebuild()
     }
 

@@ -539,9 +539,17 @@ final class RemoteServerTests: XCTestCase {
     /// The client's SO_RCVBUF is deliberately tiny so the server's send path
     /// stalls after a predictable ~100 KB rather than after however much the
     /// loopback auto-tuner is willing to buffer, and the cap is overridden
-    /// down from 8 MB for the same reason. Output is driven with
-    /// `tabsChanged()` broadcasts rather than pty traffic to keep the test
-    /// about the send path only.
+    /// down from 8 MB for the same reason. Output is driven from the control
+    /// plane rather than pty traffic to keep the test about the send path
+    /// only.
+    ///
+    /// A run of `list` requests, **not** `tabsChanged()`: broadcasts are
+    /// coalesced and dropped when byte-identical (see
+    /// `RemoteBroker.broadcastSessions`), so a loop of them over an
+    /// unchanging tab tree is one frame on the wire and no backlog at all.
+    /// `list` is a request with an answer owed to it, so each one is a send —
+    /// which is what this test needs and, for its purposes, what
+    /// `tabsChanged()` used to be.
     func testSlowClientIsDroppedWithLaggingError() throws {
         server.maxOutstandingBytesOverride = 64 * 1024
         guard let client = RawSocketClient(port: server.boundPort!,
@@ -558,9 +566,18 @@ final class RemoteServerTests: XCTestCase {
             opcode: 1,
             payload: Data(#"{"type":"attach","target":"%1","streamId":0,"cols":80,"rows":24}"#.utf8)))
 
+        // ~2000 answers of a couple of hundred bytes each — an order of
+        // magnitude past the 64 KB cap — while the requests themselves are
+        // ~20 bytes apiece, so the client's own writes stay small enough to
+        // sit in the socket buffers even after the server stops reading it.
+        var storm = Data()
+        for _ in 0..<2000 {
+            storm.append(maskedClientFrame(
+                opcode: 1, payload: Data(#"{"type":"list"}"#.utf8)))
+        }
+
         var received = Data()
         let done = expectation(description: "backpressure")
-        let boundServer = server!
         DispatchQueue.global().async {
             client.writeAll(blob)
             _ = client.readUntil(timeout: 5) {
@@ -568,11 +585,11 @@ final class RemoteServerTests: XCTestCase {
             }
             // From here the client reads nothing: the socket's receive
             // buffer fills, the server's sends stop completing, and
-            // outstanding bytes climb past the cap. The sleep matters —
-            // `tabsChanged()` only *queues* work onto main, so reading again
-            // straight away would drain the socket as fast as the server
-            // filled it and no backlog would ever build.
-            for _ in 0..<20_000 { boundServer.tabsChanged() }
+            // outstanding bytes climb past the cap. The sleep matters — the
+            // requests are only *queued* onto main by the read path, so
+            // reading again straight away would drain the socket as fast as
+            // the server filled it and no backlog would ever build.
+            client.writeAll(storm)
             Thread.sleep(forTimeInterval: 5)
             received = client.readUntil(timeout: 20) {
                 String(decoding: $0, as: UTF8.self).contains(#""code":"lagging""#)
@@ -580,7 +597,7 @@ final class RemoteServerTests: XCTestCase {
             done.fulfill()
         }
         // `wait(for:)` keeps the main run loop pumping, which is what
-        // actually delivers `tabsChanged()`'s broadcasts.
+        // actually answers the `list` requests.
         wait(for: [done], timeout: 60)
 
         XCTAssertTrue(String(decoding: received, as: UTF8.self).contains(#""code":"lagging""#),

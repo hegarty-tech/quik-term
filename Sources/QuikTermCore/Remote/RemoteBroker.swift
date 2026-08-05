@@ -8,6 +8,9 @@ final class RemoteBroker {
     private let facade: AppFacade
     private let auth: RemoteAuth
     private let main: (@escaping () -> Void) -> Void
+    /// How the broadcast coalescer's window is closed — injectable so a test
+    /// can hold the window open and shut it by hand. See `broadcastSessions`.
+    private let broadcastSchedule: (TimeInterval, @escaping () -> Void) -> Void
     /// Desktop config the client mirrors, fixed for this broker's life: the
     /// server is torn down and rebuilt on every config reload, so there is
     /// no live-update path to keep in sync.
@@ -87,6 +90,10 @@ final class RemoteBroker {
     init(facade: AppFacade, auth: RemoteAuth,
          main: @escaping (@escaping () -> Void) -> Void
             = { DispatchQueue.main.async(execute: $0) },
+         broadcastSchedule: @escaping (TimeInterval, @escaping () -> Void) -> Void
+            = { delay, work in
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            },
          leaderKey: String = RemoteConfig().leaderKey,
          edge: String = QuikConfig.default.edge.rawValue,
          resizePolicy: RemoteConfig.ResizePolicy = RemoteConfig().resizePolicy,
@@ -100,6 +107,7 @@ final class RemoteBroker {
         self.facade = facade
         self.auth = auth
         self.main = main
+        self.broadcastSchedule = broadcastSchedule
         self.leaderKey = leaderKey
         self.edge = edge
         self.resizePolicy = resizePolicy
@@ -274,10 +282,46 @@ final class RemoteBroker {
         + RemoteFeature.tabEditing
 
     /// Push the current tab tree to every authed connection. Main thread.
-    func broadcastSessions() {
-        let message = sessionsMessage()
+    ///
+    /// Coalesced, because every caller is an *event* rather than a decision:
+    /// `tabsChanged` fires per OSC 7 and per OSC title in any local shell —
+    /// so once per prompt, per pane — and an equalize sends one `set-ratio`
+    /// per divider. Each push costs a `listTabs()` (a sysctl per pane, to
+    /// decide `busy`), a JSON encode, and a frame to every attached device,
+    /// none of which the device asked for.
+    ///
+    /// Leading-edge (see `CoalescingTrigger`): an isolated change is as
+    /// prompt as it ever was, and a storm costs two pushes per window
+    /// instead of one per event. The window is short enough that the
+    /// trailing push still reads as immediate on the device.
+    func broadcastSessions() { sessionsCoalescer.fire() }
+
+    /// 0.2s: long enough that a prompt's title-then-pwd pair is one push and
+    /// an equalize across six dividers is two, short enough that the
+    /// trailing edge lands inside the same glance at the iPad.
+    private lazy var sessionsCoalescer = CoalescingTrigger(
+        interval: 0.2, schedule: broadcastSchedule) { [weak self] in
+            self?.pushSessions()
+        }
+
+    /// The bytes of the last *broadcast* — not of the post-auth or `list`
+    /// pushes, which are answers to a request and must go out whatever they
+    /// say. Deliberately never cleared on connect: a connection that arrives
+    /// after this was set has already been sent the current tree directly by
+    /// the auth path, so a suppressed broadcast leaves nobody stale.
+    private var lastBroadcast: String?
+
+    /// The coalescer's action. Encodes **once** for the whole fan-out rather
+    /// than once per connection, and drops the push entirely when it would
+    /// carry bytes every client already holds — which is the common case at
+    /// a window's trailing edge, where the burst that opened it has usually
+    /// settled back onto a tree nobody would see change.
+    private func pushSessions() {
+        let payload = sessionsMessage().encoded()
+        guard payload != lastBroadcast else { return }
+        lastBroadcast = payload
         for connection in connections.values where connection.isAuthenticated {
-            connection.send(message)
+            connection.send(encoded: payload)
         }
     }
 
@@ -681,6 +725,12 @@ final class RemoteBroker {
 
         fileprivate func send(_ message: RemoteServerMessage) {
             sendText(message.encoded())
+        }
+
+        /// For a fan-out that encoded the message once for everybody —
+        /// see `RemoteBroker.pushSessions`. Same frame, one encode.
+        fileprivate func send(encoded text: String) {
+            sendText(text)
         }
 
         /// The client named a stream that is a **duplicate** or **out of

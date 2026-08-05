@@ -2709,6 +2709,13 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         // push anyway, so the only thing a broadcast from here could do is
         // burn a `sessions` fan-out per keystroke of the peer's title.
         guard tab.mirror == nil else { return }
+        // Prompt integration re-emits the same title at every prompt — and a
+        // TUI with a titlestring can re-emit per keystroke. Unchanged means
+        // everything below is redundant: the tab-bar rebuild and the
+        // `sessions` fan-out to every remote client. The browser sibling
+        // (`newBrowserTab`'s `onTitleChange`) has had this guard from the
+        // start, for the same reason.
+        guard title != tab.title else { return }
         tab.title = title
         refreshTabBar()
         // `sessions` names titles explicitly and is pushed on every change,
@@ -2728,6 +2735,13 @@ extension AppDelegate: GhosttyRuntimeDelegate {
         // already states that a mirrored tab's `lastCwd` is nil; this is one
         // of the two writers that make the claim true rather than hopeful.
         guard tab.mirror == nil else { return }
+        // Prompt integration re-emits the same pwd at every prompt.
+        // Unchanged means everything below is redundant — and this line is
+        // the most expensive of the three writers to leave unguarded: the
+        // rebuild and the broadcast, plus a full session snapshot (one
+        // sysctl per pane) per Enter press. `paneDidFocus` already guards
+        // this same field.
+        guard pwd != tab.lastCwd else { return }
         tab.lastCwd = pwd
         refreshTabBar()
         persistSession()

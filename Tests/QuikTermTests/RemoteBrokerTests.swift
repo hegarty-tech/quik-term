@@ -22,9 +22,14 @@ private final class RemoteFakeFacade: AppFacade {
         self.session3 = session3
     }
 
+    /// Mutable so a broadcast test can make consecutive tab trees differ —
+    /// with a fixed title every push is byte-identical and the broker's
+    /// unchanged-payload suppression would hide the very sends under test.
+    var tabTitle = "t"
+
     func appVersion() -> String { "test" }
     func listTabs() -> [TabInfo] {
-        [TabInfo(id: "@1", position: 1, title: "t", active: true,
+        [TabInfo(id: "@1", position: 1, title: tabTitle, active: true,
                  panes: [PaneInfo(id: "%1", name: nil, pwd: nil, busy: false,
                                   focused: true, width: 100, height: 100),
                          PaneInfo(id: "%2", name: nil, pwd: nil, busy: false,
@@ -187,6 +192,71 @@ final class RemoteBrokerTests: XCTestCase {
         let met = condition()
         XCTAssertTrue(met, "timed out waiting for \(what)", file: file, line: line)
         return met
+    }
+
+    /// Pumps the run loop for a fixed spell — for asserting something does
+    /// NOT arrive, where there is no condition `waitUntil` could wait on.
+    private func pump(for seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            usleep(20_000)
+            RunLoop.current.run(until: Date())
+        }
+    }
+
+    private func sessionsCount(in log: [String]) -> Int {
+        log.filter { $0.contains(#""type":"sessions""#) }.count
+    }
+
+    // MARK: - Broadcast coalescing
+
+    /// `tabsChanged` fires per pwd/title event in any local shell; a tree
+    /// that did not change must not be re-encoded and re-pushed to every
+    /// client each time.
+    func testAByteIdenticalSessionsBroadcastIsNotResent() throws {
+        try authGood()
+        let before = sessionsCount(in: texts)
+
+        broker.broadcastSessions()
+        XCTAssertEqual(sessionsCount(in: texts), before + 1,
+                       "the first broadcast lands")
+
+        broker.broadcastSessions() // nothing changed since
+        // Past the coalescing window, so a deferred resend would have fired.
+        pump(for: 0.3)
+        XCTAssertEqual(sessionsCount(in: texts), before + 1,
+                       "a byte-identical tree was re-pushed")
+    }
+
+    /// A burst — one `set-ratio` per divider during an equalize, a run of
+    /// pwd events — costs at most two pushes: one at once (so an isolated
+    /// change is as prompt as ever), one when the window closes carrying
+    /// whatever the burst settled on.
+    func testABurstOfBroadcastsCollapsesToLeadingAndTrailingPushes() throws {
+        var windows: [() -> Void] = []
+        let broker2 = RemoteBroker(facade: facade, auth: auth, main: { $0() },
+                                   broadcastSchedule: { _, work in windows.append(work) })
+        var sent: [String] = []
+        let conn2 = broker2.open(host: "test", sendText: { sent.append($0) },
+                                 sendBinary: { _, _ in })
+        conn2.handleText(#"{"type":"auth","token":"\#(try auth.token())"}"#)
+        let before = sessionsCount(in: sent)
+
+        facade.tabTitle = "a"; broker2.broadcastSessions()
+        facade.tabTitle = "b"; broker2.broadcastSessions()
+        facade.tabTitle = "c"; broker2.broadcastSessions()
+
+        XCTAssertEqual(sessionsCount(in: sent), before + 1,
+                       "a burst pushes once at its leading edge")
+        XCTAssertTrue(sent.last!.contains(#""title":"a""#),
+                      "the leading push carries the tree as it was then")
+
+        windows.removeFirst()() // the window closes
+
+        XCTAssertEqual(sessionsCount(in: sent), before + 2,
+                       "the close of the window pushes what the burst settled on")
+        XCTAssertTrue(sent.last!.contains(#""title":"c""#),
+                      "the trailing push carries the latest tree, not a stale one")
     }
 
     func testHelloThenAuthGate() throws {
