@@ -81,11 +81,21 @@ final class SessionStoreTests: XCTestCase {
         store.scheduleSave(state)
         state.tabs.append(TabSession(cwd: "/usr"))
         store.scheduleSave(state)
-        // Not yet written.
+        // Not yet written. Safe to assert synchronously: the debounce work
+        // item is queued on the main queue, and this test body owns the main
+        // thread until it returns to the run loop below.
         XCTAssertEqual(store.load(), .default)
-        let exp = expectation(description: "debounce fired")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exp.fulfill() }
-        wait(for: [exp], timeout: 1.0)
+        // Wait for the write itself, not for a wall-clock guess at when it
+        // should have happened. Racing a fixed 0.3s deadline against the
+        // 0.1s debounce is what made this test fail intermittently on loaded
+        // CI runners and block releases: dispatch timer leeway can fire the
+        // debounce *after* the deadline that was supposed to outlast it.
+        // Spinning the run loop also drains the main queue, which is what
+        // lets the work item run at all.
+        let deadline = Date().addingTimeInterval(5)
+        while store.load().tabs.count != 2, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertEqual(store.load().tabs.count, 2)
     }
 
