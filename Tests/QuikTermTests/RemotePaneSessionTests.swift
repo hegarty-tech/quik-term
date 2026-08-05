@@ -343,6 +343,93 @@ final class RemotePaneSessionTests: XCTestCase {
         XCTAssertFalse(session.isRelayConnectedForTesting)
     }
 
+    // MARK: - The relay fd's lifetime
+
+    /// **The bug.** Two dispatch sources are registered on the accepted relay
+    /// fd — the read source always, the write source whenever a short write
+    /// parks a remainder — and teardown cancelled both while only the *read*
+    /// source's cancel handler closed the fd. `cancel()` is asynchronous and
+    /// the two unregistrations are not ordered against each other, so the read
+    /// handler could close a descriptor the write source was still registered
+    /// on. libdispatch's own header warns about exactly that.
+    ///
+    /// Reachable on the ordinary path: a backlogged relay short-writes,
+    /// `EAGAIN` arms the write source, the relay dies, EOF tears it all down.
+    ///
+    /// **What is asserted.** The write source takes a hold on the fd (the fix
+    /// itself — without it the count stays at the session's own hold plus the
+    /// read source's), and the close happens strictly *after* both sources have
+    /// reported their own cancellation. The second assertion is the guarantee;
+    /// the first is what makes it hold whatever order libdispatch picks.
+    func testTheRelayFDIsNotClosedWhileAWriteSourceIsStillRegisteredOnIt() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let steps = Locked([String]())
+        session.onRelayTeardownStep = { step in steps.with { $0.append(step) } }
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        // Nothing ever reads `sock`, so the socket buffer fills, the write
+        // short-writes, and `armWriteSource` runs. Well under the 4 MB cap, so
+        // the relay is not dropped and the source stays armed.
+        let chunk = Data(repeating: 0x41, count: 64 * 1024)
+        for _ in 0..<16 { session.deliver(chunk) }
+        wait { session.relayFDHoldersForTesting >= 3 }
+        XCTAssertEqual(session.relayFDHoldersForTesting, 3,
+                       "the session, the read source and the write source each hold the fd")
+
+        session.close()
+
+        wait { steps.value.contains("closed") }
+        let log = steps.value
+        XCTAssertEqual(log.last, "closed",
+                       "the fd must be closed only after every source let go: \(log)")
+        XCTAssertTrue(log.contains("read-source"), "\(log)")
+        XCTAssertTrue(log.contains("write-source"), "\(log)")
+        XCTAssertEqual(log.filter { $0 == "closed" }.count, 1, "and closed exactly once")
+        XCTAssertEqual(session.relayFDHoldersForTesting, 0)
+    }
+
+    /// The ordinary "fully flushed" cancel is NOT a teardown: the write source
+    /// goes away and the relay lives on. The hold count is what keeps that
+    /// from being a special case — and a fix that closed the fd from the write
+    /// source's cancel handler would kill a perfectly healthy relay here.
+    func testAFullyFlushedWriteSourceGoesAwayWithoutClosingTheRelay() throws {
+        let session = try RemotePaneSession(streamId: 0)
+        defer { session.close() }
+        let steps = Locked([String]())
+        session.onRelayTeardownStep = { step in steps.with { $0.append(step) } }
+
+        let sock = connect(session.socketPath)
+        defer { close(sock) }
+        wait { session.isRelayConnectedForTesting }
+
+        var payload = Data(count: 512 * 1024)
+        for i in payload.indices { payload[i] = UInt8((i &* 31 &+ 7) & 0xFF) }
+        session.deliver(payload)
+
+        // Drain it all, which lets `flushPending` finish and cancel the write
+        // source of its own accord.
+        var received = 0
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(20)
+        while received < payload.count, Date() < deadline {
+            let n = read(sock, &buf, buf.count)
+            if n == 0 { break }
+            guard n > 0 else { continue }
+            received += n
+        }
+        wait { steps.value.contains("write-source") }
+
+        XCTAssertFalse(steps.value.contains("closed"),
+                       "a flushed write source must not take the live relay with it")
+        XCTAssertTrue(session.isRelayConnectedForTesting)
+        XCTAssertEqual(session.relayFDHoldersForTesting, 2,
+                       "the session and the read source still hold it")
+    }
+
     // MARK: - Socket names
 
     /// **The bug.** The socket path was one 32-bit random draw, and it is
@@ -391,6 +478,63 @@ final class RemotePaneSessionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: path))
         session = nil
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+}
+
+/// The rule both session types close their relay fd by. Tested here, on a real
+/// descriptor, because the race it prevents (a source still registered on a fd
+/// number something else has been handed) cannot be provoked deterministically
+/// — the guarantee is structural, so the structure is what is asserted.
+final class RelayFileDescriptorTests: XCTestCase {
+    /// A pipe's read end: a real fd whose closed-ness is observable.
+    private func makeFD() -> Int32 {
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&fds), 0)
+        close(fds[1])
+        return fds[0]
+    }
+
+    private func isOpen(_ fd: Int32) -> Bool { fcntl(fd, F_GETFD) != -1 }
+
+    /// The whole point: with two holders out, the *first* release must not
+    /// close. That is precisely what the old code did — the read source's
+    /// cancel handler closed while the write source could still be registered.
+    func testTheFDSurvivesUntilTheLastHolderLetsGo() {
+        let fd = makeFD()
+        let owner = RelayFileDescriptor(fd)   // the session's own hold
+        XCTAssertTrue(owner.retain())          // the read source's
+        XCTAssertTrue(owner.retain())          // the write source's
+        XCTAssertEqual(owner.holders, 3)
+
+        XCTAssertFalse(owner.release())
+        XCTAssertTrue(isOpen(fd), "one release must not close a fd two others hold")
+        XCTAssertFalse(owner.release())
+        XCTAssertTrue(isOpen(fd))
+
+        XCTAssertTrue(owner.release(), "the last release is the one that closes")
+        XCTAssertFalse(isOpen(fd))
+        XCTAssertEqual(owner.holders, 0)
+    }
+
+    /// Releases past zero must be inert. A double close is not merely untidy:
+    /// the number is very likely to have been handed to something else by then.
+    func testExtraReleasesDoNotCloseTwice() {
+        let fd = makeFD()
+        let owner = RelayFileDescriptor(fd)
+        XCTAssertTrue(owner.release())
+        XCTAssertFalse(owner.release())
+        XCTAssertFalse(owner.release())
+        XCTAssertEqual(owner.holders, 0)
+    }
+
+    /// And nothing may take a hold on a fd that is already closed — that is
+    /// what stops a source being wired onto a dead number.
+    func testAClosedFDCannotBeRetained() {
+        let fd = makeFD()
+        let owner = RelayFileDescriptor(fd)
+        XCTAssertTrue(owner.release())
+        XCTAssertFalse(owner.retain())
+        XCTAssertEqual(owner.holders, 0)
     }
 }
 

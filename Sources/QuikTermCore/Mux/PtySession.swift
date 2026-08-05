@@ -43,6 +43,10 @@ public final class PtySession {
     /// `relayWriteSource` as the fd becomes writable again.
     private var relayPendingWrite = Data()
     private var relayWriteSource: DispatchSourceWrite?
+    /// Who is allowed to close `relayFD`, and when. See `RelayFileDescriptor`:
+    /// the read source is not the owner, because the write source can still be
+    /// registered on that number when the read source's cancel handler runs.
+    private var relayFDOwner: RelayFileDescriptor?
     /// How far a relay may lag before it's dropped rather than buffered
     /// forever — a relay this far behind means ghostty is gone or wedged.
     private static let relayPendingCap = 4 << 20 // 4 MB
@@ -381,6 +385,8 @@ public final class PtySession {
         // A pane gets one relay; a stale one (ghostty re-spawn) is replaced.
         detachRelay()
         relayFD = fd
+        let owner = RelayFileDescriptor(fd)
+        relayFDOwner = owner
         relayDecoder = MuxFrameDecoder()
         // Replay everything emitted before this relay connected — without
         // this, any relay that attaches after the shell has already
@@ -394,13 +400,15 @@ public final class PtySession {
         // `detachRelay()` — which closed `fd` (see below) and reset
         // `relayFD`. Nothing left to wire up in that case; wiring up a
         // read source on the now-closed `fd` would be a use-after-close.
-        guard relayFD == fd else { return }
+        guard relayFD == fd, owner.retain() else { return }
         sinks[relaySinkID] = { [weak self] data in
             self?.writeToRelay(MuxFrameCodec.encode(.data(data)))
         }
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.drainRelay() }
-        source.setCancelHandler { close(fd) }
+        // The hold, not the close: `relayWriteSource` can still be registered
+        // on this fd when this handler runs. See `RelayFileDescriptor`.
+        source.setCancelHandler { owner.release() }
         source.resume()
         relaySource = source
     }
@@ -480,11 +488,16 @@ public final class PtySession {
     }
 
     private func armRelayWriteSource() {
-        guard relayWriteSource == nil, relayFD >= 0 else { return }
+        guard relayWriteSource == nil, relayFD >= 0,
+              let owner = relayFDOwner, owner.retain() else { return }
         let source = DispatchSource.makeWriteSource(fileDescriptor: relayFD, queue: queue)
         source.setEventHandler { [weak self] in self?.flushRelayPending() }
-        // No cancel-handler close here: relaySource (the read side) owns
-        // closing relayFD so it's only ever closed once.
+        // **This hold is the fix.** Without it `relaySource`'s cancel handler
+        // closed the fd while this source could still be registered on that
+        // number — see `RelayFileDescriptor`. It also covers the ordinary
+        // "fully flushed" cancel in `flushRelayPending`, where the relay lives
+        // on: the read side still holds one, so nothing closes.
+        source.setCancelHandler { owner.release() }
         source.resume()
         relayWriteSource = source
     }
@@ -494,16 +507,15 @@ public final class PtySession {
         relayWriteSource?.cancel()
         relayWriteSource = nil
         relayPendingWrite.removeAll()
-        if let relaySource {
-            relaySource.cancel() // cancel handler closes the fd
-        } else if relayFD >= 0 {
-            // No read source yet — e.g. the ring-replay write in
-            // `acceptRelay` failed before one was created. Nothing else
-            // owns closing this fd, so close it directly rather than
-            // leaking it.
-            close(relayFD)
-        }
+        relaySource?.cancel()
         relaySource = nil
+        // The session's own hold. The fd closes on whichever release is last —
+        // this one when no read source was ever wired up (the ring replay in
+        // `acceptRelay` can fail before one is), or a source's cancel handler
+        // otherwise. There is no ordering to get right; see
+        // `RelayFileDescriptor`.
+        relayFDOwner?.release()
+        relayFDOwner = nil
         relayFD = -1
     }
 

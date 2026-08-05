@@ -65,6 +65,10 @@ final class RemotePaneSession {
     private var decoder = MuxFrameDecoder()
     private var pendingWrite = Data()
     private var writeSource: DispatchSourceWrite?
+    /// Who is allowed to close `relayFD`, and when. See `RelayFileDescriptor`:
+    /// the read source is not the owner, because the write source can still be
+    /// registered on that number when the read source's cancel handler runs.
+    private var relayFDOwner: RelayFileDescriptor?
     private var closed = false
     /// Bytes from the peer that arrived before a relay was attached, plus
     /// recent history. See `deliver` for why this exists.
@@ -112,6 +116,34 @@ final class RemotePaneSession {
     }
 
     var isRelayConnectedForTesting: Bool { onQueue { relayFD >= 0 } }
+
+    /// How many things are still allowed to be registered on the relay fd —
+    /// the session's own hold plus one per live dispatch source. Exists so a
+    /// test can pin that the *write* source takes one, which is the whole of
+    /// the fix in `RelayFileDescriptor`.
+    var relayFDHoldersForTesting: Int { onQueue { relayFDOwner?.holders ?? 0 } }
+
+    /// Reports each relay-teardown step as it happens: `"read-source"` and
+    /// `"write-source"` when those sources' cancel handlers run, and
+    /// `"closed"` when the fd is actually closed.
+    ///
+    /// **Test-only, and nil in production.** The property it exists to pin —
+    /// the fd is closed only *after* every source registered on it has
+    /// reported its own cancellation — is not observable any other way, and an
+    /// always-on log would grow an entry per relay for the life of the pane.
+    /// Fires on `queue`, like every other callback here.
+    var onRelayTeardownStep: ((String) -> Void)? {
+        get { onQueue { _onRelayTeardownStep } }
+        set { onQueue { _onRelayTeardownStep = newValue } }
+    }
+
+    private var _onRelayTeardownStep: ((String) -> Void)?
+
+    /// `queue` only — every caller is a cancel handler, which libdispatch
+    /// submits to the source's target queue.
+    private func note(_ step: String) {
+        _onRelayTeardownStep?(step)
+    }
 
     /// Peer bytes → ghostty.
     ///
@@ -219,6 +251,8 @@ final class RemotePaneSession {
         // detach the mirror we just reconnected.
         detachRelay(notify: false)
         relayFD = fd
+        let owner = RelayFileDescriptor(fd)
+        relayFDOwner = owner
         decoder = MuxFrameDecoder()
         if !backlog.contents.isEmpty {
             writeToRelay(MuxFrameCodec.encode(.data(backlog.contents)))
@@ -227,10 +261,15 @@ final class RemotePaneSession {
         // it connected → EPIPE, or the cap) and already ran `detachRelay`,
         // which closed `fd`. Wiring a read source onto it now would be a
         // use-after-close.
-        guard relayFD == fd else { return }
+        guard relayFD == fd, owner.retain() else { return }
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.drainRelay() }
-        source.setCancelHandler { Darwin.close(fd) }
+        // The hold, not the close: the write source can still be registered on
+        // this fd when this handler runs. See `RelayFileDescriptor`.
+        source.setCancelHandler { [weak self] in
+            self?.note("read-source")
+            if owner.release() { self?.note("closed") }
+        }
         source.resume()
         relaySource = source
     }
@@ -312,11 +351,20 @@ final class RemotePaneSession {
     }
 
     private func armWriteSource() {
-        guard writeSource == nil, relayFD >= 0 else { return }
+        guard writeSource == nil, relayFD >= 0,
+              let owner = relayFDOwner, owner.retain() else { return }
         let source = DispatchSource.makeWriteSource(fileDescriptor: relayFD, queue: queue)
         source.setEventHandler { [weak self] in self?.flushPending() }
-        // No cancel-handler close here: relaySource (the read side) owns
-        // closing relayFD so it's only ever closed once.
+        // **This hold is the fix.** Without it the read source's cancel handler
+        // closed the fd while this source could still be registered on that
+        // number — see `RelayFileDescriptor`. Note that this source is also
+        // cancelled on the ordinary "fully flushed" path in `flushPending`,
+        // where the relay lives on: the hold count is what makes that the same
+        // code with no special case, since the read side still holds one.
+        source.setCancelHandler { [weak self] in
+            self?.note("write-source")
+            if owner.release() { self?.note("closed") }
+        }
         source.resume()
         writeSource = source
     }
@@ -330,15 +378,15 @@ final class RemotePaneSession {
         writeSource?.cancel()
         writeSource = nil
         pendingWrite.removeAll()
-        if let relaySource {
-            relaySource.cancel() // cancel handler closes the fd
-        } else if relayFD >= 0 {
-            // No read source yet — e.g. the backlog replay in `acceptRelay`
-            // failed before one was created. Nothing else owns closing this
-            // fd, so close it directly rather than leaking it.
-            Darwin.close(relayFD)
-        }
+        relaySource?.cancel()
         relaySource = nil
+        // The session's own hold. The fd closes on whichever release is last —
+        // this one when no source was ever wired up (the backlog replay in
+        // `acceptRelay` can fail before one is), or a source's cancel handler
+        // otherwise. There is no ordering to get right; see
+        // `RelayFileDescriptor`.
+        if relayFDOwner?.release() == true { note("closed") }
+        relayFDOwner = nil
         relayFD = -1
         guard notify, hadRelay else { return }
         // Fires on `queue`; `close()` from the handler runs inline via
