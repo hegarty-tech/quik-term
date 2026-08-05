@@ -105,8 +105,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
-    "mtime": 1785940693.711684,
-    "ast_hash": "9ca1f8b6ff002b163705f3632f90508e",
+    "mtime": 1785961134.9874098,
+    "ast_hash": "ceec547bdc95748028b9f423dd3ee38a",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SmokeTests.swift": {
@@ -1010,8 +1010,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1785884102.528142,
-    "ast_hash": "e3e02dd0086b8cbc1cb86c42d4c0ac6b",
+    "mtime": 1785961409.0648966,
+    "ast_hash": "684c40f9adc50bfdc09832ffb950f2df",
     "semantic_hash": ""
   },
   "docs/release-notes/v1.1.0.md": {
