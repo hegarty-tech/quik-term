@@ -205,5 +205,13 @@
   "203": ".dismiss",
   "204": "UnbuiltReason",
   "205": ".tearDown",
-  "206": ".testHideOnAttachCanBeTurnedOff"
+  "206": ".testHideOnAttachCanBeTurnedOff",
+  "207": ".draggingEntered",
+  "208": "PeerListingResult",
+  "209": ".init",
+  "210": ".load",
+  "211": "ShortcutTests",
+  "212": "RemoteServer.swift",
+  "213": ".tearDown",
+  "214": ".close"
 }
