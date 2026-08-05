@@ -547,6 +547,15 @@ public final class TabManager {
         // the shells behind it are running on someone else's machine.
         // Explicit rather than left to ARC so the detach is on the wire
         // before this method returns, not whenever the last reference drops.
+        //
+        // **BEFORE `onChange?()`, and that ordering is load-bearing.** The
+        // notification runs `AppDelegate.tabsDidChange`, which runs
+        // `PeerConnections.prune()`, which stops the client of any peer with no
+        // mirrored tab left — and a stopped client writes nothing. Moving this
+        // line below the notification would leave the peer holding the streams
+        // and their shells with no detach ever sent, silently and with nothing
+        // on screen. `RemoteTabRestoreTests` pins the order rather than the
+        // symptom, because the symptom only appears against a real peer.
         closed.mirror?.close()
         if tabs.isEmpty {
             activeIndex = 0

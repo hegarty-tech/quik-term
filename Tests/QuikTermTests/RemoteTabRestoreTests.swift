@@ -378,6 +378,36 @@ final class RemoteTabRestoreTests: XCTestCase {
         XCTAssertFalse(delegate.peerConnections.hasConnection(peerID: peer.id.uuidString))
     }
 
+    /// **An ordering nothing else would notice being broken.**
+    /// `TabManager.closeTab` detaches the mirror *before* it fires `onChange`,
+    /// and it has to: `onChange` runs `tabsDidChange` → `PeerConnections.prune()`
+    /// → `client.stop()` for a peer with no mirrored tab left, and a stopped
+    /// client writes nothing. Swap the two lines and the peer keeps every
+    /// stream — and the shell behind it — with no detach ever sent, silently.
+    ///
+    /// Asserted as "how many detaches had gone out by the time anything was
+    /// told the tab went away", because that is the property itself. Asserting
+    /// the count afterwards would pass with the lines in either order.
+    func testTheMirrorIsDetachedBeforeAnythingIsToldTheTabWentAway() throws {
+        let delegate = makeDelegate()
+        let peer = pairPeer(delegate)
+        delegate.openMirroredTab(peer: peer, peerTabID: "@7", peerTabTitle: "build")
+        try client(0).fire(.sessions([peerTab("@7", panes: ["%1"], title: "build")], edge: nil))
+        drainMain()
+        XCTAssertEqual(try client(0).sentAttachTargets(), ["%1"])
+
+        var detachesWhenNotified: Int?
+        let connection = try client(0)
+        delegate.tabManager.onChange = { [weak delegate] in
+            detachesWhenNotified = connection.sentDetachStreams().count
+            delegate?.tabsDidChange()
+        }
+        delegate.tabManager.closeTab(at: 0)
+
+        XCTAssertEqual(detachesWhenNotified, 1,
+                       "the detach must be written before `prune()` can stop the socket")
+    }
+
     // MARK: - Quitting
 
     /// **The bug.** Quitting closed every mirror — which writes a `detach` per
