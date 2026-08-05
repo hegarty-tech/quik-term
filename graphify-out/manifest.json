@@ -5,7 +5,7 @@
     "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785938805.1916258,
+    "mtime": 1785939854.905472,
     "ast_hash": "4fe0e52614d4f41a80d44e625987a2c4",
     "semantic_hash": ""
   },
@@ -65,8 +65,8 @@
     "semantic_hash": "99a6668606201af9a3d28160590d2b61"
   },
   "Sources/QuikTermCore/Session/SessionStore.swift": {
-    "mtime": 1785821257.5643845,
-    "ast_hash": "e1dfb4aa9abea9d2d28047cfd1f61b11",
+    "mtime": 1785940768.2107513,
+    "ast_hash": "d03f292d6d95a64065baa11768104612",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Tabs/TabBarPlacement.swift": {
@@ -75,7 +75,7 @@
     "semantic_hash": "7cac482d023d1b5e8dd59586c6ee2d20"
   },
   "Sources/QuikTermCore/Tabs/TabBarView.swift": {
-    "mtime": 1785938810.7385986,
+    "mtime": 1785939854.9065437,
     "ast_hash": "7c10f8902f213ecdd822ad0dd63e5dd3",
     "semantic_hash": ""
   },
@@ -105,8 +105,8 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
-    "mtime": 1785427552.1160834,
-    "ast_hash": "ecd0dad94299b397b8465dcfb77f3dfe",
+    "mtime": 1785940693.711684,
+    "ast_hash": "9ca1f8b6ff002b163705f3632f90508e",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SmokeTests.swift": {
@@ -185,9 +185,9 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/AI/AIActivityMonitor.swift": {
-    "mtime": 1784316995.8971658,
-    "ast_hash": "4c914dfbc848973074b6f75580fcf222",
-    "semantic_hash": "4c914dfbc848973074b6f75580fcf222"
+    "mtime": 1785940844.339495,
+    "ast_hash": "81c9c5f3bb297ae08cce0e361931eba7",
+    "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/NotificationPoster.swift": {
     "mtime": 1783953952.985162,
@@ -195,9 +195,9 @@
     "semantic_hash": "2d930da32f316ee5942ec8ebb775ec01"
   },
   "Tests/QuikTermTests/AIActivityTests.swift": {
-    "mtime": 1784002545.8593826,
-    "ast_hash": "81edcea68af6256d39780a9a755b0ff9",
-    "semantic_hash": "81edcea68af6256d39780a9a755b0ff9"
+    "mtime": 1785940823.099445,
+    "ast_hash": "7dfe82b6a2fb2070146ff9c407b66ec4",
+    "semantic_hash": ""
   },
   "Sources/QuikTermCore/Commands/SavedTabStore.swift": {
     "mtime": 1785427552.102746,
@@ -440,8 +440,8 @@
     "semantic_hash": "9060ab80e46fe5e69bb88296974c1e49"
   },
   "Sources/QuikTermCore/Mux/PtySession.swift": {
-    "mtime": 1785893952.2161305,
-    "ast_hash": "9a0322e2358832c0637bf62279038e37",
+    "mtime": 1785940994.2076,
+    "ast_hash": "68c1dee58c2caeefaefe097874dc76cd",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Mux/RingBuffer.swift": {
@@ -465,7 +465,7 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteBroker.swift": {
-    "mtime": 1785939249.8459668,
+    "mtime": 1785939854.9063258,
     "ast_hash": "f48eba3d3000aefb916ec5a995c7702d",
     "semantic_hash": ""
   },
@@ -475,14 +475,14 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/RemoteServer.swift": {
-    "mtime": 1785808466.4414868,
-    "ast_hash": "a4700eead5dc4a5232d6b38ec8defaeb",
+    "mtime": 1785940918.0540817,
+    "ast_hash": "818798928dbd3a8d4bbbb8f2d6181ee3",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Remote/WebSocketCodec.swift": {
-    "mtime": 1785224382.730712,
-    "ast_hash": "697f5d708f12effb7dcf96545919ae1a",
-    "semantic_hash": "697f5d708f12effb7dcf96545919ae1a"
+    "mtime": 1785940909.552723,
+    "ast_hash": "dc322ad704afb3e43f1530e7e62f570d",
+    "semantic_hash": ""
   },
   "Sources/QuikTermMuxShared/MuxFrame.swift": {
     "mtime": 1785224382.7309146,
@@ -580,7 +580,7 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteBrokerTests.swift": {
-    "mtime": 1785938939.5497835,
+    "mtime": 1785939854.9069443,
     "ast_hash": "7f7d2e611c10588e6c100839e53c4171",
     "semantic_hash": ""
   },
@@ -595,7 +595,7 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteServerTests.swift": {
-    "mtime": 1785939496.6366212,
+    "mtime": 1785939854.9074104,
     "ast_hash": "58ab42975156b6bfca2bb6305938cd11",
     "semantic_hash": ""
   },
@@ -620,9 +620,9 @@
     "semantic_hash": "5e3fc9fbe1098ede3b2a226b03a56e53"
   },
   "Tests/QuikTermTests/WebSocketCodecTests.swift": {
-    "mtime": 1785224382.73799,
-    "ast_hash": "1c17620aab97f9b914b298d3d92f2c6c",
-    "semantic_hash": "1c17620aab97f9b914b298d3d92f2c6c"
+    "mtime": 1785940887.9800155,
+    "ast_hash": "197f34816f29e46c5fd265cf9c1640b9",
+    "semantic_hash": ""
   },
   "scripts/remote-e2e.py": {
     "mtime": 1785258979.0968401,
@@ -1060,8 +1060,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemotePaneSession.swift": {
-    "mtime": 1785893360.376231,
-    "ast_hash": "5e443cfc68c8ab3ed331c5cd332a5745",
+    "mtime": 1785941014.5759292,
+    "ast_hash": "3c7ba3aeeaa89485c7c05e40a1232493",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemotePaneSessionTests.swift": {
@@ -1095,7 +1095,7 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemoteTabController.swift": {
-    "mtime": 1785897392.6345634,
+    "mtime": 1785939854.9057128,
     "ast_hash": "e46955acb06228a3adea04d5c8e5b91d",
     "semantic_hash": ""
   },
@@ -1110,7 +1110,7 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Peer/RemoteTabHost.swift": {
-    "mtime": 1785897402.8211796,
+    "mtime": 1785939854.9060097,
     "ast_hash": "406c95340d1a5408c0881e5fb46a496d",
     "semantic_hash": ""
   },
@@ -1180,7 +1180,7 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteFileBrowserTests.swift": {
-    "mtime": 1785897446.2697124,
+    "mtime": 1785939854.9071846,
     "ast_hash": "2d1deb6ead25206c4652a2eaface4a66",
     "semantic_hash": ""
   },
@@ -1260,12 +1260,12 @@
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/PromptEventCoalescingTests.swift": {
-    "mtime": 1785938752.0364585,
+    "mtime": 1785939854.906696,
     "ast_hash": "e4215076d1ec87585cac17f199e4c872",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/TabBarUpdateTests.swift": {
-    "mtime": 1785938725.1246152,
+    "mtime": 1785939854.9075427,
     "ast_hash": "de63c09f5dcc312f07fcb23256913bc9",
     "semantic_hash": ""
   }
