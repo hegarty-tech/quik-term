@@ -481,9 +481,10 @@ private final class ConnectionHandler {
                     // per-connection lagging cap. Backpressure stays per
                     // connection, not per stream: one runaway pane trips the
                     // single 8 MB cap rather than needing 16 budgets.
-                    var framed = Data([streamId])
-                    framed.append(data)
-                    self?.enqueue(WebSocketCodec.encodeFrame(.binary, framed))
+                    // `encodeBinaryFrame` builds header+prefix+payload in one
+                    // allocation; this closure runs per pty output chunk.
+                    self?.enqueue(WebSocketCodec.encodeBinaryFrame(
+                        streamId: streamId, payload: data))
                 },
                 close: { [weak self] in
                     // The broker asks for a close when the client commits a

@@ -52,6 +52,26 @@ final class WebSocketCodecTests: XCTestCase {
                        [.init(opcode: .text, payload: Data("hello".utf8))])
     }
 
+    /// The pty streaming path used to build `Data([streamId]) + payload`
+    /// and then hand it to `encodeFrame`, which copies again — two extra
+    /// copies per output chunk on the hottest path in the app.
+    /// `encodeBinaryFrame(streamId:payload:)` writes header, id, and
+    /// payload into one reserved buffer; the two-step composition is the
+    /// oracle, across all three length regimes (the stream-id byte counts
+    /// toward the length, so the boundaries sit at 125 and 65535 payload
+    /// bytes).
+    func testEncodeBinaryFrameMatchesTheTwoStepComposition() {
+        for payloadCount in [0, 124, 125, 4_000, 65_534, 65_535, 70_000] {
+            let payload = Data(repeating: 0x42, count: payloadCount)
+            var composed = Data([7])
+            composed.append(payload)
+            XCTAssertEqual(
+                WebSocketCodec.encodeBinaryFrame(streamId: 7, payload: payload),
+                WebSocketCodec.encodeFrame(.binary, composed),
+                "payload count \(payloadCount)")
+        }
+    }
+
     // MARK: - Malformed / hostile frame hardening
 
     func testAllOnes64BitLengthDoesNotCrashAndMarksFailed() {

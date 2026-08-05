@@ -28,6 +28,35 @@ enum WebSocketCodec {
         out.append(payload)
         return out
     }
+
+    /// `encodeFrame(.binary, Data([streamId]) + payload)`, minus the two
+    /// intermediate copies that composition costs. This is the pty
+    /// streaming path — every output chunk of every attached pane goes
+    /// through here — so header, stream-id byte, and payload are written
+    /// into one buffer reserved at final size. Byte-for-byte identical to
+    /// the composition (the stream id counts toward the declared length),
+    /// which is exactly how the test pins it.
+    static func encodeBinaryFrame(streamId: UInt8, payload: Data) -> Data {
+        let length = payload.count + 1
+        var out = Data()
+        out.reserveCapacity(10 + length)
+        out.append(0x80 | WSOpcode.binary.rawValue)
+        switch length {
+        case ..<126:
+            out.append(UInt8(length))
+        case ..<65536:
+            out.append(126)
+            var be = UInt16(length).bigEndian
+            withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+        default:
+            out.append(127)
+            var be = UInt64(length).bigEndian
+            withUnsafeBytes(of: &be) { out.append(contentsOf: $0) }
+        }
+        out.append(streamId)
+        out.append(payload)
+        return out
+    }
 }
 
 final class WebSocketFrameDecoder {
