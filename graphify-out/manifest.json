@@ -120,8 +120,8 @@
     "semantic_hash": ""
   },
   "scripts/build-ghosttykit.sh": {
-    "mtime": 1785442072.6359088,
-    "ast_hash": "f0b0615078e89d2c2fa6a089dd31d708",
+    "mtime": 1786027369.4545481,
+    "ast_hash": "66d17bab1cac2246cabb1dc9bdb6193f",
     "semantic_hash": ""
   },
   "README.md": {
@@ -255,8 +255,8 @@
     "semantic_hash": "58ddf93e18b8b4c31716120a8b2ab5cb"
   },
   ".github/workflows/release.yml": {
-    "mtime": 1785465654.410724,
-    "ast_hash": "1cab98487a6c9c30fe3bb1e0c7da69a8",
+    "mtime": 1786027433.4735858,
+    "ast_hash": "06043b35c0bd39261cddcb14d1c5303c",
     "semantic_hash": ""
   },
   "THIRD-PARTY-LICENSES.md": {
@@ -1010,8 +1010,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1785961409.0648966,
-    "ast_hash": "684c40f9adc50bfdc09832ffb950f2df",
+    "mtime": 1786027543.820377,
+    "ast_hash": "1d0b7af0f8b655bdf51c02af94f1a883",
     "semantic_hash": ""
   },
   "docs/release-notes/v1.1.0.md": {
@@ -1267,6 +1267,16 @@
   "Tests/QuikTermTests/TabBarUpdateTests.swift": {
     "mtime": 1785939854.9075427,
     "ast_hash": "de63c09f5dcc312f07fcb23256913bc9",
+    "semantic_hash": ""
+  },
+  "scripts/ghosttykit-key.sh": {
+    "mtime": 1786027339.1433225,
+    "ast_hash": "ab4fb442d4ae7e85d061bdde704f54e9",
+    "semantic_hash": ""
+  },
+  "scripts/upload-ghosttykit.sh": {
+    "mtime": 1786027462.6500757,
+    "ast_hash": "1785f242d0dc5151aab8c76cf0c0c80e",
     "semantic_hash": ""
   }
 }

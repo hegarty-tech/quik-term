@@ -196,12 +196,18 @@
   "194": "ForegroundSource",
   "195": "AppControlFacade.swift",
   "196": "CodingKeys",
+  "197": "BrowserToolbarTests",
   "198": "BrowserToolbarTests",
   "199": "Mode",
+  "200": "FakeTokenStore",
   "201": "RemotePaletteTests",
   "202": "ControlRequest",
   "203": ".dismiss",
+  "204": "Mode",
+  "205": "ghosttykit-key.sh",
   "206": ".testHideOnAttachCanBeTurnedOff",
   "207": ".draggingEntered",
+  "208": "upload-ghosttykit.sh",
+  "209": ".close",
   "211": "ShortcutTests"
 }
