@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.2.1
+
+### cmd-click reaches a release build
+
+cmd-click and cmd-shift-click on URLs and file paths work again in
+released builds — including inside anything holding the mouse (Claude
+Code, vim, any TUI with mouse reporting on), which is where they had
+stopped.
+
+The patch itself was never the problem. The cmd-click patch in
+`patches/` — cmd overrides mouse capture for link handling, so a link
+stays clickable in a full-screen TUI the way Terminal.app and iTerm2 do
+it — landed in v1.1.0 and works in a local build. It shipped in neither
+v1.1.0 nor v1.2.0.
+
+`release.yml` keyed the GhosttyKit cache and the prebuilt lookup on the
+ghostty submodule SHA alone. `patches/` is not part of that SHA, so
+adding a patch did not move the key: CI kept resolving a prebuilt
+uploaded before the patch existed, and the prebuilt path never runs
+`build-ghosttykit.sh` — the only thing that applies `patches/`. Both
+releases went out with stock ghostty, where only *shift* overrides mouse
+capture. cmd-click still worked at a bare shell prompt, which is why this
+read as intermittent rather than broken.
+
+A GhosttyKit build is now identified by the ghostty commit *and* a digest
+of `patches/` (`scripts/ghosttykit-key.sh`). One value feeds the cache
+key, the prebuilt release tag, and a `.ghosttykit-key` marker stamped
+inside the framework, so those three cannot drift apart. The release
+verifies that marker against the tree it is building and fails loudly on
+a mismatch — or on an artifact predating the stamp — instead of quietly
+shipping a terminal missing its patches. `scripts/upload-ghosttykit.sh`
+publishes a prebuilt under the correct name and refuses to upload one
+that does not match the tree.
+
 ## v1.2.0
 
 ### Remote tabs

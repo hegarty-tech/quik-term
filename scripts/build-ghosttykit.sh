@@ -82,4 +82,12 @@ if [ -z "$LIB" ] || ! nm -gU "$LIB" 2>/dev/null | grep "_ghostty_app_new" >/dev/
   echo "       (zig build failed earlier than the tolerated libghostty-vt step)" >&2
   exit 1
 fi
+# Stamp the framework with the ghostty commit + patch set it was built
+# from. A prebuilt is then checkable against the tree consuming it rather
+# than trusted by filename alone — the failure that shipped v1.2.0 with
+# stock ghostty was an artifact whose name no longer described it.
+KEY="$("$ROOT/scripts/ghosttykit-key.sh")"
+echo "$KEY" > "$ROOT/Frameworks/GhosttyKit.xcframework/.ghosttykit-key"
+
 echo "OK: Frameworks/GhosttyKit.xcframework ($LIB exports libghostty)"
+echo "    key: $KEY"

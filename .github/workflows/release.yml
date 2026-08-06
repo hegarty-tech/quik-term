@@ -40,9 +40,15 @@ jobs:
       - name: Ensure Metal toolchain
         run: xcodebuild -downloadComponent MetalToolchain || true
 
+      # The key covers the pinned ghostty commit AND patches/, because a
+      # prebuilt is only interchangeable with a source build when both
+      # match. Keying on the submodule SHA alone shipped v1.2.0 with stock
+      # ghostty: patches/ gained the cmd-click patch, the SHA did not move,
+      # and the pre-patch prebuilt was reused — silently, since the
+      # prebuilt path never runs the patch-applying build script.
       - name: Resolve GhosttyKit cache key
         id: ghostty
-        run: echo "sha=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(./scripts/ghosttykit-key.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Cache GhosttyKit
         id: ghostty-cache
@@ -51,7 +57,7 @@ jobs:
           path: |
             Frameworks/GhosttyKit.xcframework
             vendor/ghostty/zig-out/share
-          key: ghosttykit-macos26-zig0.15.2-${{ steps.ghostty.outputs.sha }}
+          key: ghosttykit-macos26-zig0.15.2-${{ steps.ghostty.outputs.key }}
 
       # GhosttyKit is heavy to build and zig currently fails to link on
       # the hosted runner image, so a trusted prebuilt (uploaded from a
@@ -61,9 +67,9 @@ jobs:
         if: steps.ghostty-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.ghostty.outputs.key }}
         run: |
-          SHA="$(git -C vendor/ghostty rev-parse HEAD)"
-          if gh release download "ghosttykit-$SHA" --repo "$GITHUB_REPOSITORY" \
+          if gh release download "ghosttykit-$KEY" --repo "$GITHUB_REPOSITORY" \
                --pattern 'ghosttykit*.tar.gz' --output ghosttykit.tar.gz; then
             tar -xzf ghosttykit.tar.gz
             rm ghosttykit.tar.gz
@@ -71,11 +77,37 @@ jobs:
             # grep consumes all output — grep -q + pipefail turns nm's
             # SIGPIPE on early match into a spurious failure.
             nm -gU "$LIB" | grep "_ghostty_app_new" >/dev/null
-            echo "using prebuilt GhosttyKit for $SHA"
+            echo "using prebuilt GhosttyKit for $KEY"
           else
-            echo "no prebuilt for $SHA — building from source"
+            echo "no prebuilt for $KEY — building from source"
             make ghostty
           fi
+
+      # The tag is just a label; the marker travels inside the framework
+      # and says what it was actually built from. Checking it catches a
+      # prebuilt uploaded under the wrong name or a cache entry that
+      # predates patch-aware keying — i.e. the v1.2.0 failure, loudly,
+      # instead of silently shipping stock ghostty.
+      - name: Verify GhosttyKit matches the pinned ghostty + patches
+        env:
+          KEY: ${{ steps.ghostty.outputs.key }}
+        run: |
+          MARKER="Frameworks/GhosttyKit.xcframework/.ghosttykit-key"
+          if [ ! -f "$MARKER" ]; then
+            echo "error: $MARKER is missing — this GhosttyKit predates key" >&2
+            echo "       stamping. Rebuild and re-upload the prebuilt for:" >&2
+            echo "       $KEY" >&2
+            exit 1
+          fi
+          GOT="$(cat "$MARKER")"
+          if [ "$GOT" != "$KEY" ]; then
+            echo "error: GhosttyKit was built from" >&2
+            echo "         $GOT" >&2
+            echo "       but this tree needs" >&2
+            echo "         $KEY" >&2
+            exit 1
+          fi
+          echo "GhosttyKit verified: $GOT"
 
       - name: Stamp version from tag
         run: |
