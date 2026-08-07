@@ -22,6 +22,10 @@ let package = Package(
             name: "QuikTermMuxShared",
             path: "Sources/QuikTermMuxShared"
         ),
+        .target(
+            name: "QuikTermCrashGuard",
+            path: "Sources/QuikTermCrashGuard"
+        ),
         .executableTarget(
             name: "QuikTermRelay",
             dependencies: ["QuikTermMuxShared"],
@@ -32,6 +36,7 @@ let package = Package(
             dependencies: [
                 "GhosttyKit",
                 "QuikTermControl",
+                "QuikTermCrashGuard",
                 "QuikTermMuxShared",
                 .product(name: "TOMLKit", package: "TOMLKit"),
             ],
@@ -61,7 +66,7 @@ let package = Package(
         ),
         .testTarget(
             name: "QuikTermTests",
-            dependencies: ["QuikTermCore", "QuikTermMuxShared"],
+            dependencies: ["QuikTermCore", "QuikTermCrashGuard", "QuikTermMuxShared"],
             path: "Tests/QuikTermTests"
         ),
     ]

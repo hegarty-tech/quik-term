@@ -1,5 +1,6 @@
 import AppKit
 import QuikTermControl
+import QuikTermCrashGuard
 import GhosttyKit
 
 public enum QuikTermMain {
@@ -57,6 +58,12 @@ public enum QuikTermMain {
     /// ("notified of NSStatusBarWindow but expected (null)") crashed the
     /// app, and the source of email/SMS autofill popups over shell input.
     /// Ghostty's own macOS app registers the same default.
+    ///
+    /// macOS 27 betas attach that remote view through the text-input stack
+    /// regardless of this key, so the key alone no longer prevents the
+    /// crash — QTInstallRemoteViewCrashGuard in run() catches the
+    /// assertion itself. The key stays for macOS 26 and for suppressing
+    /// the autofill popups.
     static func registerSystemDefaults(into defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
             "NSAutoFillHeuristicControllerEnabled": false,
@@ -65,6 +72,9 @@ public enum QuikTermMain {
 
     public static func run() {
         installExceptionLogger()
+        if !QTInstallRemoteViewCrashGuard() {
+            NSLog("QuikTerm: NSRemoteView crash guard unavailable — class or selector missing")
+        }
         registerSystemDefaults()
 
         // Must be the first libghostty call in the process.
