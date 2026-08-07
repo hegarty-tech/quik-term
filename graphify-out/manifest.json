@@ -1,8 +1,8 @@
 {
   "Package.swift": {
-    "mtime": 1785224382.7216961,
-    "ast_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68",
-    "semantic_hash": "c2a97e6be1a3cb9972fd33c3a84c4c68"
+    "mtime": 1786137821.8847978,
+    "ast_hash": "3438949aaec57e7e8cf121c2f49ba035",
+    "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
     "mtime": 1785939854.905472,
@@ -10,9 +10,9 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
-    "mtime": 1785252559.8476171,
-    "ast_hash": "a2b34945951d63ad34d60867cbc5b237",
-    "semantic_hash": "a2b34945951d63ad34d60867cbc5b237"
+    "mtime": 1786137833.8320658,
+    "ast_hash": "dc51266a978b9aa5f1ccb73924856495",
+    "semantic_hash": ""
   },
   "Sources/QuikTermCore/Config/HotkeySpec.swift": {
     "mtime": 1783817106.0388978,
@@ -1277,6 +1277,21 @@
   "scripts/upload-ghosttykit.sh": {
     "mtime": 1786027462.6500757,
     "ast_hash": "1785f242d0dc5151aab8c76cf0c0c80e",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCrashGuard/QuikTermCrashGuard.m": {
+    "mtime": 1786137948.410889,
+    "ast_hash": "c31ddb73ac2bfcfb17572f3005b4a1b0",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCrashGuard/include/QuikTermCrashGuard.h": {
+    "mtime": 1786137953.5181384,
+    "ast_hash": "7fc4b6e9537acc8080cfa6795a78cd64",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/RemoteViewCrashGuardTests.swift": {
+    "mtime": 1786137969.4964514,
+    "ast_hash": "07b8be384877bc829d039c2d895ae584",
     "semantic_hash": ""
   }
 }

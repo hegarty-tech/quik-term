@@ -209,5 +209,9 @@
   "207": ".draggingEntered",
   "208": "upload-ghosttykit.sh",
   "209": ".close",
-  "211": "ShortcutTests"
+  "210": ".sentSplits",
+  "211": "ShortcutTests",
+  "212": "SmokeTests.swift",
+  "213": "QuikTermCrashGuard.h",
+  "214": ".sentDetachCount"
 }
