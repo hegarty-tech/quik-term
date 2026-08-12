@@ -456,9 +456,18 @@ final class PaletteActionCoverageTests: XCTestCase {
         // Desktop-only, and deliberately absent from the remote payload --
         // see RemoteTabPickerTests and MenuPaletteParityTests.
         XCTAssertTrue(names.contains("Add Remote Tab"))
+        for name in ["Main Display", "Follow Mouse"] {
+            XCTAssertTrue(
+                names.contains { $0.hasPrefix("Display: \(name)") },
+                "missing display action for \(name)")
+        }
         // 17 with remote disabled (the default here); Copy Remote URL joins
         // only while config.remote.enabled -- see MenuPaletteParityTests.
-        XCTAssertEqual(names.count, 17)
+        // Display entries are excluded because their number follows the
+        // attached monitors, not a deliberate choice; they are asserted
+        // individually just above.
+        XCTAssertEqual(
+            names.filter { !$0.hasPrefix("Display: ") }.count, 17)
     }
 
     func testCurrentEdgeIsMarked() {

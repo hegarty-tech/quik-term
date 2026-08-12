@@ -3,8 +3,12 @@ import GhosttyKit
 import QuikTermControl
 import ServiceManagement
 
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
+                                NSMenuDelegate {
     var statusItem: NSStatusItem!
+    /// The "Display" submenu, held weakly so `menuNeedsUpdate` can tell it
+    /// apart from the other menus this object is a delegate of.
+    private weak var screenMenu: NSMenu?
     var ghostty: GhosttyRuntime!
     var panelController: PanelController!
     var hotkeyManager = HotkeyManager()
@@ -1582,6 +1586,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 detail: "slide the terminal in from the \(edge.rawValue) edge",
                 run: { [weak self] in self?.setEdge(edge) }))
         }
+        for entry in screenChoiceEntries() {
+            let current = entry.value == config.screen.configValue ? " ✓" : ""
+            let detail: String
+            switch entry.value {
+            case ScreenChoice.main.configValue:
+                detail = "put the terminal on the primary display"
+            case ScreenChoice.mouse.configValue:
+                detail = "put the terminal on whichever display has the pointer"
+            default:
+                detail = "put the terminal on \(entry.title)"
+            }
+            actions.append(PaletteAction(
+                name: "Display: \(entry.title)\(current)",
+                detail: detail,
+                run: { [weak self] in
+                    guard let choice = ScreenChoice(configValue: entry.value) else { return }
+                    self?.setScreen(choice)
+                }))
+        }
         actions.append(PaletteAction(
             name: "Always on Top: \(config.alwaysOnTop ? "On" : "Off")",
             detail: config.alwaysOnTop
@@ -2250,6 +2273,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         edgeItem.submenu = edgeMenu
         menu.addItem(edgeItem)
 
+        let displayMenu = NSMenu()
+        displayMenu.delegate = self
+        screenMenu = displayMenu
+        populateScreenMenu(displayMenu)
+        let displayItem = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
+        displayItem.submenu = displayMenu
+        menu.addItem(displayItem)
+
         let onTopItem = NSMenuItem(title: "Always on Top",
                                    action: #selector(toggleAlwaysOnTop),
                                    keyEquivalent: "")
@@ -2331,6 +2362,52 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     func setEdge(_ edge: Edge) {
         config.edge = edge
+        applyConfig()
+        writeConfigBack()
+    }
+
+    /// The Display submenu and the command palette index the same list, so
+    /// the two cannot drift apart. Rebuilt on each call, so a monitor plugged
+    /// in after launch appears in both. The first `screenModeCount` entries
+    /// are the dynamic modes; the rest are physical displays, and the menu
+    /// puts its separator on that boundary.
+    static let screenModeCount = 2
+
+    func screenChoiceEntries() -> [(title: String, value: String)] {
+        [("Main Display", ScreenChoice.main.configValue),
+         ("Follow Mouse", ScreenChoice.mouse.configValue)]
+            + NSScreen.screens.map { ($0.localizedName, $0.localizedName) }
+    }
+
+    /// Rebuilt on every open rather than once at launch, so a monitor plugged
+    /// in after startup appears without a config reload.
+    func populateScreenMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        // Two identical monitors report the same localizedName; the name then
+        // resolves to whichever comes first. Documented in the README.
+        for (i, entry) in screenChoiceEntries().enumerated() {
+            if i == Self.screenModeCount { menu.addItem(.separator()) }
+            let item = NSMenuItem(title: entry.title,
+                                  action: #selector(pickScreen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.value
+            menu.addItem(item)
+        }
+    }
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === screenMenu else { return }
+        populateScreenMenu(menu)
+    }
+
+    @objc func pickScreen(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let choice = ScreenChoice(configValue: raw) else { return }
+        setScreen(choice)
+    }
+
+    func setScreen(_ choice: ScreenChoice) {
+        config.screen = choice
         applyConfig()
         writeConfigBack()
     }
@@ -2554,6 +2631,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if menuItem.action == #selector(pickEdge(_:)) {
             menuItem.state =
                 (menuItem.representedObject as? String) == config.edge.rawValue
+                ? .on : .off
+        }
+        if menuItem.action == #selector(pickScreen(_:)) {
+            menuItem.state =
+                (menuItem.representedObject as? String) == config.screen.configValue
                 ? .on : .off
         }
         if menuItem.action == #selector(toggleLaunchAtLogin) {
