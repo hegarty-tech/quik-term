@@ -70,6 +70,10 @@ public final class PanelController: NSObject, NSWindowDelegate {
             let mouse = NSEvent.mouseLocation
             return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
                 ?? NSScreen.main ?? NSScreen.screens[0]
+        case .named:
+            // TODO: resolve named display in Task 2. For now, fall back to main.
+            return NSScreen.screens.first { $0.frame.origin == .zero }
+                ?? NSScreen.main ?? NSScreen.screens[0]
         }
     }
 

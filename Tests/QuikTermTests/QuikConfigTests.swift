@@ -241,4 +241,34 @@ final class QuikConfigTests: XCTestCase {
         XCTAssertTrue(toml.contains(#"leader_key = "ctrl+space""#))
         XCTAssertEqual(try QuikConfig.parse(toml: toml).remote, modified.remote)
     }
+
+    func testParseNamedScreen() throws {
+        let c = try QuikConfig.parse(toml: "screen = \"Studio Display\"")
+        XCTAssertEqual(c.screen, .named("Studio Display"))
+    }
+
+    func testParseReservedScreenWordsStillWin() throws {
+        XCTAssertEqual(try QuikConfig.parse(toml: "screen = \"main\"").screen, .main)
+        XCTAssertEqual(try QuikConfig.parse(toml: "screen = \"mouse\"").screen, .mouse)
+    }
+
+    func testParseEmptyScreenThrows() {
+        XCTAssertThrowsError(try QuikConfig.parse(toml: "screen = \"\""))
+    }
+
+    func testNamedScreenRoundTrips() throws {
+        var c = QuikConfig.default
+        c.screen = .named("S27C900P")
+        let back = try QuikConfig.parse(toml: c.tomlString())
+        XCTAssertEqual(back.screen, .named("S27C900P"))
+    }
+
+    // A display name is a user-visible string we do not control. Emitting one
+    // raw would produce a config file that fails to parse on the next launch.
+    func testScreenNameWithQuoteAndBackslashRoundTrips() throws {
+        var c = QuikConfig.default
+        c.screen = .named("Bill\"s \\ Display")
+        let back = try QuikConfig.parse(toml: c.tomlString())
+        XCTAssertEqual(back.screen, .named("Bill\"s \\ Display"))
+    }
 }

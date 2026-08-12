@@ -7,8 +7,33 @@ public enum Edge: String, CaseIterable, Codable {
     public var isHorizontal: Bool { self == .top || self == .bottom }
 }
 
-public enum ScreenChoice: String, Equatable {
-    case main, mouse
+public enum ScreenChoice: Equatable {
+    case main
+    case mouse
+    /// A physical display, named as macOS reports it (`NSScreen.localizedName`).
+    case named(String)
+
+    /// `main` and `mouse` are reserved words; any other non-empty string names
+    /// a display. A name that is not currently attached is deliberately legal —
+    /// the config has to be editable while undocked — so it resolves to the
+    /// main display rather than failing to load. The cost is that a typo'd
+    /// name fails quietly instead of being caught here.
+    public init?(configValue: String) {
+        switch configValue {
+        case "main": self = .main
+        case "mouse": self = .mouse
+        case "": return nil
+        default: self = .named(configValue)
+        }
+    }
+
+    public var configValue: String {
+        switch self {
+        case .main: return "main"
+        case .mouse: return "mouse"
+        case .named(let name): return name
+        }
+    }
 }
 
 public enum ConfigError: Error, CustomStringConvertible {
@@ -148,7 +173,7 @@ public struct QuikConfig: Equatable {
         }
         if let s = table["hotkey"]?.string { c.hotkey = s }
         if let s = table["screen"]?.string {
-            guard let sc = ScreenChoice(rawValue: s) else {
+            guard let sc = ScreenChoice(configValue: s) else {
                 throw ConfigError.invalidValue(key: "screen", value: s)
             }
             c.screen = sc
@@ -223,7 +248,7 @@ public struct QuikConfig: Equatable {
         var out = """
         edge = "\(edge.rawValue)"
         hotkey = "\(hotkey)"
-        screen = "\(screen.rawValue)"
+        screen = "\(tomlEscape(screen.configValue))"
         animation_duration = \(animationDuration)
         always_on_top = \(alwaysOnTop)
         show_in_dock = \(showInDock)
@@ -262,4 +287,12 @@ public struct QuikConfig: Equatable {
         }
         return out
     }
+}
+
+/// Minimal TOML basic-string escaping, for values that originate outside our
+/// control — currently display names. Order matters: backslashes first, or
+/// the backslashes introduced by quote-escaping get escaped a second time.
+func tomlEscape(_ s: String) -> String {
+    s.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
 }
