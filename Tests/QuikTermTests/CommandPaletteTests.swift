@@ -476,6 +476,13 @@ final class PaletteActionCoverageTests: XCTestCase {
         XCTAssertTrue(names.contains("Slide-In Edge: Top ✓"),
                       "default edge (top) should carry the checkmark")
     }
+
+    func testCurrentScreenIsMarked() {
+        let delegate = AppDelegate()
+        let names = delegate.paletteActions().map(\.name)
+        XCTAssertTrue(names.contains("Display: Main Display ✓"),
+                      "default screen (main) should carry the checkmark")
+    }
 }
 
 /// Owner decision 2: "Save Tab As…" applies to every tab.
