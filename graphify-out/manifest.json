@@ -1,16 +1,16 @@
 {
   "Package.swift": {
-    "mtime": 1786137821.8847978,
+    "mtime": 1786138220.393285,
     "ast_hash": "3438949aaec57e7e8cf121c2f49ba035",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/AppDelegate.swift": {
-    "mtime": 1785939854.905472,
-    "ast_hash": "4fe0e52614d4f41a80d44e625987a2c4",
+    "mtime": 1786567227.8319871,
+    "ast_hash": "1e80eb8c2e94a99fc7f3757b1cbd20e9",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/App/QuikTermMain.swift": {
-    "mtime": 1786137833.8320658,
+    "mtime": 1786138220.3934863,
     "ast_hash": "dc51266a978b9aa5f1ccb73924856495",
     "semantic_hash": ""
   },
@@ -20,8 +20,8 @@
     "semantic_hash": "31c21e9a8438ad5112bb84462a9efb31"
   },
   "Sources/QuikTermCore/Config/QuikConfig.swift": {
-    "mtime": 1785436672.2668085,
-    "ast_hash": "c7446335506940a09671c038da7e8604",
+    "mtime": 1786566181.6201246,
+    "ast_hash": "b5b0e16fa2f59635547edce312ddc87d",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Ghostty/GhosttyRuntime.swift": {
@@ -45,8 +45,8 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelController.swift": {
-    "mtime": 1785427552.1040504,
-    "ast_hash": "8d8055f9eb80eb8fbe9635b5ddd0d7f3",
+    "mtime": 1786566700.301116,
+    "ast_hash": "f6a662bfb92ba1c6a473c761ae71c447",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/Panel/PanelGeometry.swift": {
@@ -100,8 +100,8 @@
     "semantic_hash": "29272401aebdb3ffeb56275a2e5dc87c"
   },
   "Tests/QuikTermTests/QuikConfigTests.swift": {
-    "mtime": 1785436672.2687497,
-    "ast_hash": "6202314f011adf7c3349e80e7b4bdeda",
+    "mtime": 1786566109.8132248,
+    "ast_hash": "95bac74703399de82712465e80daec37",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/SessionStoreTests.swift": {
@@ -125,8 +125,8 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1785884121.2012815,
-    "ast_hash": "71b086eaaec6bb5ab77d56be5d7fccee",
+    "mtime": 1786568058.761499,
+    "ast_hash": "652675d00d2bd58531b76aa692b99a0c",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-07-11-quikterm.md": {
@@ -180,8 +180,8 @@
     "semantic_hash": "eb31f16219f485ff30aa5fcd0faf2ca1"
   },
   "Tests/QuikTermTests/CommandPaletteTests.swift": {
-    "mtime": 1785824858.3684218,
-    "ast_hash": "2f767390c6914f755f9119c53e1efceb",
+    "mtime": 1786567878.2898147,
+    "ast_hash": "9319791740c06348db7dd7d0f5a135ba",
     "semantic_hash": ""
   },
   "Sources/QuikTermCore/AI/AIActivityMonitor.swift": {
@@ -230,8 +230,8 @@
     "semantic_hash": "2f57f414d1964b6d6967619c2b5acc20"
   },
   "Sources/QuikTermCore/App/HelpView.swift": {
-    "mtime": 1785436672.266576,
-    "ast_hash": "53f731157bac839ccb1bf6fe1c134b12",
+    "mtime": 1786566213.3347032,
+    "ast_hash": "04dc3ffb1b3a3dfab5046a20c842b79f",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/HelpViewTests.swift": {
@@ -1010,8 +1010,8 @@
     "semantic_hash": ""
   },
   "CHANGELOG.md": {
-    "mtime": 1786027543.820377,
-    "ast_hash": "1d0b7af0f8b655bdf51c02af94f1a883",
+    "mtime": 1786568063.4178746,
+    "ast_hash": "b866201e05c24d31aeaf4e46f543453e",
     "semantic_hash": ""
   },
   "docs/release-notes/v1.1.0.md": {
@@ -1280,18 +1280,43 @@
     "semantic_hash": ""
   },
   "Sources/QuikTermCrashGuard/QuikTermCrashGuard.m": {
-    "mtime": 1786137948.410889,
+    "mtime": 1786138220.3936365,
     "ast_hash": "c31ddb73ac2bfcfb17572f3005b4a1b0",
     "semantic_hash": ""
   },
   "Sources/QuikTermCrashGuard/include/QuikTermCrashGuard.h": {
-    "mtime": 1786137953.5181384,
+    "mtime": 1786138220.3937774,
     "ast_hash": "7fc4b6e9537acc8080cfa6795a78cd64",
     "semantic_hash": ""
   },
   "Tests/QuikTermTests/RemoteViewCrashGuardTests.swift": {
-    "mtime": 1786137969.4964514,
+    "mtime": 1786138220.3938928,
     "ast_hash": "07b8be384877bc829d039c2d895ae584",
+    "semantic_hash": ""
+  },
+  "Sources/QuikTermCore/Panel/ScreenResolver.swift": {
+    "mtime": 1786566490.1487365,
+    "ast_hash": "4982f024bc4c979ae9a353128005e2d4",
+    "semantic_hash": ""
+  },
+  "Tests/QuikTermTests/ScreenResolverTests.swift": {
+    "mtime": 1786566472.645894,
+    "ast_hash": "8ad2a784e2be41b49a7109883b1423a3",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v1.2.2.md": {
+    "mtime": 1786138230.107161,
+    "ast_hash": "fafe1c6df8f0ad52c9443c2a6705b9a8",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-08-12-named-display-targeting.md": {
+    "mtime": 1786565941.1549907,
+    "ast_hash": "2b954e7b2c69c08add2127dfb938783d",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/specs/2026-08-12-named-display-targeting-design.md": {
+    "mtime": 1786565476.62336,
+    "ast_hash": "89b2800574ef8623c0f960b396448967",
     "semantic_hash": ""
   }
 }

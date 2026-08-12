@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Pick which display the panel drops onto
+
+`screen` now accepts a display name as well as `main` and `mouse`:
+
+    screen = "Studio Display"
+
+The same choice is available from the menu bar under **Display**, next to
+Slide-In Edge, listing every connected monitor plus Main Display and Follow
+Mouse. The list is rebuilt each time the menu opens, so a monitor plugged in
+after launch shows up without a reload.
+
+The command palette carries matching `Display:` entries, so the same
+choice is reachable without the mouse.
+
+A named display that is not connected falls back to the main display, and the
+panel returns to it as soon as it is plugged back in. The trade-off is that a
+misspelled name no longer fails to load — it quietly resolves to main — which
+is the price of being able to edit the config while undocked.
+
 ## v1.2.1
 
 ### cmd-click reaches a release build

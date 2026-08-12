@@ -213,5 +213,21 @@
   "211": "ShortcutTests",
   "212": "SmokeTests.swift",
   "213": "QuikTermCrashGuard.h",
-  "214": ".sentDetachCount"
+  "214": ".sentDetachCount",
+  "215": "AIActivityMonitor",
+  "216": "Named-display targeting for the slide-in panel",
+  "217": ".refilter",
+  "218": "RemoteServeBaseCache",
+  "219": "File Structure",
+  "220": "PaletteEntry",
+  "221": "WSTestClient",
+  "222": "Mode",
+  "223": "Outcome",
+  "224": ".flush",
+  "225": "Phase",
+  "226": ".testDestructiveAndDesktopOnlyActionsAreAbsent",
+  "227": "TabCustomNameTests",
+  "228": ".draggingEntered",
+  "229": ".testHideOnAttachCanBeTurnedOff",
+  "230": "v1.2.2.md"
 }

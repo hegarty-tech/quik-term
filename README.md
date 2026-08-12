@@ -307,7 +307,12 @@ Requirements: macOS 14+, Xcode (recent), zig 0.15.x.
 
     edge = "top"                # top | bottom | left | right
     hotkey = "ctrl+`"           # e.g. "cmd+shift+t", "f12"
-    screen = "main"             # main | mouse
+    screen = "main"             # main | mouse | a display name as macOS
+                                # reports it, e.g. "Studio Display". An
+                                # unconnected display falls back to main,
+                                # and the panel returns when it is plugged
+                                # back in. Two identical monitors share a
+                                # name and resolve to the first one.
     animation_duration = 0.18
     always_on_top = true        # false: normal window level — apps opened
                                 # from the terminal appear above it instead
@@ -371,8 +376,10 @@ the menu bar). For your commands:
   be edited by hand.
 
 Everything in the menu bar is also available as palette entries: Hide
-Terminal, the four slide-in edges (current one checkmarked), Edit
-Config, Edit Ghostty Config, Reload Config, Launch at Login, and Quit.
+Terminal, Display (Main Display, Follow Mouse, or a connected monitor
+by name — current one checkmarked), the four slide-in edges (current
+one checkmarked), Edit Config, Edit Ghostty Config, Reload Config,
+Launch at Login, and Quit.
 
 The palette also manages saved tabs:
 
