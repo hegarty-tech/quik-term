@@ -483,6 +483,27 @@ final class PaletteActionCoverageTests: XCTestCase {
         XCTAssertTrue(names.contains("Display: Main Display ✓"),
                       "default screen (main) should carry the checkmark")
     }
+
+    /// A third dynamic mode must be a test failure, not a silently misplaced
+    /// menu separator.
+    func testDynamicModesAreTheFirstTwoScreenEntries() {
+        let delegate = AppDelegate()
+        XCTAssertEqual(
+            delegate.screenChoiceEntries().filter(\.isMode).map(\.title),
+            ["Main Display", "Follow Mouse"])
+    }
+
+    /// Undocked with a named display configured: the entry must still be
+    /// listed and marked, or clicking "Main Display" silently destroys the
+    /// user's setting.
+    func testAnUnattachedConfiguredScreenIsStillListedAndMarked() {
+        let delegate = AppDelegate()
+        delegate.config.screen = .named("Nonexistent Display")
+        let names = delegate.paletteActions().map(\.name)
+        XCTAssertTrue(
+            names.contains("Display: Nonexistent Display (not connected) ✓"),
+            "an unattached configured display must still be listed and marked")
+    }
 }
 
 /// Owner decision 2: "Save Tab As…" applies to every tab.

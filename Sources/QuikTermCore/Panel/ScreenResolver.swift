@@ -9,8 +9,8 @@ import Foundation
 public enum ScreenResolver {
     /// `names` and `frames` are parallel arrays in `NSScreen.screens` order;
     /// `mainIndex` is the last-resort fallback (the caller's `NSScreen.main`).
-    /// The result indexes those arrays, and stays in bounds whenever
-    /// `mainIndex` does.
+    /// The result indexes those arrays. With empty arrays there is no valid
+    /// answer and the caller must not call this — `PanelController` guards.
     public static func index(
         for choice: ScreenChoice,
         names: [String],

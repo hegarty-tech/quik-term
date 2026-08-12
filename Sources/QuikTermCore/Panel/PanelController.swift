@@ -67,6 +67,11 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// no state to invalidate.
     private var targetScreen: NSScreen {
         let screens = NSScreen.screens
+        // Restores the rescue rung the resolver rewrite dropped. An empty
+        // screen list during display reconfiguration must not trap: v1.2.1
+        // and v1.2.2 were both crash fixes, and a misplaced panel beats a
+        // dead app.
+        guard !screens.isEmpty else { return NSScreen.main ?? NSScreen.screens[0] }
         let mainIndex = NSScreen.main.flatMap { screens.firstIndex(of: $0) } ?? 0
         let i = ScreenResolver.index(
             for: config.screen,
@@ -223,9 +228,9 @@ public final class PanelController: NSObject, NSWindowDelegate {
 
     /// Re-applies config (edge/screen/duration/level changes).
     /// Repositions instantly if currently shown.
-    public func apply(config: QuikConfig) {
-        let screenChanged = config.screen != self.config.screen
-        self.config = config
+    public func apply(config newConfig: QuikConfig) {
+        let screenChanged = newConfig.screen != config.screen
+        self.config = newConfig
         applyLevel()
         if isShown {
             let vf = ScreenResolver.reframeFrame(

@@ -39,12 +39,13 @@ final class MenuPaletteParityTests: XCTestCase {
         let names = delegate.paletteActions().map(\.name)
         var missing: [String] = []
 
-        // Top-level items only, deliberately: the sole submenu today is
-        // Slide-In Edge, whose children are covered through their parent by
-        // the stem rule ("Slide-In Edge" matches "Slide-In Edge: Top ✓").
-        // A future submenu whose children are not "Parent: state" palette
-        // entries would slip past this walk unchecked -- descend into
-        // `item.submenu` when that day comes.
+        // Top-level items only, deliberately: the two submenus today are
+        // Slide-In Edge and Display, whose children are covered through
+        // their parent by the stem rule ("Slide-In Edge" matches
+        // "Slide-In Edge: Top ✓", "Display" matches "Display: Studio
+        // Display ✓"). A future submenu whose children are not
+        // "Parent: state" palette entries would slip past this walk
+        // unchecked -- descend into `item.submenu` when that day comes.
         for item in delegate.buildMenu().items {
             guard !item.isSeparatorItem, !item.title.isEmpty else { continue }
             // macOS spells "this opens something" with a trailing ellipsis;

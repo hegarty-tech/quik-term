@@ -2368,25 +2368,37 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     /// The Display submenu and the command palette index the same list, so
     /// the two cannot drift apart. Rebuilt on each call, so a monitor plugged
-    /// in after launch appears in both. The first `screenModeCount` entries
-    /// are the dynamic modes; the rest are physical displays, and the menu
-    /// puts its separator on that boundary.
-    static let screenModeCount = 2
-
-    func screenChoiceEntries() -> [(title: String, value: String)] {
-        [("Main Display", ScreenChoice.main.configValue),
-         ("Follow Mouse", ScreenChoice.mouse.configValue)]
-            + NSScreen.screens.map { ($0.localizedName, $0.localizedName) }
+    /// in after launch appears in both.
+    ///
+    /// `isMode` marks the dynamic choices (main, follow-mouse) as against
+    /// physical displays; the menu puts its separator on that boundary.
+    func screenChoiceEntries() -> [(title: String, value: String, isMode: Bool)] {
+        var entries: [(title: String, value: String, isMode: Bool)] = [
+            ("Main Display", ScreenChoice.main.configValue, true),
+            ("Follow Mouse", ScreenChoice.mouse.configValue, true),
+        ]
+        // Two identical monitors report the same localizedName; the name then
+        // resolves to whichever comes first. Documented in the README.
+        entries += NSScreen.screens.map { ($0.localizedName, $0.localizedName, false) }
+        // A configured display that is not attached still has to be listed,
+        // or the menu shows nothing checked and the most natural click --
+        // "Main Display" -- silently overwrites the user's choice in
+        // config.toml with no way back.
+        if case .named(let name) = config.screen,
+           !entries.contains(where: { $0.value == name }) {
+            entries.append(("\(name) (not connected)", name, false))
+        }
+        return entries
     }
 
     /// Rebuilt on every open rather than once at launch, so a monitor plugged
     /// in after startup appears without a config reload.
     func populateScreenMenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        // Two identical monitors report the same localizedName; the name then
-        // resolves to whichever comes first. Documented in the README.
+        var previousWasMode = false
         for (i, entry) in screenChoiceEntries().enumerated() {
-            if i == Self.screenModeCount { menu.addItem(.separator()) }
+            if i > 0, previousWasMode, !entry.isMode { menu.addItem(.separator()) }
+            previousWasMode = entry.isMode
             let item = NSMenuItem(title: entry.title,
                                   action: #selector(pickScreen(_:)), keyEquivalent: "")
             item.target = self

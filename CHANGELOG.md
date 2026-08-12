@@ -20,6 +20,9 @@ A named display that is not connected falls back to the main display, and the
 panel returns to it as soon as it is plugged back in. The trade-off is that a
 misspelled name no longer fails to load — it quietly resolves to main — which
 is the price of being able to edit the config while undocked.
+It also stays listed in the Display menu, marked "(not connected)", so
+picking another display is a deliberate act rather than something the
+menu tricks you into.
 
 ## v1.2.1
 
