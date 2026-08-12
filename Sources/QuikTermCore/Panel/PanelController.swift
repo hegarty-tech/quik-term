@@ -61,20 +61,20 @@ public final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Adapter over `ScreenResolver`: gathers live AppKit state, delegates the
+    /// rules. Recomputed on every show, so unplugging the configured display
+    /// drops the panel to main and plugging it back in returns it there, with
+    /// no state to invalidate.
     private var targetScreen: NSScreen {
-        switch config.screen {
-        case .main:
-            return NSScreen.screens.first { $0.frame.origin == .zero }
-                ?? NSScreen.main ?? NSScreen.screens[0]
-        case .mouse:
-            let mouse = NSEvent.mouseLocation
-            return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-                ?? NSScreen.main ?? NSScreen.screens[0]
-        case .named:
-            // TODO: resolve named display in Task 2. For now, fall back to main.
-            return NSScreen.screens.first { $0.frame.origin == .zero }
-                ?? NSScreen.main ?? NSScreen.screens[0]
-        }
+        let screens = NSScreen.screens
+        let mainIndex = NSScreen.main.flatMap { screens.firstIndex(of: $0) } ?? 0
+        let i = ScreenResolver.index(
+            for: config.screen,
+            names: screens.map(\.localizedName),
+            frames: screens.map(\.frame),
+            mouse: NSEvent.mouseLocation,
+            mainIndex: mainIndex)
+        return screens[i]
     }
 
     /// True when the panel is shown, focused, and the app is active.
@@ -224,10 +224,14 @@ public final class PanelController: NSObject, NSWindowDelegate {
     /// Re-applies config (edge/screen/duration/level changes).
     /// Repositions instantly if currently shown.
     public func apply(config: QuikConfig) {
+        let screenChanged = config.screen != self.config.screen
         self.config = config
         applyLevel()
         if isShown {
-            let vf = (panel.screen ?? targetScreen).visibleFrame
+            let vf = ScreenResolver.reframeFrame(
+                screenChanged: screenChanged,
+                currentFrame: panel.screen?.visibleFrame,
+                targetFrame: targetScreen.visibleFrame)
             let thickness = PanelGeometry.clampThickness(
                 currentThickness, edge: config.edge, visibleFrame: vf)
             currentThickness = thickness
